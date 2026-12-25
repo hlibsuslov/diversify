@@ -23,7 +23,7 @@ const results = (scope: Locator) => scope.getByRole("status", { name: t("setting
 
 test("connections: what each service is for, where its value comes from, never the value itself", async ({ page }) => {
   await page.goto("/settings/connections");
-  await expect(page.getByRole("heading", { level: 1, name: t("settings.connections.nav") })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: t("settings.shell.pages.connections") })).toBeVisible();
   await expect(page.getByRole("link", { name: t("help.howToGetIt") })).toHaveCount(2);
   await expect(restartBanner(page)).toBeHidden();
 
@@ -309,7 +309,7 @@ test("connections: fits a 360px phone with a dialog open", async ({ page }) => {
 test("connections: in Ukrainian, with no untranslated keys", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("diversify-locale", "uk"));
   await page.goto("/settings/connections");
-  await expect(page.getByRole("heading", { level: 1, name: t("settings.connections.nav", undefined, "uk") })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: t("settings.shell.pages.connections", undefined, "uk") })).toBeVisible();
   const jupiter = t("settings.connections.items.jupiter.label", undefined, "uk");
   await expect(row(page, jupiter)).toContainText(t("settings.connections.source.none", undefined, "uk"));
   await row(page, jupiter)

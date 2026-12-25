@@ -174,7 +174,7 @@ describe("RelayClient.quote with a key: /quote/v3", () => {
     const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
     expect(err).toBeInstanceOf(RelayError);
     expect(err).toMatchObject({ kind: "http", status: 401, errorCode: "UNAUTHORIZED_QUOTE" });
-    expect(err.message).toBe("Relay refused the API key (401 UNAUTHORIZED_QUOTE): check the Relay key in Settings › Connections");
+    expect(err.message).toBe("Relay refused the API key (401 UNAUTHORIZED_QUOTE): check the Relay key in Settings › Networks & keys");
     expect(JSON.stringify([err.message, err.stack?.split("\n")[0]])).not.toContain(KEY);
     expect(h.calls).toHaveLength(1);
     expect(h.queue).toHaveLength(1);
@@ -184,7 +184,7 @@ describe("RelayClient.quote with a key: /quote/v3", () => {
     const h = harness({ quoteMinIntervalMs: 0 }, [json({ message: "Unauthorized", errorCode: "UNAUTHORIZED_QUOTE" }, { status: 401 })]);
     const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
     expect(err).toMatchObject({ kind: "http", status: 401 });
-    expect(err.message).toBe("Relay needs an API key for quote requests (401 UNAUTHORIZED_QUOTE): add one in Settings › Connections");
+    expect(err.message).toBe("Relay needs an API key for quote requests (401 UNAUTHORIZED_QUOTE): add one in Settings › Networks & keys");
   });
 
   it("refuses a v3 answer it does not understand, and names why", async () => {
@@ -349,6 +349,19 @@ describe("errors", () => {
     expect(err).toMatchObject({ kind: "http", status: 400, errorCode: "AMOUNT_TOO_LOW" });
     expect(err.message).toContain("Amount too low");
     expect(err.message).not.toMatch(/[\u0000-\u001f]/);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  // Relay fills on paper before it quotes. Read on 2026-12-24 (docs/research/2026-12-24-bridge-routes.md): 27 quotes that would pay USDC
+  // to an address its issuer blocks were answered 400 with this code and message.
+  it("says what a payout Relay could not make on the destination means, in words the owner can act on", async () => {
+    const body = { message: "Blacklistable: account is blacklisted", errorCode: "DESTINATION_TX_FAILED" };
+    const h = harness({ quoteMinIntervalMs: 0 }, [json(body, { status: 400 })]);
+    const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
+    expect(err).toMatchObject({ kind: "http", status: 400, errorCode: "DESTINATION_TX_FAILED" });
+    expect(err.message).toBe(
+      "Relay could not pay the receiving wallet when it tried the transfer (Blacklistable: account is blacklisted): the coin or the chain refuses that payment. Nothing was sent",
+    );
     expect(h.calls).toHaveLength(1);
   });
 

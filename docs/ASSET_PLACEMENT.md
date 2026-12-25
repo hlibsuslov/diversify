@@ -64,6 +64,14 @@ A bridged copy is told by its name or, for Binance's pegs and Wormhole's tokens 
 A rule with missing data reads *unknown*: the option is listed, marked, and not recommended until assessed. Among options
 that pass every rule the lowest `costPct.total` wins; ties go to the deeper pool, then to native issuance.
 
+**An issuer the owner picks (ADR 0027).** Backpack Securities' tokens on Solana are listed and checked by the same rules, and are
+never the engine's choice, however cheap: a placement ranks them behind the passing options it may choose and marks them
+(`ownerPicked`), the basket editor doesn't offer them as one-click fallbacks, and they are outside the trusted universe. The
+owner adds one by hand. Why: the issuer's own terms were not read, and one key can freeze, pause, move or burn every token. A
+Backpack mint counts as verified (rule 1) only when CoinGecko lists it under the issuer's id **and** the mint, read on chain, is
+under the issuer's pinned key and calls itself by the same ticker; Jupiter's tag alone lists nothing. A paused mint is halted
+(rule 2), read at the sync and again before every buy.
+
 The defaults are the engine's; an owner (or a strategy) may tighten them per request (`rules`), and loosening rules 1 to 3 is
 not offered.
 
@@ -198,7 +206,8 @@ so and suggests the size from which it can.
 
 ## When a source is down (2026-12-22)
 
-- Each list (CoinGecko, xStocks, Ondo, bStocks, the fund directory) keeps its last whole copy; a short or empty answer is a failed read.
+- Each list (CoinGecko, xStocks, Ondo, bStocks, Backpack, the fund directory) keeps its last whole copy; a short or empty answer is a failed read.
+  Backpack's needs both CoinGecko's coin list and the chain: without either nothing new is listed and nothing known is dropped.
   An issuer's list that lacks over a tenth of the known tokens is believed after three reads a day apart that lack the same ones.
   `GET /api/diagnostics/providers` (kind `catalog`), the Tokens page and the finder show its age, and one warning is written when it is
   older than twice its interval.

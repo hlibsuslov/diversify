@@ -159,6 +159,53 @@ describe("what a batch pays together", () => {
   });
 });
 
+describe("a plan counts what its legs send (evm-cheaper-buys.md, D3 and D4)", () => {
+  const legs = (...tokens: string[]) => tokens.map((token) => ({ token }));
+  // A swap, the two approvals a route nobody knows may need (the Uniswap API's), and the send of the output: 2c + 1c + 0.6c.
+  const fee: AssetFee[] = [{ asset: "USDT", usd: 10, feeUsd: 0.036, swapUsd: 0.02, approvalUsd: 0.01, oneApprovalUsd: 0.005, deliveryUsd: 0.006 }];
+  const needs = (route: Partial<PlannedRoute>) => legNeeds(fee, 2, 0, new Map([["AAVE", { ...via("a"), ...route }]])).get("AAVE")!;
+
+  it("a token whose last buy was paid to the recipient is planned without the send, any other with it", () => {
+    expect(needs({}).alone).toBeCloseTo(0.036 / 0.02, 9);
+    expect(needs({ direct: true }).alone).toBeCloseTo(0.03 / 0.02, 9);
+    expect(needs({ direct: true }).after).toBeCloseTo((0.02 * PLAN_FEE_ROOM) / 0.02, 9);
+    // Where nothing is sent on (the output stays on the wallet) there is no send to leave out.
+    const held: AssetFee[] = [{ ...fee[0]!, feeUsd: 0.03, deliveryUsd: 0 }];
+    const need = (direct: boolean) => legNeeds(held, 2, 0, new Map([["AAVE", { ...via("a"), direct }]])).get("AAVE")!.alone;
+    expect(need(true)).toBe(need(false));
+  });
+
+  it("a router that takes one approval is planned with one, the Uniswap API with its two, and never more than any route may need", () => {
+    expect(needs({ approvals: 1 }).alone).toBeCloseTo(0.031 / 0.02, 9);
+    expect(needs({ approvals: 1 }).opening).toBeCloseTo((0.031 * PLAN_FEE_ROOM) / 0.02, 9);
+    expect(needs({ approvals: 2 })).toEqual({ ...needs({}), approvals: 2 });
+    expect(needs({ approvals: 3 }).alone).toBe(needs({}).alone);
+    // A later leg is spared the approval its own route would have sent: the swap and the send with room, and never more than alone.
+    expect(needs({}).after).toBeCloseTo((0.026 * PLAN_FEE_ROOM) / 0.02, 9);
+    expect(needs({ approvals: 1 }).after).toBeCloseTo(0.031 / 0.02, 9);
+    // Where one approval is all any route needs, nothing changes.
+    const single: AssetFee[] = [{ ...fee[0]!, feeUsd: 0.031, approvalUsd: 0.005 }];
+    const of = (route: Partial<PlannedRoute>) => legNeeds(single, 2, 0, new Map([["AAVE", { ...via("a"), ...route }]])).get("AAVE")!.alone;
+    expect(of({ approvals: 1 })).toBe(of({}));
+  });
+
+  it("a batch pays each router's own approval once, and no send for the legs paid to the recipient", () => {
+    const routes = new Map<string, PlannedRoute>([
+      ["AAVE", { ...via("a"), approvals: 1, direct: true }],
+      ["ENA", { ...via("a"), approvals: 1, direct: true }],
+      ["UNI", { ...via("uniswap-api"), approvals: 2 }],
+      ["LINK", { ...via("uniswap-api"), approvals: 2 }],
+    ]);
+    const all = legNeeds(fee, 2, 0, routes);
+    // Four swaps, one approval for router a, two for the API, and the two sends of the legs bought through the API.
+    expect(legsFeeUsd(legs("AAVE", "ENA", "UNI", "LINK"), fee, all)).toBeCloseTo(4 * 0.02 + 0.005 + 0.01 + 2 * 0.006, 12);
+    // Never more legs in a shared budget than the plan without this knowledge fits.
+    expect(legsWithin(0.1, fee, { items: legs("AAVE", "ENA", "UNI", "LINK"), needs: all })).toBe(
+      legsWithin(0.1, fee, { items: legs("AAVE", "ENA", "UNI", "LINK"), needs: legNeeds(fee, 2, 0, new Map([...routes].map(([t, r]) => [t, via(r.router)]))) }),
+    );
+  });
+});
+
 describe("money one token got early is remembered (owedAfter, ADR 0016)", () => {
   it("a pot that pays for one buy at a time goes round all seven tokens and ends within 2 points of the weights", () => {
     const fees = feesAt(0.1, 2);

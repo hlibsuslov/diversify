@@ -1,5 +1,5 @@
 import { expect, test } from "../support/fixtures.ts";
-import { basketRow } from "../support/basket.ts";
+import { basketRow, openRow } from "../support/basket.ts";
 import { t } from "../support/i18n.ts";
 
 // The chain comparison outside the finder: a basket row, the basket's summary line and the token picker (docs/ASSET_PLACEMENT.md).
@@ -8,20 +8,29 @@ test("basket: one line says which chains the money goes to and what limits it; a
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  const places = dialog.getByTestId("basket-places");
-  await expect(places).toContainText("Ethereum 55%");
-  await expect(places).toContainText("Solana 30%");
-  await expect(places).toContainText("1 token not measured yet");
+  // The basket's chains and what limits the batch: the rail's lines (one line in the window before the rail).
+  const chains = dialog.getByTestId("basket-chains").or(dialog.getByTestId("basket-places"));
+  await expect(chains).toContainText(/Ethereum\D*55%/);
+  await expect(chains).toContainText(/Solana\D*30%/);
+  await expect(dialog.getByTestId("basket-limit").or(dialog.getByTestId("basket-places"))).toContainText("1 token not measured yet");
 
   await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("200");
   const row = basketRow(dialog, 1);
-  await expect(row).toContainText("Cheapest place");
-  await row.getByRole("button", { name: /^Cheapest place/ }).click();
-  const comparison = page.getByTestId("chain-comparison");
+  // The comparison is in the row's details, with the engine's reason over it.
+  const details = await openRow(dialog, "XAUt");
+  await expect(details).toContainText("Cheapest place");
+  const comparison = details.getByTestId("chain-comparison");
   await expect(comparison.getByRole("listitem").first()).toContainText(t("compare.current"));
   await comparison.getByRole("button", { name: t("compare.useLabel", { name: "Paxos · Ethereum" }) }).click();
-  await expect(comparison).toBeHidden();
+  // "Use" changes the row's token, and the details stay open on the new one.
   await expect(row).toContainText("PAXG");
+  const now = dialog.getByRole("region", { name: t("baskets.editor.details", { name: "PAXG" }), exact: true });
+  await expect(
+    now
+      .getByTestId("chain-comparison")
+      .getByRole("listitem")
+      .filter({ hasText: t("compare.current") }),
+  ).toContainText("Paxos");
 });
 
 test("picker: the token searched for says where it is best bought, and its options can be picked from the comparison", async ({ page }) => {
@@ -78,10 +87,9 @@ test("a phone: a basket row's comparison shows each liquidity chip whole, and a 
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
   await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("200");
-  await basketRow(dialog, 1)
-    .getByRole("button", { name: /^Cheapest place/ })
-    .click();
-  const comparison = page.getByTestId("chain-comparison");
+  const details = await openRow(dialog, "XAUt");
+  await expect(details).toContainText("Cheapest place");
+  const comparison = details.getByTestId("chain-comparison");
   await expect(comparison.getByText(/\(.*%\) in total$/).first()).toBeAttached();
   await expect(comparison.locator("[data-slot=skeleton]")).toHaveCount(0);
   const cut = await comparison

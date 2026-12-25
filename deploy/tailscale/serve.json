@@ -1,0 +1,14 @@
+{
+  "TCP": { "443": { "HTTPS": true } },
+  "Web": {
+    "${TS_CERT_DOMAIN}:443": {
+      "Handlers": {
+        "/mcp": { "Proxy": "http://mcp-public:8789/mcp" },
+        "/.well-known/oauth-protected-resource": { "Proxy": "http://mcp-public:8789/.well-known/oauth-protected-resource" },
+        "/.well-known/oauth-authorization-server": { "Proxy": "http://mcp-public:8789/.well-known/oauth-authorization-server" },
+        "/oauth/": { "Proxy": "http://mcp-public:8789/oauth/" }
+      }
+    }
+  },
+  "AllowFunnel": { "${TS_CERT_DOMAIN}:443": true }
+}

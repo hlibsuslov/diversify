@@ -24,10 +24,12 @@ export interface DirectWorld {
   strategy: Strategy;
   sol: WalletRow;
   bnb: WalletRow;
+  /** The third lane, when the world was asked for one (`ethBps`). */
+  eth: WalletRow | null;
   /** Ids of Solana wallets no strategy uses. */
   spare: string[];
   /** A confirmed deposit of `usd` on one of the two wallets, planned as the monitor plans it. */
-  deposit(on: "sol" | "bnb", usd: number, opts?: { coin?: "USDT" | "USDC"; simulated?: boolean; percentBps?: number }): string;
+  deposit(on: "sol" | "bnb" | "eth", usd: number, opts?: { coin?: "USDT" | "USDC"; simulated?: boolean; percentBps?: number }): string;
 }
 
 const DECIMALS: Partial<Record<ChainKey, number>> = { bsc: 18 };
@@ -36,13 +38,23 @@ export const units = (chain: ChainKey, usd: number): bigint => BigInt(Math.round
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 export const solToken = (i: number): string => BASE58[i + 10]!.repeat(43);
 export const bnbToken = (i: number): string => `0x${(i + 1).toString(16).repeat(40).slice(0, 40)}`;
+export const ethToken = (i: number): string => `0xe${(i + 1).toString(16).repeat(40).slice(0, 39)}`;
 
 const even = (total: number, n: number): number[] => Array.from({ length: n }, (_, i) => Math.floor(total / n) + (i < total % n ? 1 : 0));
 
 export async function directWorld(
-  o: { solBps?: number; bnbBps?: number; cashBps?: number; solTokens?: number; bnbTokens?: number; on?: boolean; over?: Record<string, unknown> } = {},
+  o: {
+    solBps?: number;
+    bnbBps?: number;
+    ethBps?: number;
+    cashBps?: number;
+    solTokens?: number;
+    bnbTokens?: number;
+    on?: boolean;
+    over?: Record<string, unknown>;
+  } = {},
 ): Promise<DirectWorld> {
-  const { solBps = 7_000, bnbBps = 3_000, cashBps = 0, solTokens = 8, bnbTokens = 3, on = true } = o;
+  const { solBps = 7_000, bnbBps = 3_000, ethBps = 0, cashBps = 0, solTokens = 8, bnbTokens = 3, on = true } = o;
   const rig = await bootLanes();
   const items: { token: string; weightBps: number; chain?: ChainKey }[] = [];
   if (solBps > 0)
@@ -54,6 +66,10 @@ export async function directWorld(
     seedToken(rig.app, "bsc", bnbToken(i), `BNB${i}`);
     items.push({ token: bnbToken(i), weightBps, chain: "bsc" });
   });
+  if (ethBps > 0) {
+    seedToken(rig.app, "ethereum", ethToken(0), "ETH0");
+    items.push({ token: ethToken(0), weightBps: ethBps, chain: "ethereum" });
+  }
   if (cashBps > 0) items.push({ token: "cash", weightBps: cashBps });
   await withSeed(rig);
   const home = await deriveWallet(rig, "solana");
@@ -75,14 +91,17 @@ export async function directWorld(
   approveLanes(store, strategy.id);
   const sol = store.getWallet(home.id)!;
   const bnb = store.getWallet(strategy.lanes.find((l) => l.chain === "bsc")!.walletId)!;
+  const ethLane = strategy.lanes.find((l) => l.chain === "ethereum");
+  const eth = ethLane ? store.getWallet(ethLane.walletId)! : null;
   return {
     rig,
     strategy,
     sol,
     bnb,
+    eth,
     spare,
     deposit(where, usd, opts = {}) {
-      const wallet = where === "sol" ? sol : bnb;
+      const wallet = where === "sol" ? sol : where === "bnb" ? bnb : eth!;
       const d = depositOf(rig.app, wallet, stable(wallet.chain, opts.coin ?? "USDT"), units(wallet.chain, usd), { simulated: opts.simulated ?? false });
       planDeposit(store, wallet, d);
       return d.id;

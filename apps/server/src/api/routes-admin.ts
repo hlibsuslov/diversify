@@ -9,6 +9,7 @@ import {
   AuthVerifyRequest,
   ChainStatus,
   CrossChainSettingsPatch,
+  ReclaimRentSettings,
   EventEntry,
   EventQuery,
   KeySendChange,
@@ -344,6 +345,21 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         after: next,
       },
     );
+    return settingsView(app, req.principal);
+  });
+
+  // Closing empty Solana token accounts by itself (ADR 0026): it makes the engine sign live transactions. Owner only, never an API key.
+  r.patch("/api/settings/reclaim-rent", { schema: { body: ReclaimRentSettings, response: { 200: Settings } } }, async (req) => {
+    requireOwner(req);
+    const before = app.store.getSettings().reclaimRent;
+    if (req.body.enabled === before.enabled) return settingsView(app, req.principal);
+    app.store.updateSettings({ reclaimRent: { enabled: req.body.enabled } });
+    app.bus.log("warn", "settings.audit", `Automatic return of Solana token-account rent ${req.body.enabled ? "ON" : "off"}`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      before,
+      after: req.body,
+    });
     return settingsView(app, req.principal);
   });
 

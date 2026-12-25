@@ -17,6 +17,7 @@ import {
   type PricingPolicy,
   type Schedule,
   type Strategy,
+  MAX_BASKET_ITEMS,
 } from "@diversify/shared";
 import { bpsToPct, pctToBps, normalizeDecimal } from "@/lib/format";
 import { tNow } from "@/lib/i18n";
@@ -50,7 +51,7 @@ export interface StrategyDraft extends CalendarDraft {
   rotationAnchor: string;
   /** Share of each batch that goes to the tokens under target, bps (CatchUpBps). */
   catchUpBps: number;
-  /** Blank: auto. A whole number from 1 to 20, or "all". */
+  /** Blank: auto. A whole number from 1 to MAX_BASKET_ITEMS, or "all". */
   maxAssetsPerBuy: string;
   /** How eagerly it spends: a new strategy starts adaptive, a saved one keeps what it has. */
   executionMode: ExecutionMode;
@@ -90,6 +91,8 @@ export interface StrategyDraft extends CalendarDraft {
   maxImpactPct: string;
   /** How long a buy the market refused is tried again, minutes. */
   retryMinutes: string;
+  /** How long a batch may wait for a cheaper network fee on Ethereum, hours; 0: it never waits. The switch sets 12. */
+  gasWaitHours: number;
   dex: "auto" | DexId;
   destMode: "hold" | "forward";
   forwardTo: string;
@@ -175,6 +178,7 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   slippagePct: "1",
   maxImpactPct: "3",
   retryMinutes: "30",
+  gasWaitHours: 0,
   dex: "auto",
   destMode: "hold",
   forwardTo: "",
@@ -247,6 +251,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     slippagePct: String(bpsToPct(s.slippageBps)),
     maxImpactPct: String(bpsToPct(s.maxPriceImpactBps)),
     retryMinutes: String(s.retryMinutes),
+    gasWaitHours: s.gasWaitHours ?? 0,
     dex: s.dex,
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
@@ -345,8 +350,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     errors.stockLastClosePremium = tNow("strategies.errors.lastClose");
   const maxAssetsText = d.maxAssetsPerBuy.trim().toLowerCase();
   const maxAssets = maxAssetsText === "" ? "auto" : maxAssetsText === "all" ? "all" : Number(maxAssetsText);
-  if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > 20))
-    errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets");
+  if (maxAssets !== "auto" && maxAssets !== "all" && (!Number.isInteger(maxAssets) || maxAssets < 1 || maxAssets > MAX_BASKET_ITEMS))
+    errors.maxAssetsPerBuy = tNow("strategies.errors.maxAssets", { max: MAX_BASKET_ITEMS });
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
@@ -397,6 +402,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     slippageBps: pctToBps(slippage),
     maxPriceImpactBps: pctToBps(impact),
     retryMinutes,
+    gasWaitHours: d.gasWaitHours,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
     onClose: d.onClose,

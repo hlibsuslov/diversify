@@ -8,7 +8,7 @@
  * Tokens of one asset (one CoinGecko id; one stock's ticker across issuers and chains) then follow the first of them.
  */
 import { CHAIN_STABLES, CHAINS, type ChainKey, normalizeAsset, WRAPPED_NATIVE } from "./chains.ts";
-import type { Token, TokenQuery } from "./api.ts";
+import { OWNER_PICKED_COINGECKO_ID, type Token, type TokenQuery } from "./api.ts";
 import { marketFigures } from "./market-data.ts";
 import { COMMODITY_TOKENS } from "./placement.ts";
 import { isLookalike } from "./lookalikes.ts";
@@ -176,7 +176,9 @@ const tokenKey = (t: Pick<Token, "chain" | "address">) => `${t.chain}:${normaliz
 export function trustTier(token: Pick<Token, "chain" | "address" | "stock" | "rank" | "coingeckoId" | "verified" | "favorite">): number {
   pinned ??= new Set(pinnedTokenKeys());
   if (isLookalike(token.chain, token.address)) return TrustTier.unverified;
-  if ((token.stock && !token.stock.halted) || token.rank !== null || token.coingeckoId || pinned.has(tokenKey(token))) return TrustTier.vouched;
+  // CoinGecko's id alone vouches for a coin, not for a token of an issuer the owner picks: that takes the stock sync (ADR 0027).
+  const byCoinGecko = (token.rank !== null || Boolean(token.coingeckoId)) && !OWNER_PICKED_COINGECKO_ID.test(token.coingeckoId ?? "");
+  if ((token.stock && !token.stock.halted) || byCoinGecko || pinned.has(tokenKey(token))) return TrustTier.vouched;
   return token.verified || token.favorite ? TrustTier.listed : TrustTier.unverified;
 }
 

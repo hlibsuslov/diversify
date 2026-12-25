@@ -166,6 +166,7 @@ export class DepositMonitor {
   private pollMs: number;
   private pollIdleMs: number;
   private onCredited: () => void;
+  private onHeld: (walletId: string) => void;
 
   constructor(deps: {
     store: Store;
@@ -177,8 +178,11 @@ export class DepositMonitor {
     pollIdleMs?: number;
     /** A deposit that counts was stored, with its credits: what spends them can start now. */
     onCredited?: () => void;
+    /** A payment was stored held on this wallet: it may be the fill or the refund a lane transfer waits for (lane-holds.ts). */
+    onHeld?: (walletId: string) => void;
   }) {
     this.onCredited = deps.onCredited ?? (() => undefined);
+    this.onHeld = deps.onHeld ?? (() => undefined);
     this.catalog = deps.catalog;
     this.store = deps.store;
     this.chains = deps.chains;
@@ -371,6 +375,12 @@ export class DepositMonitor {
     const { ok, behind } = await this.tick(wallet.chain);
     // One that is disabled or takes no deposits is in no scan.
     return ok && !behind && !this.failing.has(wallet.id) && this.depositWallets(wallet.chain).some((w) => w.id === wallet.id);
+  }
+
+  /** Deposits of a wallet were stored: what spends the ones that count, and what waits for a held one, can go on now. */
+  private tellStored(wallet: WalletRow, rows: DepositRow[]): void {
+    if (rows.some((d) => d.status === "confirmed")) this.onCredited();
+    if (rows.some((d) => d.status === "pending" && d.note === HELD_NOTE)) this.onHeld(wallet.id);
   }
 
   /** Every wallet a strategy takes deposits on: its own, and each lane's. */
@@ -620,7 +630,7 @@ export class DepositMonitor {
     this.pending.delete(wallet.id);
     this.persistedAt.set(wallet.id, Date.now());
     if (rows.length > 0) this.state(wallet.chain).lastActiveAt = Date.now();
-    if (rows.some((d) => d.status === "confirmed")) this.onCredited();
+    this.tellStored(wallet, rows);
 
     if (gap) await this.warnUnchecked(wallet, gap);
     this.warnUnexplained(wallet, result);

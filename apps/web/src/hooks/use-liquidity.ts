@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChainKey, LiquidityAnswer } from "@diversify/shared";
+import { MAX_BASKET_ITEMS, type ChainKey, type LiquidityAnswer } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { useBuySize } from "./buy-context";
@@ -18,7 +18,7 @@ export interface LiquidityToken {
 }
 
 /** The request's own limit. */
-const MAX_TOKENS = 40;
+const MAX_TOKENS = MAX_BASKET_ITEMS;
 /** While a measurement waits in the server's queue, look again this often (only reading: a poll never queues anything). */
 const POLL_MS = 30_000;
 /** A new list (a weight dragged, a buy size typed) is sent once it has held still this long. */
@@ -26,7 +26,7 @@ const SETTLE_MS = 300;
 
 export const liquidityKey = (chain: ChainKey, address: string): string => `${chain}:${address.toLowerCase()}`;
 
-/** Each token once, its buy size to the cent (left out when it is not a positive amount), at most `max` (one request's 40). */
+/** Each token once, its buy size to the cent (left out when it is not a positive amount), at most `max` (one request's limit: a whole basket). */
 export function liquidityTokens(tokens: readonly LiquidityToken[], max = MAX_TOKENS): LiquidityToken[] {
   const seen = new Set<string>();
   const out: LiquidityToken[] = [];
@@ -96,7 +96,7 @@ export function useLiquidity(tokens: readonly LiquidityToken[], waiting?: readon
   };
 }
 
-/** A long list's tokens, each once and at one buy size, 40 to a request (the request's own limit). */
+/** A long list's tokens, each once and at one buy size, a request's limit at a time. */
 export function lookupChunks(tokens: readonly { chain: ChainKey; address: string }[], buyUsd?: number): LiquidityToken[][] {
   const unique = liquidityTokens(
     tokens.map(({ chain, address }) => ({ chain, address, buyUsd })),
@@ -127,7 +127,7 @@ export function lookupState(
 }
 
 /**
- * The last profile of each token of a long list (a picker's rows), 40 to a request, without queueing anything: a list scrolled past
+ * The last profile of each token of a long list (a picker's rows), a request's limit at a time, without queueing anything: a list scrolled past
  * is not a request to measure every row, so a token never measured reads "Not measured". Graded at the buy of the place it is opened from.
  */
 export function useLiquidityLookup(tokens: readonly { chain: ChainKey; address: string }[]) {

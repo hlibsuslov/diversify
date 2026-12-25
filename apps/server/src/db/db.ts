@@ -639,6 +639,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE api_keys ADD COLUMN daily_send_usd REAL;
   ALTER TABLE api_keys ADD COLUMN expires_at TEXT;
   `,
+  // v32 (ADR 0023): a key made for use from the internet. The keys that exist were not, so the public door takes none of them.
+  `
+  ALTER TABLE api_keys ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */

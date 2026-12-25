@@ -57,6 +57,14 @@ export type BatchTiming = z.infer<typeof BatchTiming>;
  */
 export const JUPITER_MIN_INTERVAL_MS = { keyless: 2_100, keyed: 1_100 } as const;
 
+/**
+ * Seconds Jupiter's keyless limit alone takes to build the swaps of `buys` Solana buys: 5 at once, then one per interval ("Jupiter's
+ * own limits" in docs/design/buy-speed.md, measured 2026-12-22). A batch of 30 waits about 50 s for it, whatever the chain does.
+ */
+export const keylessBuildSeconds = (buys: number): number => (Math.max(0, buys - 5) * JUPITER_MIN_INTERVAL_MS.keyless) / 1000;
+/** From this many Solana tokens in a basket that wait is over half a minute, and the editor says so once. */
+export const KEYLESS_SLOW_FROM = 20;
+
 function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b);
   const mid = s.length >> 1;

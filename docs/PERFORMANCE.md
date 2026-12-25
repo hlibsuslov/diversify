@@ -204,3 +204,6 @@ Solana's per-token-account calls are what they dislike most.
    strategy's sums as buys confirm, which has to stay equal to the books.
 8. **Both languages are in the panel's first script** (56 and 73 KB of its 419 KB gzip). Loading one makes switching the language asynchronous;
    the opening animation covers more than the time it would save.
+9. **A read slower than a second lands only when the news stops.** During a batch each round of the panel cancels a running read and starts it
+   again (`features/live/refresh.ts`; before 2026-12-25 each piece of news did). Balances of an EVM wallet with a wide basket are read three
+   assets at a time and can take longer. The fix is to let a running read end and ask once more after it.

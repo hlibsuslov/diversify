@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NATIVE, TRUSTED_RANK_MAX, type ChainKey, type MarketQuote } from "@diversify/shared";
+import { CHAINS, MAINNET_CHAINS, NATIVE, TRUSTED_RANK_MAX, type ChainKey, type MarketQuote } from "@diversify/shared";
 import { cleanText, createPacer, getJson, httpsUrlOrNull, type JsonResult, type ProviderOptions } from "./http.ts";
 
 export interface CoinGeckoOptions extends ProviderOptions {
@@ -46,9 +46,12 @@ const COIN_LIST_MAX_BYTES = 30_000_000;
 /** A page of /coins/markets with fewer than this share of its rows was cut: four pages of exactly 250 were read on 2026-12-22. */
 const MIN_PAGE_SHARE = 0.9;
 
-const CHAIN_BY_PLATFORM: Record<string, RankedChain> = { ethereum: "ethereum", "binance-smart-chain": "bsc", solana: "solana" };
+const bySlug = (slug: "coingeckoPlatform" | "coingeckoCoin"): Record<string, RankedChain> =>
+  Object.fromEntries(MAINNET_CHAINS.flatMap((chain) => (CHAINS[chain].slugs?.[slug] ? [[CHAINS[chain].slugs[slug], chain as RankedChain]] : [])));
+
+const CHAIN_BY_PLATFORM = bySlug("coingeckoPlatform");
 /** Coins that are the gas token of one of our chains. They have no contract there: the asset is "native". */
-const NATIVE_CHAIN_BY_COIN: Record<string, RankedChain> = { ethereum: "ethereum", binancecoin: "bsc", solana: "solana" };
+const NATIVE_CHAIN_BY_COIN = bySlug("coingeckoCoin");
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -78,6 +81,46 @@ const ListCoin = z.object({
   id: z.string().min(1).max(200),
   platforms: z.record(z.string(), z.string().nullish()).nullish(),
 });
+
+/** The coin list had 20,612 rows on 2026-12-25: one with fewer than this was cut, and what it lacks says nothing. */
+const MIN_LIST_ROWS = 10_000;
+const NamedCoin = ListCoin.extend({ symbol: z.string(), name: z.string() });
+
+/** A contract CoinGecko lists for one of its coins on a chain, with what it calls the coin. */
+export interface ListedContract {
+  coingeckoId: string;
+  symbol: string;
+  name: string;
+  address: string;
+}
+
+/** The contracts on `chain` of the coins whose id matches: CoinGecko's own word for whose token an address is. Pure; skips malformed rows. */
+export function listedContracts(coinList: readonly unknown[], chain: RankedChain, id: RegExp): ListedContract[] {
+  const platform = CHAINS[chain].slugs?.coingeckoPlatform;
+  const out = new Map<string, ListedContract>();
+  for (const raw of coinList) {
+    const parsed = NamedCoin.safeParse(raw);
+    if (!parsed.success || !platform || !id.test(parsed.data.id)) continue;
+    const address = contractAddress(chain, parsed.data.platforms?.[platform]);
+    if (address && !out.has(address))
+      out.set(address, { coingeckoId: parsed.data.id, symbol: cleanText(parsed.data.symbol, 32), name: cleanText(parsed.data.name, 100), address });
+  }
+  return [...out.values()];
+}
+
+/** listedContracts of the whole coin list (one request, ~4 MB). Null, reported through `opts.onError`, when it fails or comes cut. */
+export async function fetchListedContracts(chain: RankedChain, id: RegExp, opts: CoinGeckoOptions = {}): Promise<ListedContract[] | null> {
+  const list = await request(`${BASE_URL}/coins/list?include_platform=true`, RowList, "coingecko-list", COIN_LIST_MAX_BYTES, opts);
+  if (!list.ok) {
+    opts.onError?.(list.error);
+    return null;
+  }
+  if (list.data.length < MIN_LIST_ROWS) {
+    opts.onError?.(`coingecko-list: only ${list.data.length} coins`);
+    return null;
+  }
+  return listedContracts(list.data, chain, id);
+}
 
 const waitForSlot = createPacer();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

@@ -56,6 +56,11 @@ export interface EvmChainConfig {
   /** Stablecoins used as intermediate hops; may be empty on testnets. */
   stables: readonly TokenRef[];
   dexes: readonly Dex[];
+  /**
+   * How often a sent transaction is looked at, where blocks are faster than the engine's own tick (1.5 s). BNB Chain makes a block
+   * every 0.45 s (2026-12): a transaction is mined a block or two after it was sent.
+   */
+  pollMs?: number;
 }
 
 export type EvmChainKey = "ethereum" | "bsc" | "sepolia" | "bsc-testnet";
@@ -102,6 +107,7 @@ export const EVM_CHAIN_CONFIG: Record<EvmChainKey, EvmChainConfig> = {
 
   bsc: {
     evmChainId: 56,
+    pollMs: 750,
     // Minimum gas price validators accept, 0.05 gwei: DefaultConfig.GasPrice = params.GWei / 20 ("Minimum gas price for
     // mining a transaction") in https://github.com/bnb-chain/bsc/blob/master/miner/minerconfig/config.go ; matches
     // eth_gasPrice = 0x2faf080 and the p10/p50 tips of recent blocks on public BSC nodes (checked 2026-12-09).
@@ -169,6 +175,7 @@ export const EVM_CHAIN_CONFIG: Record<EvmChainKey, EvmChainConfig> = {
 
   "bsc-testnet": {
     evmChainId: 97,
+    pollMs: 750,
     // Empirical, not documented: public testnet nodes answer eth_gasPrice = 0.1 gwei and every non-empty recent block
     // carries tips of exactly 0.1 gwei (checked 2026-12-09), so 0.1 gwei is the lowest price that lands.
     feeModel: { type: "gas-price", minGasPrice: 100_000_000n },

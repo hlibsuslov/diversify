@@ -18,7 +18,7 @@ export interface TokenSeed {
   tags: string[];
 }
 
-/** A tokenized stock or ETF (xStocks, Ondo Global Markets, bStocks). Decimals are null when the provider does not report them. */
+/** A tokenized stock or ETF (xStocks, Ondo Global Markets, bStocks, Backpack Securities). Decimals are null when the provider does not report them. */
 export type StockSeed = Omit<TokenSeed, "decimals"> & {
   decimals: number | null;
   stock: {
@@ -39,7 +39,7 @@ export type StockSeed = Omit<TokenSeed, "decimals"> & {
      * false because the halt, or what may be done with it, couldn't be read.
      */
     haltDoubt?: "redeem_only" | "unread";
-    /** Corporate-action multiplier when the list carries one (bStocks); otherwise it is read later or stays unknown. */
+    /** Corporate-action multiplier when the list carries one (bStocks) or the mint does (Backpack); otherwise it is read later or stays unknown. */
     multiplier?: number | null;
   };
 };

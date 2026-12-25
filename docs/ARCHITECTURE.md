@@ -60,7 +60,8 @@ search), DexScreener (market data for the token catalog), CoinGecko (market-cap 
 a key), Relay and Circle (transfers between a strategy's own chains), Pyth (share prices, only with a key), the Nasdaq Trader directory (which tickers are
 funds), SEC EDGAR (companies' share counts, only with `DIVERSIFY_SEC_CONTACT`), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
-and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
+and Binance's list of bStocks (tokenized stocks and their reference prices; Backpack Securities' tokens come from CoinGecko's coin list
+and the Solana RPC, no new host) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
 
 Imports in the server go downwards only: `api` and `notify` use `engine`; `engine` uses `tokens`, `market`, `chains`, `vault`, `db` and
@@ -192,7 +193,8 @@ Executions are created as `pending`: batch legs and gas top-ups by the scheduler
 account closings (`close_accounts`, below) by the API, forwards by the executor after a confirmed buy. A signed transaction stays `signed` while the kill switch or the
 live switches block its first broadcast. No current code creates `held`; the API can still release or cancel one.
 
-Reclaiming account deposits (Solana). A token account holds a rent deposit of about 0.002 SOL, which closing it returns.
+Reclaiming account deposits (Solana). A token account holds a rent deposit, which closing it returns: 754,475 lamports (0.00075 SOL) for one opened since 2026-12-10, up to
+2,039,280 for an older one (the rent per byte was lowered in steps from 2026-09-03; `getMinimumBalanceForRentExemption`, read 2026-12-24).
 `POST /api/wallets/:id/close-token-accounts` (owner only, idempotent by key) queues one `close_accounts` execution per
 transaction (at most 20 accounts each) and goes through the same prepare, simulate, sign, send and track path as a
 withdrawal. Only the wallet's own empty accounts are ever offered or closed, and the request carries no address: the rent
@@ -202,6 +204,14 @@ of the wallet (not closed) buys, pays with or keeps the token, when another stra
 an open buy or transfer moves it. The executor reads the chain and the strategies again right before building, leaves
 out what changed since, and the driver refuses to sign anything but CloseAccount instructions of the two token
 programs that name an approved account, the wallet as destination and the wallet as the only authority.
+
+The engine can do the same by itself ([ADR 0026](adr/0026-reclaim-solana-rent.md); `engine/rent-reclaim.ts`): an owner switch, off by
+default (`PATCH /api/settings/reclaim-rent`, owner session only). It queues the same `close_accounts` execution, marked `params.auto`,
+through the same path. Besides everything above it keeps the coins buys are paid in (USDC, USDT, wrapped SOL), any token the wallet
+ever received as a deposit or traded in the last 7 days, and an account with a delegate: an account reopened soon returns nothing and
+costs the fee. Per wallet at most one transaction a day, up to 20 accounts, and only when the rent is at least 20 times the fee. It is
+queued only in live mode with the vault unlocked, obeys the emergency stop, and is not signed once the switch is off. The rent arrives
+in a transaction the wallet signed, which the deposit scan never counts.
 
 Errors, restarts and the operator's actions:
 
@@ -290,7 +300,7 @@ trigger tokens); a token nobody watches is not noticed there. The coin is not af
 
 Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 blocks of logs (75 minutes) and
 `bsc-dataseed.bnbchain.org` serves none, so with the default nodes a longer outage leaves such a range on a wallet whose balance is not
-all in the books. An own RPC with archive logs (`DIVERSIFY_RPC_BSC`, or Settings › Data sources) avoids it.
+all in the books. An own RPC with archive logs (`DIVERSIFY_RPC_BSC`, or Settings › Networks & keys) avoids it.
 
 One wallet that can't be read does not make its chain fail: the other wallets are scanned at the normal pace, and the warning and the
 stuck list name that wallet; it is tried again with growing pauses, which a wake-up (a look that saw a change, an awaited transfer) does not cut short. `/api/ready` still says no, and an on-demand engine doesn't stop, until every wallet is read.
@@ -368,7 +378,9 @@ asset of the pot too small to pay for the legs stays in it. With catch-up off, t
 their share (`owed:<strategy>`) and go first next time; a buy sent back to the pot is owed again. A gas top-up comes
 out of a batch that buys anything at all, sized back to the reserve plus the fees of the swaps planned; its own fee
 counts against the limit, and it never shrinks a leg below the smallest. "auto" also remembers what a token got beyond its share
-(below zero in the ledger), so the weights come back (ADR 0016). With `maxAssetsPerBuy` "all", or a number in the adaptive
+(below zero in the ledger), so the weights come back (ADR 0016), and with the catch-up off counts only buys worth making: a network fee of at most a quarter
+of the limit, or one token from a pot that pays for none of those (ADR 0024). A strategy with `gasWaitHours` lets a batch due on its
+schedule wait up to 12 hours while Ethereum's base fee is above its 7-day median (`engine/gas-wait.ts`, ADR 0025; off by default). With `maxAssetsPerBuy` "all", or a number in the adaptive
 or economy execution mode (`engine/execution-mode.ts`), a leg below the smallest is held instead of dropped: the batch keeps every
 token's weighted share, buys the legs worth their fee and leaves the others' money in the pot reserved for their token
 (`held`, like a token set aside under policy "keep"); a token the batch buys anyway takes its reserve along, and a reserve alone

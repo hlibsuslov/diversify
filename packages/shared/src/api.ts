@@ -2,6 +2,7 @@ import type { BridgeOp } from "./crosschain.ts";
 import { z } from "zod";
 import { CHAINS, ChainKey, ChainKind, DexId } from "./chains.ts";
 import { FundInfo } from "./funds.ts";
+import { HostedClientId } from "./hosted-clients.ts";
 import { KeyBounds, KeyBoundsInput, NO_KEY_BOUNDS } from "./key-bounds.ts";
 import { DestinationIcon } from "./destination-icon.ts";
 import { LaneWait, TopUp, WaitRecord } from "./lanes.ts";
@@ -104,11 +105,20 @@ export const DeviceLoginStarted = z.object({
   intervalSeconds: z.number(),
 });
 export type DeviceLoginStarted = z.infer<typeof DeviceLoginStarted>;
-export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).max(100) });
+/** `client`: the hosted app the code is for, sent by the door alone. A code of another kind stays unspent. */
+export const DeviceLoginPoll = z.strictObject({ deviceCode: z.string().min(20).max(100), client: HostedClientId.optional() });
 export const DeviceLoginResult = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["pending", "expired"]) }),
   z.object({ status: z.literal("approved"), token: z.string(), address: z.string(), expiresAt: Iso }),
-  z.object({ status: z.literal("approved_key"), key: z.string(), keyId: Id, name: z.string(), scope: ApiKeyScope }),
+  z.object({
+    status: z.literal("approved_key"),
+    key: z.string(),
+    keyId: Id,
+    name: z.string(),
+    scope: ApiKeyScope,
+    /** When the key ends; null: it doesn't. */
+    expiresAt: Iso.nullable().optional(),
+  }),
 ]);
 export type DeviceLoginResult = z.infer<typeof DeviceLoginResult>;
 const UserCode = z.string().min(8).max(20);
@@ -133,6 +143,22 @@ export const DeviceLoginApprove = z.strictObject({
   key: z.strictObject({ name: z.string().min(1).max(64), scope: ApiKeyScope, bounds: KeyBoundsInput.optional() }).optional(),
 });
 export type DeviceLoginApprove = z.infer<typeof DeviceLoginApprove>;
+
+/** Where hosted apps reach this engine's MCP server; null until the owner has set a public name (ADR 0023). */
+export const PublicDoor = z.object({ mcpUrl: z.string().nullable() });
+export type PublicDoor = z.infer<typeof PublicDoor>;
+/**
+ * Letting a hosted app in: the other way round than a terminal. The panel shows a code once and the owner pastes it on the page the app
+ * opened, so a stranger's page has nothing to have confirmed. Always takes the master password.
+ */
+export const HostedInvite = z.strictObject({
+  client: HostedClientId,
+  key: z.strictObject({ name: z.string().min(1).max(64), scope: ApiKeyScope, bounds: KeyBoundsInput }),
+  password: z.string().min(1).max(1024).optional(),
+});
+export type HostedInvite = z.infer<typeof HostedInvite>;
+export const HostedInvited = z.object({ code: z.string(), mcpUrl: z.string(), expiresAt: Iso });
+export type HostedInvited = z.infer<typeof HostedInvited>;
 
 // ---------- Vault (encrypted key storage) ----------
 
@@ -388,11 +414,14 @@ export type WatchToken = z.infer<typeof WatchToken>;
 export const Watchlist = z.object({ tokens: z.array(WatchToken).max(MAX_WATCHED_KEPT) });
 export type Watchlist = z.infer<typeof Watchlist>;
 
-/** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
-export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
+/**
+ * Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, Binance's bStocks (BNB Chain only) and Backpack Securities
+ * (Solana only, ADR 0027).
+ */
+export const StockProvider = z.enum(["xstocks", "ondo", "bstocks", "backpack"]);
 export type StockProvider = z.infer<typeof StockProvider>;
 
-/** Tokenized equity details (xStocks, Ondo Global Markets, bStocks). */
+/** Tokenized equity details (xStocks, Ondo Global Markets, bStocks, Backpack Securities). */
 export const StockInfo = z.object({
   provider: StockProvider,
   /** Underlying ticker, e.g. TSLA. */
@@ -402,7 +431,7 @@ export const StockInfo = z.object({
   /** The underlying share's ISIN, where the issuer gives it (xStocks). */
   underlyingIsin: z.string().nullable().optional(),
   /**
-   * Where the underlying share is listed. Missing: not read (Ondo and bStocks list US shares only, or a row older than this field);
+   * Where the underlying share is listed. Missing: not read (Ondo, bStocks and Backpack list US shares only, or a row older than this field);
    * a null country: the issuer doesn't say. Only US hours are known to the engine (listingHold).
    */
   listing: z.object({ country: z.string().nullable(), mic: z.string().nullable() }).nullable().optional(),
@@ -474,9 +503,23 @@ export type Token = z.infer<typeof Token>;
 export const TRUSTED_RANK_MAX = 1000;
 /**
  * Stock issuers whose tokens belong to the trusted universe. bStocks are listed but left out until it is known whether any
- * wallet can receive them: their transfers may carry holder or region rules.
+ * wallet can receive them: their transfers may carry holder or region rules. Backpack Securities is listed but left out too (ADR 0027).
  */
 export const TRUSTED_STOCK_PROVIDERS: readonly StockProvider[] = ["xstocks", "ondo"];
+/**
+ * Issuers the owner picks by name and the engine never picks for them (ADR 0027): their tokens are listed, compared and checked like
+ * any other, but are never a placement's recommendation and never in the trusted universe, whatever their rank. Backpack Securities:
+ * its own terms were not read, and one key can freeze, pause, move or burn every token.
+ */
+export const OWNER_PICKED_STOCK_PROVIDERS: readonly StockProvider[] = ["backpack"];
+/** CoinGecko's ids of those issuers' tokens ("spacex-backpack-securities", read 2026-12-25): CoinGecko ranks some of them as coins. */
+export const OWNER_PICKED_COINGECKO_ID = /-backpack-securities$/;
+/**
+ * Whether a token is one of an issuer the owner picks: by the issuer the stock sync gave it, or, before a sync took it (or when it
+ * refused the mint), by CoinGecko's id. Such a token is never ranked, trusted or recommended.
+ */
+export const isOwnerPicked = (t: { stock?: { provider: string } | null; coingeckoId?: string | null }): boolean =>
+  (OWNER_PICKED_STOCK_PROVIDERS as readonly string[]).includes(t.stock?.provider ?? "") || OWNER_PICKED_COINGECKO_ID.test(t.coingeckoId ?? "");
 
 /**
  * A yes/no query-string flag. z.coerce.boolean turns any non-empty string into true, "false" included; this reads "false" and "0"
@@ -622,6 +665,14 @@ export function destinationAddresses(destination: Destination): string[] {
 
 /** Most alternative representations one basket item may list. */
 export const MAX_ALTERNATIVES = 5;
+/**
+ * Most tokens of one basket, everywhere a basket's tokens are counted: saving and reading one, a batch's tokens, a basket check, a
+ * liquidity or tradability request. 60 tokens over three chains were run in apps/server/test/scenarios (docs/research/2026-12-24-scenarios.md).
+ */
+export const MAX_BASKET_ITEMS = 60;
+
+/** The longest a batch may wait for a cheaper network fee, hours, whatever a strategy asks for (ADR 0025; the wait itself: engine/gas-history.ts). */
+export const MAX_GAS_WAIT_HOURS = 12;
 
 export const BasketItem = z.object({
   token: z.union([z.literal("cash"), z.string().min(20, "must be the token's address, not its symbol")]),
@@ -648,7 +699,7 @@ export const BasketInput = z.object({
   items: z
     .array(BasketItem)
     .min(1)
-    .max(20)
+    .max(MAX_BASKET_ITEMS)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
     // A token is a chain and an address: the same address on two chains is two tokens.
     .refine((items) => new Set(items.map((i) => `${i.chain ?? ""}:${i.token.toLowerCase()}`)).size === items.length, "Each token once")
@@ -741,18 +792,19 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
 /**
- * Most tokens one batch buys: 1 to 20; "auto" for as many as the fee limit allows (a leg below the smallest buy is dropped and its
- * share goes to the others, the left-out tokens go first next time); "all" for every token of the basket, each with its weight's
+ * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as are worth making: with the catch-up off, a buy whose network fee is at most a quarter
+ * of the fee limit, and one token from a pot that pays for none of those (ADR 0024; the share of a token left out goes to the others, and it
+ * goes first next time); "all" for every token of the basket, each with its weight's
  * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
  * what is kept for it is worth a buy.
  */
-export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto"), z.literal("all")]);
+export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(MAX_BASKET_ITEMS), z.literal("auto"), z.literal("all")]);
 export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
 
 /**
  * How eagerly a strategy spends. instant: buys what is buyable now, within the strategy's limits (what strategies made before this
  * setting do). adaptive: buys the legs that are worth their network fee; with a number of tokens or "all" it accumulates the rest per
- * token, each token's share kept for it, and with "auto" it spends that money on the others and owes the rest (ADR 0016). economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
+ * token, each token's share kept for it, and with "auto" it spends that money on the others and owes the rest (ADR 0016, 0024). economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
  * Absent on older strategies, which read back as "instant"; a new strategy starts on "adaptive".
  */
 export const ExecutionMode = z.enum(["instant", "adaptive", "economy"]);
@@ -788,7 +840,7 @@ export const StrategyInput = z.object({
   rebalance: Rebalance.optional(),
   catchUpBps: CatchUpBps.optional(),
   /**
-   * At most this many different tokens per batch (fee control), or "auto": as many as the fee limit allows. Either way no
+   * At most this many different tokens per batch (fee control), or "auto": as many as are worth making (ADR 0024). Either way no
    * buy is planned below the smallest one maxFeePct allows (its network fee over maxFeePct), so a batch makes at most
    * batch / that many legs.
    */
@@ -805,6 +857,12 @@ export const StrategyInput = z.object({
    * limits, before its money returns to the pot, minutes. Left out: 30 for a new strategy, an edit keeps the strategy's.
    */
   retryMinutes: z.number().int().min(5).max(360).optional(),
+  /**
+   * How long a batch that is due may wait for a cheaper network fee on a chain where gas is costly (Ethereum), hours: it is bought once
+   * the base fee is at or under the median of the last 7 days, and when the hours are up whatever the fee (ADR 0025). 0: never waits.
+   * Left out: 0 for a new strategy, an edit keeps the strategy's. Only a batch on its own schedule waits, and no limit changes.
+   */
+  gasWaitHours: z.number().int().min(0).max(MAX_GAS_WAIT_HOURS).optional(),
   /** Whether maxFeePct holds for each buy or for the batch as a whole (see FeePolicy). Strategies saved before it: individual. */
   feePolicy: FeePolicy.default("individual"),
   /** portfolio and hybrid: the most one buy's fee may be of it, %. Null: three times maxFeePct (portfolio); hybrid needs it. */
@@ -980,6 +1038,8 @@ export const Strategy = StrategyInput.extend({
   /** Always set: "instant" for a strategy saved before the setting existed (and for a server that doesn't send it). */
   executionMode: ExecutionMode.default("instant"),
   retryMinutes: z.number().int().min(5).max(360).default(30),
+  /** Always set: 0 for a strategy saved before the setting existed. */
+  gasWaitHours: z.number().int().min(0).max(MAX_GAS_WAIT_HOURS).default(0),
   /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
@@ -1668,6 +1728,10 @@ export const DEFAULT_KEY_SENDS: KeySendSettings = { dailyUsd: 500 };
 /** The most keys of any scope may spend on buying and funding strategies in any 24 hours, USD, all keys together (ADR 0009). Its own counter. */
 export const DEFAULT_KEY_BUYS: KeySendSettings = { dailyUsd: 500 };
 
+export const ReclaimRentSettings = z.object({ enabled: z.boolean() });
+export type ReclaimRentSettings = z.infer<typeof ReclaimRentSettings>;
+export const DEFAULT_RECLAIM_RENT: ReclaimRentSettings = { enabled: false };
+
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
   /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
@@ -1688,9 +1752,10 @@ export const Settings = z.object({
   /**
    * Keep wallets fuelled: when a token batch that buys something runs and the native balance is below the gas reserve,
    * swap enough of the batch to refill back to the reserve plus the fees of the swaps it plans (the refill's own
-   * included), never past reserve × refillMultiple nor 15% of the token, and never so much that a buy drops below the fee
-   * limit. Vault wallets get none: their operator pays the gas. Needs some native coin to start — no transaction can pay
-   * its own first fee.
+   * included); at or above the reserve, only what those swaps spend beyond what the wallet holds for them. Never past
+   * reserve × refillMultiple nor 15% of the token, and never so much that a buy drops below the fee limit. A batch plans
+   * no more buys than its coin (with the refill) pays for. Vault wallets get none: their operator pays the gas. Needs some
+   * native coin to start — no transaction can pay its own first fee.
    */
   gasTopUp: z.object({ enabled: z.boolean(), refillMultiple: z.number().min(1).max(10) }),
   /**
@@ -1716,6 +1781,11 @@ export const Settings = z.object({
   keySends: KeySendSettings.default(DEFAULT_KEY_SENDS),
   /** Changed only through PATCH /api/settings/key-buys (owner session). */
   keyBuys: KeySendSettings.default(DEFAULT_KEY_BUYS),
+  /**
+   * The engine closes the wallets' own empty Solana token accounts by itself and their rent returns to the same wallet (ADR 0026).
+   * Off by default. Changed only through PATCH /api/settings/reclaim-rent (owner session): it makes the engine sign live transactions.
+   */
+  reclaimRent: ReclaimRentSettings.default(DEFAULT_RECLAIM_RENT),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
@@ -1730,6 +1800,7 @@ export const SettingsPatch = Settings.omit({
   crossChain: true,
   keySends: true,
   keyBuys: true,
+  reclaimRent: true,
 })
   .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
@@ -1988,6 +2059,8 @@ export const ApiKey = z.object({
   lastUsedAt: Iso.nullable(),
   /** What narrows this one key beside its scope (ADR 0020). A server older than them has none. */
   bounds: KeyBounds.default(NO_KEY_BOUNDS),
+  /** Made for use from the internet: the public door takes only these (ADR 0023). Set when the key is made, for good. */
+  remote: z.boolean().default(false),
 });
 /** A `full` key can send money and outlives the session that makes it, so it needs the master password too (ADR 0009). */
 export const ApiKeyCreate = z.object({
@@ -1995,6 +2068,8 @@ export const ApiKeyCreate = z.object({
   scope: ApiKeyScope,
   password: z.string().min(1).max(1024).optional(),
   bounds: KeyBoundsInput.optional(),
+  /** For use from the internet: takes the master password whatever the scope, an end, and daily limits of its own. */
+  remote: z.boolean().optional(),
 });
 /** Returned once at creation; only a hash is stored. */
 export const ApiKeyCreated = ApiKey.extend({ secret: z.string() });

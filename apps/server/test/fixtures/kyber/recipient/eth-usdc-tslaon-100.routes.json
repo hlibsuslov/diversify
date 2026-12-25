@@ -1,0 +1,142 @@
+{
+ "code": 0,
+ "message": "successfully",
+ "data": {
+  "routeSummary": {
+   "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+   "amountIn": "100000000",
+   "amountInUsd": "99.49619795058244",
+   "tokenOut": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+   "amountOut": "253987947914315108",
+   "amountOutUsd": "99.59025219288426",
+   "gas": "1077270",
+   "gasPrice": "71560027",
+   "gasUsd": "0.1209957617264427",
+   "l1FeeUsd": "0",
+   "extraFee": {
+    "feeAmount": "",
+    "chargeFeeBy": "",
+    "isInBps": false,
+    "feeReceiver": ""
+   },
+   "route": [
+    [
+     {
+      "pool": "0x22cf7c36b3b206a9a4bcb4b4a2e0c55eb30b5a3c",
+      "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "tokenOut": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "swapAmount": "100000000",
+      "amountOut": "63714427772910895",
+      "exchange": "metric-propamm/goliath-prop",
+      "poolType": "metric-propamm",
+      "poolExtra": {
+       "swapDir": false,
+       "priceProvider": "",
+       "blockNumber": 26705950
+      },
+      "extra": {
+       "_ce": {
+        "prCnt": 1,
+        "tgtAmtOut": "63714427772910895",
+        "ces": [
+         {
+          "pool": "0xd661623947ef2ead12d577b47021c167d163b0c5",
+          "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+          "tokenOut": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+          "swapAmount": "100000000",
+          "amountOut": "63697159767603596",
+          "exchange": "aero-cl",
+          "poolType": "uniswapv3",
+          "poolExtra": {
+           "swapFee": 179,
+           "priceLimit": "4299855744",
+           "blockNumber": 26705950,
+           "sB": 26705950
+          },
+          "extra": {
+           "rAI": "0",
+           "nSqrtRx96": "1999760756562657385618165843464130",
+           "nT": 202734
+          },
+          "gas": 310000
+         }
+        ]
+       },
+       "_cs": "16361899642194983820",
+       "_fr": {
+        "amountOut": "253975567842439601",
+        "amountOutUsd": 99.5853978897948
+       },
+       "_fs": {
+        "pool": "0x4367985a63063fc970b009c6e599e9225181f551_0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48_0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "tokenOut": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        "swapAmount": "100000000",
+        "amountOut": "63711320189224296",
+        "exchange": "goliath-prop",
+        "poolType": "titan-prop",
+        "poolExtra": {
+         "blockNumber": 26705951,
+         "venue": "0x4367985a63063fc970b009c6e599e9225181f551"
+        },
+        "extra": null,
+        "gas": 300000
+       },
+       "_ts": "1798184425",
+       "ri": "e039c33cAM1PyYoh"
+      },
+      "gas": 178083
+     },
+     {
+      "pool": "0x8334749f2347f000480107588b530facbaef9819",
+      "tokenIn": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+      "tokenOut": "0xc9eef266834730340a55b6cc24621b31baf55581",
+      "swapAmount": "63714427772910895",
+      "amountOut": "646787682124310478",
+      "exchange": "uniswapv3",
+      "poolType": "uniswapv3",
+      "poolExtra": {
+       "swapFee": 3000,
+       "priceLimit": "4306310045",
+       "blockNumber": 26705855,
+       "sB": 26705855
+      },
+      "extra": {
+       "rAI": "0",
+       "nSqrtRx96": "252789056698690402424660575325",
+       "nT": 23205
+      },
+      "gas": 109334
+     },
+     {
+      "pool": "0x5748e273459b0df8079047b62c735fdf42f9ad66",
+      "tokenIn": "0xc9eef266834730340a55b6cc24621b31baf55581",
+      "tokenOut": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+      "swapAmount": "646787682124310478",
+      "amountOut": "253987947914315108",
+      "exchange": "community-v3",
+      "poolType": "uniswapv3",
+      "poolExtra": {
+       "swapFee": 20000,
+       "priceLimit": "46171319769694569613085784774",
+       "blockNumber": 26700679,
+       "sB": 26700679
+      },
+      "extra": {
+       "rAI": "0",
+       "nSqrtRx96": "50140705579994832666762594018",
+       "nT": -9151
+      },
+      "gas": 109334
+     }
+    ]
+   ],
+   "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+   "routeID": "e039c33cAM1PyYoh",
+   "checksum": "16361899642194983820",
+   "timestamp": 1798184425
+  },
+  "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5"
+ },
+ "requestId": "e039c33c-00cd-4fc9-8a21-c520bb181335"
+}

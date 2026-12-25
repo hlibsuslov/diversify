@@ -7,7 +7,7 @@ import type { Store } from "../db/store.ts";
  */
 const pinned = (chain: ChainKey, asset: string) => {
   const stable = CHAIN_STABLES[chain].find((s) => s.address === asset);
-  return stable ? { symbol: stable.symbol, decimals: chain === "bsc" ? 18 : 6 } : null;
+  return stable ? { symbol: stable.symbol, decimals: stable.decimals } : null;
 };
 
 /** An amount as a message gives it: whole coins to the last unit (nothing is rounded up into money that isn't there), never raw. */

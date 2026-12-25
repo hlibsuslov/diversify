@@ -13,7 +13,7 @@ import { minOutFor, toAddress } from "./math.ts";
  * setting says, next to the pinned routes, so a market maker's depth shows beside a thin pool (read-only quotes: tradability and liquidity);
  * only when the setting is on does a buy go through it, and only when it pays at least the owner's margin more than the pinned route.
  * This class asks for the route, and for the transaction only once the route would win; the transaction is checked by kyber-guard.ts here and
- * again when it is built into the buy. Whatever it cannot verify is not offered; the buy then goes through the pinned on-chain routers and why
+ * again when it is built into the buy. A buy delivered directly asks for a transaction that pays its recipient (2026-12-25). Whatever it cannot verify is not offered; the buy then goes through the pinned on-chain routers and why
  * is logged once. A venue that is merely unreachable is not "no liquidity": see VenueUnavailableError.
  */
 
@@ -82,15 +82,15 @@ export class KyberVenue {
     return this.readable && this.settings().enabled;
   }
 
-  /** Turned on for this request: a buy that stays on the wallet, with no DEX pinned (a pinned DEX, a vault's routes and a direct delivery keep the on-chain routers). */
+  /**
+   * Turned on for this request: no DEX pinned (a pinned DEX and a vault's routes keep the on-chain routers), and the output stays on the
+   * wallet or is a token paid to the named recipient of a direct delivery. The router checks the minimum by the balance of the address it
+   * pays (kyber-guard.ts), and a token's arrival is read from the receipt at that address; the native coin's is not, so it keeps the
+   * on-chain routers.
+   */
   usableFor(req: SwapQuoteRequest): boolean {
-    return (
-      this.active &&
-      req.dexes === undefined &&
-      req.directDelivery !== true &&
-      !(req.assetIn === NATIVE && req.assetOut === NATIVE) &&
-      req.assetIn !== req.assetOut
-    );
+    const delivers = req.directDelivery !== true || (req.recipient !== undefined && req.assetOut !== NATIVE);
+    return this.active && req.dexes === undefined && delivers && !(req.assetIn === NATIVE && req.assetOut === NATIVE) && req.assetIn !== req.assetOut;
   }
 
   private note(code: string, text: string): void {
@@ -161,19 +161,21 @@ export class KyberVenue {
     if (pinnedOut !== null && !beatsBy(net, pinnedOut, against.marginBps)) return null;
     const minOut = minOutFor(expectedOut, req.slippageBps);
 
+    // The recipient of a direct delivery, or the wallet: the guard holds the transaction to exactly that address.
+    const payee = req.directDelivery === true && req.recipient !== undefined ? req.recipient : req.wallet;
     let tx: KyberSwapTx;
     try {
       const built = await client!.build({
         chainId: cfg.evmChainId,
         routeSummary: route.routeSummary,
         sender: req.wallet,
-        recipient: req.wallet,
+        recipient: payee,
         slippageBps: req.slippageBps,
       });
       if (built.amountIn !== req.amountIn.toString() || !same(built.routerAddress, KYBER_ROUTER[cfg.evmChainId]!))
         throw new KyberGuardError("build_mismatch", "KyberSwap built a different swap than requested");
       tx = { to: built.routerAddress, data: built.data, value: built.transactionValue, chainId: cfg.evmChainId };
-      assertSafeKyberSwap(tx, this.intentOf(req, minOut));
+      assertSafeKyberSwap(tx, this.intentOf({ ...req, recipient: payee }, minOut));
     } catch (err) {
       return failed(err);
     }
@@ -203,9 +205,11 @@ export class KyberVenue {
   }
 
   /** What the guard holds a swap of this quote to. */
-  intentOf(req: { assetIn: string; assetOut: string; amountIn: bigint; wallet: string }, minOut: bigint): KyberSwapIntent {
+  intentOf(req: { assetIn: string; assetOut: string; amountIn: bigint; wallet: string; recipient?: string }, minOut: bigint): KyberSwapIntent {
     const { tokenIn, tokenOut } = this.tokens(req);
-    return { chainId: this.deps.cfg.evmChainId, wallet: toAddress(req.wallet), tokenIn, tokenOut, amountIn: req.amountIn, minOut };
+    const wallet = toAddress(req.wallet);
+    const recipient = req.recipient === undefined ? wallet : toAddress(req.recipient);
+    return { chainId: this.deps.cfg.evmChainId, wallet, tokenIn, tokenOut, amountIn: req.amountIn, minOut, ...(recipient !== wallet ? { recipient } : {}) };
   }
 
   /** Kyber's price for the swap, whatever the setting says, for comparison: never a transaction. */

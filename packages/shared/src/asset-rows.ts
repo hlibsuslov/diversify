@@ -25,8 +25,8 @@ export interface CatalogAsset extends Described {
 /** The keys of COMMODITY_TOKENS' underlyings among the funds' (UNDERLYINGS). */
 const METAL_KEY: Readonly<Record<string, string>> = { XAU: "gold" };
 
-/** "Apple xStock", "Apple (Ondo Tokenized)", "Apple (bStocks)" → "Apple". */
-const shareName = (name: string) => name.replace(/\s*(xStock|\((Ondo Tokenized|bStocks)[^)]*\))\s*$/i, "").trim() || name;
+/** "Apple xStock", "Apple (Ondo Tokenized)", "Apple (bStocks)", "Apple (Backpack Securities)" → "Apple". */
+const shareName = (name: string) => name.replace(/\s*(xStock|\((Ondo Tokenized|bStocks|Backpack Securities)[^)]*\))\s*$/i, "").trim() || name;
 
 /** The shares of the catalog, each with every issuer's token of it. By index: comparing each token with every share is millions of steps. */
 function shares(tokens: readonly Token[]): Token[][] {

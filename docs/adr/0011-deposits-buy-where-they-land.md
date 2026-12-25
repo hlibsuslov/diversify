@@ -33,7 +33,8 @@ share was still set aside for the other chain, and nothing could ever carry it t
    priority fee counts, and an EVM transaction is signed with a ceiling of what the limit leaves. A CCTP transfer the owner plans by hand is not: its limit stays on the protocol fee,
    because the owner names the amount and approves that exact plan.
 7. **Opposite debts of two lanes are netted in the books before anything is quoted**, the same coin only: USDT against USDC would move
-   value between lanes at a rate nobody quoted.
+   value between lanes at a rate nobody quoted. (Amended by ADR 0028, 2026-12-25: debts are netted over all of a strategy's lanes, and
+   USDT against USDC at face value while both hold their peg.)
 
 ## Consequences
 

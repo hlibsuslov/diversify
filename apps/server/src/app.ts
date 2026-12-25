@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { applyProviderSettings } from "./engine/providers.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
-import { setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
+import { MAINNET_CHAINS, setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
 import { Auth } from "./api/auth.ts";
 import { PasswordGate } from "./api/password-gate.ts";
 import { ChainRegistry } from "./chains/registry.ts";
@@ -20,8 +20,10 @@ import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
 import { RelayClient } from "./chains/relay/client.ts";
 import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
+import { followRouteGas } from "./engine/lane-route-gas.ts";
 import { signedFreeOf } from "./engine/residuals.ts";
-import { Executor } from "./engine/executor.ts";
+import { DEFAULT_FEE_LEVEL, Executor } from "./engine/executor.ts";
+import { RentReclaimer } from "./engine/rent-reclaim.ts";
 import { DepositWatch } from "./engine/deposit-watch.ts";
 import type { Pulse } from "./engine/loop.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
@@ -54,6 +56,8 @@ export interface App {
   /** Moves a strategy's money between its own chains by Relay under the owner's policy (engine/lane-funder.ts). */
   books: BooksWatch;
   laneFunder: LaneFunder;
+  /** Closes the wallets' own empty Solana token accounts while the owner's setting is on (ADR 0026). */
+  reclaimer: RentReclaimer;
   /** The Relay client the adapter and the funder share; a key saved in the panel is handed to it at once (engine/key-providers.ts). */
   relay: RelayClient;
   readiness: Readiness;
@@ -85,6 +89,16 @@ const DEFERRED_SYNC_MAX_WAIT_MS = 10 * 60_000;
 /** The first refresh of the baskets' liquidity waits for the engine to settle. */
 const FIRST_BASKET_LIQUIDITY_MS = 2 * 60_000;
 
+/** The hourly database upkeep; a failure is logged and the next hour tries again. */
+function upkeep(store: Store, config: Config, bus: EventBus): void {
+  try {
+    const removed = runMaintenance(store, config);
+    if (removed > 0) console.log(`[maintenance] removed ${removed} old events`);
+  } catch (err) {
+    bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
+  }
+}
+
 export async function createApp(config: Config, opts: { dbPath?: string; liquidity?: Partial<LiquidityWatchDeps> } = {}): Promise<App> {
   const store = new Store(openDb(opts.dbPath ?? dbPath(config.dataDir)));
   // The owner's own block explorers apply to every link the server builds (Telegram messages).
@@ -100,7 +114,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     pyth: { apiKey: config.pythApiKey, ...(config.pythUrl ? { baseUrl: config.pythUrl } : {}) },
     ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
   });
-  const prices = new PriceService(catalog);
+  const prices = followRouteGas(chains, new PriceService(catalog));
   const market = new MarketDataService({
     store,
     bus,
@@ -111,6 +125,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // An on-demand run (started now and then to catch up) refreshes what is in use or looked at, not the whole catalog.
     sweepCatalog: config.mode === "always",
   });
+  const credited = () => [scheduler, laneFunder].forEach((loop) => loop.wake());
   const monitor = new DepositMonitor({
     store,
     chains,
@@ -119,10 +134,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     catalog,
     pollMs: config.pollMs,
     pollIdleMs: config.pollIdleMs,
-    onCredited: () => {
-      scheduler.wake();
-      laneFunder.wake();
-    },
+    onCredited: credited,
+    onHeld: (walletId) => bridge.arrivalSeen(walletId),
   });
   const depositWatch = new DepositWatch({ store, chains, monitor });
   const readiness = new Readiness({ store, monitor, mode: config.mode });
@@ -147,7 +160,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     // Unclamped: a bridge adds its own claim back to it, and an over-claimed wallet must stay short (never signs with pots' money).
     freeBalance: (w, asset) => signedFreeOf(app, w, asset),
     executor,
-    onCredited: () => scheduler.wake(),
+    onCredited: credited,
     onAwaited: (chain) => monitor.boost(chain),
     onNeverLanded: () => laneFunder.wake(),
   });
@@ -181,6 +194,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
   });
 
   const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
+  const reclaimer = new RentReclaimer({ store, chains, vault, bus, config, feeLevel: DEFAULT_FEE_LEVEL, onQueued: () => executor.wake() });
 
   const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, cantSign, scans: () => monitor.scanHealth() });
 
@@ -200,6 +214,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bridge,
     bridgeAdapter,
     laneFunder,
+    reclaimer,
     books,
     relay,
     readiness,
@@ -272,17 +287,12 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
         void selfCheck({ store, chains, prices, liquidity, bus }).catch((err) =>
           bus.log("warn", "selfcheck", `The daily check of known assets stopped: ${(err as Error).message}`),
         );
-      if (config.mode === "always" && (["ethereum", "bsc", "solana"] as const).some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
+      if (config.mode === "always" && MAINNET_CHAINS.some((c) => chains.enabled(c))) timers.push(setInterval(known, 3600_000));
       // Every 5 min it checks whether the 30-min sweep is due; ranked tokens exist only after the first rank sync.
       timers.push(setInterval(() => void market.sweepCoinGecko(), 5 * 60_000));
-      const maintain = () => {
-        try {
-          const removed = runMaintenance(store, config);
-          if (removed > 0) console.log(`[maintenance] removed ${removed} old events`);
-        } catch (err) {
-          bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
-        }
-      };
+      const maintain = () => upkeep(store, config, bus);
+      // Every wallet is read at most once a day (engine/rent-reclaim.ts); the hourly look only finds which one is due.
+      timers.push(setInterval(() => void reclaimer.tick(), 3600_000));
       maintain();
       timers.push(setInterval(maintain, 3600_000));
       // Check-on-view measures in any mode. The baskets' refresh is background work: an on-demand run (started now and then to

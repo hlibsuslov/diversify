@@ -18,6 +18,22 @@ export interface UiMultiplier {
   at: number;
 }
 
+/**
+ * What a Solana mint says about its issuer's hold on it, read now: who may freeze an account, move or burn any holder's tokens
+ * (permanent delegate) and pause every transfer, whether transfers are paused, and the mint's own symbol and display multiplier.
+ * The classic token program has only the first.
+ */
+export interface MintControls {
+  token2022: boolean;
+  decimals: number;
+  freezeAuthority: string | null;
+  permanentDelegate: string | null;
+  pauseAuthority: string | null;
+  paused: boolean;
+  symbol: string | null;
+  multiplier: UiMultiplier | null;
+}
+
 export interface SweepItem {
   asset: string;
   amount: bigint;
@@ -107,6 +123,8 @@ export interface ChainDriver {
   getDecimals?(assets: readonly string[]): Promise<Map<string, number>>;
   /** Solana: the mint's Token-2022 display multiplier, read now; null when the mint has none that can be read. */
   getUiMultiplier?(asset: string): Promise<UiMultiplier | null>;
+  /** Solana: each mint's issuer controls in as few reads as the chain allows; an address that is no mint is missing. Throws when a read fails. */
+  getMintControls?(assets: readonly string[]): Promise<Map<string, MintControls>>;
 
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;
@@ -166,8 +184,18 @@ export interface ChainDriver {
   /**
    * Expected network fee (native base units) of the approval a swap paid with a token sends first, at `level`. Absent on
    * chains whose swaps need none (Solana).
+   * `count`: of that many approvals, where the caller knows how many are sent; absent, of what a swap may need on any route.
    */
-  estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
+  estimateApprovalFee?(level: FeeLevel, count?: number): Promise<bigint>;
+  /** How many approvals a first swap through this router sends (EVM: two through the Uniswap API, token to Permit2 and Permit2 to the router). */
+  approvalsThrough?(router: string): number;
+  /** The base fee this driver read last and when (ms), without a request; null before any read. Only chains with a base fee have it. */
+  lastBaseFee?(): { wei: bigint; at: number } | null;
+  /**
+   * What a transaction expected to pay `fee` at `level` must find on the wallet beyond that fee when it is signed (EVM: the gas limit at
+   * the ceiling price). Absent: nothing beyond the fee.
+   */
+  signingRoom?(fee: bigint, level: FeeLevel): Promise<bigint>;
   /**
    * buildSwap leaves the approval out while the allowance covers the buy (SwapBuildOptions.allowance), so the first buy of a batch through
    * a router can pay for all of them.
@@ -462,10 +490,15 @@ export interface SwapQuoteRequest {
   wallet: string;
   /**
    * The output is meant to be paid to someone else by the swap itself (direct delivery). Venues whose transactions can't be proven to
-   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap) are not offered then, so the owner's delivery policy keeps its
+   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap without a `recipient`) are not offered then, so the owner's delivery policy keeps its
    * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
    */
   directDelivery?: boolean;
+  /**
+   * With `directDelivery`: who the swap is to pay. A venue that builds its transaction with the quote (KyberSwap) builds it for this
+   * address, and is offered only when it is given; the transaction is held to it when the swap is built and when it is signed.
+   */
+  recipient?: string;
   /**
    * How much more a venue must pay than the pinned route to be chosen, instead of the owner's `minAdvantageBps`: 0 when the pinned
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).
@@ -513,6 +546,11 @@ export interface SwapQuote {
   gasEstimate: bigint | null;
   /** EVM: the gas behind it, where the quote tells it. */
   swapGas?: bigint;
+  /**
+   * What the wallet pays in network fees for this swap, native base units, where the quote knows it for certain: 0 for a fill its market
+   * maker pays for (Solana: a Jupiter order). Absent: a swap the wallet pays for, priced like any other.
+   */
+  networkFee?: bigint;
   /** Driver-specific data needed by buildSwap (path, fee tiers, Jupiter quoteResponse...). JSON-serialisable. */
   payload: unknown;
   /** Unix ms; buildSwap must refuse quotes older than the driver's limit. */
@@ -579,6 +617,8 @@ export interface TokenAccountInfo {
   isNative: boolean;
   /** Who may close it besides the owner's key: null = the owner. */
   closeAuthority: string | null;
+  /** Who may move its tokens besides the owner; absent or null = nobody. It never stops a close; the engine's own close leaves such an account alone. */
+  delegate?: string | null;
   /** The rent deposit closing returns (the account's lamports, less the wrapped SOL of a native account). */
   rentLamports: bigint;
   /** Token-2022 TransferFeeAmount extension with a withheld amount above zero: such an account can't be closed. */
@@ -618,6 +658,11 @@ export interface SimulationResult {
   fee: bigint | null;
   /** EVM: the gas behind it. */
   gas?: bigint;
+  /**
+   * Solana: what this very transaction pays when it lands, from its own message (signatures and compute budget); 0 where another signer
+   * pays. Never an estimate: the fee limit is held to it before the signature.
+   */
+  exactFee?: bigint;
   /** Amount of the output asset received, if the simulation can tell. */
   amountOut: bigint | null;
   logs?: string[];

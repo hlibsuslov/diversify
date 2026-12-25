@@ -79,7 +79,7 @@ rails that protect funds and keys hold even if that operator is careless, compro
   `DIVERSIFY_COOKIE_SECURE=true` and `http` otherwise, so the signed text states the scheme the panel is served on. A message is accepted only on the host
   it names.
 - **Owner-only routes**, refused to every API key regardless of scope: the vault, key and phrase reveal, the trading
-  mode, the withdrawal route (`/api/withdraw`), the daily limits for sends and for buying by keys, closing token accounts, address-book writes, API-key management, integration writes, deleting wallets, the list of
+  mode, the withdrawal route (`/api/withdraw`), the daily limits for sends and for buying by keys, closing token accounts and the switch that lets the engine close them by itself (ADR 0026), address-book writes, API-key management, integration writes, deleting wallets, the list of
   sign-in wallets and linking them, and data-source writes (RPC endpoints, explorers, checkers) (`OWNER_ONLY` in
   `api/http.ts`). A strategy's destination and delivery policy, and a manual buy paid to another address, need the
   owner's session too (`requireOwner`).
@@ -150,6 +150,10 @@ can undo each other's work. A key without bounds reaches all of it, as before.
   top-ups and pauses batching. A buy caught between simulation and signing goes back to `pending` unsigned; a buy
   signed but not yet sent is parked. Transactions already sent are tracked to completion; forwards and withdrawals
   go on, except those an API key started: they wait unsigned until the owner turns the stop off.
+- The engine's own close of empty Solana token accounts (ADR 0026) is one more owner switch, off by default and refused to every API key.
+  It is queued only in live mode with the vault unlocked, waits out the kill switch (the owner's own close goes on), and `assertLiveAllowed`
+  refuses it once the switch is off, also in the last look before the key is used. It can only close the wallet's own empty accounts with
+  the rent returned to the wallet (`assertSafeCloseAccountsTx`); a deposit that lands first makes the token program refuse the whole close.
 
 ### Limits (`engine/limits.ts`, `engine/executor.ts`, `engine/scheduler.ts`)
 
@@ -213,6 +217,11 @@ taxes or freezes transfers, will be bought if the user chose it.
 ### MCP server and AI agents (`apps/mcp`)
 
 - The MCP server is an HTTP client with an API key; it has no keys, database or chain access.
+- **The public door** (`--door`, off by default; [ADR 0023](adr/0023-a-public-door-for-hosted-apps.md)) is the one part meant for the internet: a process of its own
+  without keys or data. It marks its requests to the engine, which then takes only keys made for the internet (an end within 90 days, own daily limits) and no
+  session; the mark only takes away, so it needs no secret. A key's shape is checked before the engine is asked, and the key before the request's body is read.
+  Apps sign in with a 256-bit one-time code the owner makes in the panel; ChatGPT and Claude are pinned by client id and callback, and nothing a stranger names is
+  fetched. PKCE (S256) is required, codes work once.
 - The `diversify` command (`apps/mcp/src/cli.ts`) is the same client. Its questions, `--yes` and its refusal to spend prevent accidents;
   they are not a boundary: an agent with a shell can call the API with the same key. The key's scope is the boundary.
 - No tool can switch to live, send outside the owner's wallets and address book, edit the address book, touch keys or the vault, or
@@ -284,6 +293,8 @@ taxes or freezes transfers, will be bought if the user chose it.
 | Actor | What they could try | What stops it | Residual risk |
 |---|---|---|---|
 | Network attacker | Reach the panel | Loopback bind, wallet sign-in, rate limits, origin check, SameSite | Panel exposed by the operator against the docs; plain HTTP to a remote MCP URL (the MCP server warns) |
+| Stranger at the public door | Guess or replay a key, catch the sign-in, flood it | Only keys for the internet, 256-bit codes for one pinned app, PKCE, bounds on slow and many requests, no route to the panel | A link to the sign-in page sent by someone else: paste a code only after starting it in the app yourself. A flood can make the door unreachable, an emergency stop through it included: use the panel or Telegram |
+| Maker of the AI app, or who takes over the owner's account there | Use the key it holds; read all the app reads | The key's scope, daily limits, end; live trading and new recipients stay with the owner | Can spend up to the key's daily limits until it is revoked |
 | Hostile web page | DNS-rebind to the panel, frame it, reach an owner-only route through an encoded path | Host allowlist, `frame-ancestors 'none'` / `X-Frame-Options`, authorization on the router's canonical path, SameSite and origin check | Every name in `DIVERSIFY_ALLOWED_HOSTS` is trusted; the check does not replace the loopback bind |
 | Hostile token list or logo URL | Make the server fetch an internal address (SSRF), or an oversized body | Public-address check on IP literals and on every DNS answer, https only, size and redirect caps, image types only | Requests to public hosts still leave from the owner's IP |
 | Hostile backup file | Plant a key under another address, adopt a cheap KDF | Address-from-key check, KDF floor and ceiling, whole-backup refusal | A backup that contains a non-custodial vault wallet is refused too: its sealed key is the operator key, which does not derive the vault contract's address (see gap 15) |

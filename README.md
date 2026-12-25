@@ -34,7 +34,7 @@ stocks on DEXes and sends it to your cold wallet.**
 
 - **Deposit-triggered DCA.** Not "every Monday" but "money arrived, buy with it": salary, cashback or freelance
   payments sent to a strategy's address are invested automatically, in full or as a set share.
-- **Baskets, not single pairs.** Weighted baskets that mix top-1000 crypto and tokenized stocks (xStocks, Ondo, bStocks),
+- **Baskets, not single pairs.** Weighted baskets that mix top-1000 crypto and tokenized stocks (xStocks, Ondo, bStocks, Backpack),
   sector rotation, buy-only rebalancing toward target weights at a speed you choose
   ([basket changes](docs/BASKET_CHANGES.md)), and a "keep in stablecoins" share.
 - **Your server, your keys.** Runs on a Raspberry Pi or a VPS. Keys are encrypted on your machine and sign locally.
@@ -144,14 +144,14 @@ the swap*, a spent daily cap) pauses the strategy. The pot buys again by itself;
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/settings-dark.png">
         <img alt="Trading settings: paper or live mode, spending limits and gas reserve" src="docs/media/framed/settings.png">
       </picture>
-      <p align="center"><sub><b>Settings</b>: trading mode, limits and gas reserve</sub></p>
+      <p align="center"><sub><b>Settings › Mode &amp; limits</b>: trading mode, limits and gas reserve</sub></p>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/integrations-dark.png">
-        <img alt="Integrations settings: Telegram, AI agents over MCP and API keys" src="docs/media/framed/integrations.png">
+        <img alt="Agents and API keys: the keys, their shared limits and connecting an AI client" src="docs/media/framed/integrations.png">
       </picture>
-      <p align="center"><sub><b>Integrations</b>: Telegram, AI agents and API keys</sub></p>
+      <p align="center"><sub><b>Agents &amp; API keys</b>: keys, their limits and AI clients</sub></p>
     </td>
   </tr>
 </table>
@@ -325,7 +325,7 @@ reset, offline stop).
 ## AI agents
 
 An agent works through the MCP server or, when it has a shell, through the same `diversify` command. Both use an API key from
-*Settings → API keys*, and the server decides every call:
+*Settings → Agents & API keys*, and the server decides every call:
 
 | Scope | Adds |
 |---|---|
@@ -340,7 +340,7 @@ scopes only to an agent you trust with the strategies' money. For every key the 
 mode, moves between chains, new recipients, a strategy's destination, API keys and the vault.
 
 **One key per agent, each with its own bounds.** A key can be held to chosen strategies (those it creates join them), to its own
-daily limits under the shared ones and to an end date: in *Settings → API keys*, or `diversify create-api-key --name Bot
+daily limits under the shared ones and to an end date: in *Settings → Agents & API keys*, or `diversify create-api-key --name Bot
 --scope admin --strategies '[]' --daily-buy-usd 50`. The agent reads its bounds with `get_permissions`
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
@@ -358,6 +358,10 @@ diversify mcp config claude-code --profile laptop --via-ssh me@server
 diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker compose --profile mcp up -d
 claude mcp add --transport http diversify http://127.0.0.1:8788/mcp --header "Authorization: Bearer <your key>"
 ```
+
+**ChatGPT, Claude and other apps on the internet** run on their makers' computers and can't see your network. A separate door lets them in, through
+Tailscale Funnel, your own domain or OpenAI's tunnel: only MCP, only keys made for it, each with an end and daily limits. Off until you start it:
+[docs/HOSTED_APPS.md](docs/HOSTED_APPS.md).
 
 A new strategy is created switched off. Every write of a key is in the log, names from outside are marked as data, and errors
 carry a code and the next step. How it all fits together, in Russian: [docs/AI_AGENTS.ru.md](docs/AI_AGENTS.ru.md). Tools, other

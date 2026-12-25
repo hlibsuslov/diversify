@@ -1,6 +1,7 @@
 import { chooseStrategySection, expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
 import { basketRow, pickerOption, tokenPicker } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
+import { SETTINGS_PAGES } from "../../src/features/settings/settings-map.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
 // Runs in the "mobile" project (a phone viewport); the desktop project leaves this file out.
@@ -39,7 +40,7 @@ test("phone: the account page is reachable from the Settings tab and fits the sc
   expect(overflow, "the account page scrolls sideways").toBeLessThanOrEqual(0);
 });
 
-test("phone: a liquidity chip opens its table inside a 360 px screen, in the finder and the basket editor", async ({ page }) => {
+test("phone: a token's liquidity opens inside a 360 px screen, from the finder's chip and in a basket row's details", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/strategies/baskets");
   const label = (text: string) => t("liquidity.aria", { label: text });
@@ -71,8 +72,12 @@ test("phone: a liquidity chip opens its table inside a 360 px screen, in the fin
 
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
   const editor = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  await editor.getByRole("button", { name: label("Deep · up to $1K"), exact: true }).tap();
-  await insideScreen(label("Deep · up to $1K"));
+  const row = basketRow(editor, 1);
+  await row.getByTestId("row-status").tap();
+  const details = row.getByRole("region");
+  await expect(details.getByRole("heading", { name: t("liquidity.cost") })).toBeVisible();
+  const box = await details.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 360, "the details are wider than the screen").toBe(true);
   expect(await overflow(), "the basket editor scrolls sideways").toBeLessThanOrEqual(0);
 });
 
@@ -103,7 +108,7 @@ test("phone: the token picker is a sheet from the bottom of the screen", async (
   await link.click();
   await picker.getByRole("button", { name: tPlural("pickers.dialog.add", 1) }).click();
   await expect(picker).toBeHidden();
-  await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("LINK");
+  await expect(basketRow(dialog, 1)).toContainText("LINK");
 });
 
 test("phone: a wallet card keeps its actions inside it (Manage in the header, Receive | Send), and Send fits the screen at every step", async ({ page }) => {
@@ -164,23 +169,28 @@ test("phone: a wallet card keeps its actions inside it (Manage in the header, Re
   await fits("result");
 });
 
-test("phone: every settings page opens from the section bar, the last one too, and fits the screen", async ({ page }) => {
-  const pages = [
-    ["settings.nav.general", /\/settings$/],
-    ["settings.nav.notifications", /\/settings\/notifications$/],
-    ["settings.nav.integrations", /\/settings\/integrations$/],
-    ["settings.connections.nav", /\/settings\/connections$/],
-    ["settings.sources.nav", /\/settings\/sources$/],
-    ["settings.nav.advanced", /\/settings\/advanced$/],
-  ] as const;
-  await page.goto("/settings/account");
-  const bar = page.getByRole("navigation", { name: t("settings.nav.label") });
-  for (const [label, url] of pages) {
-    await bar.getByRole("link", { name: t(label) }).click();
-    await expect(page).toHaveURL(url);
-    await expect(page.getByRole("heading", { level: 1, name: t(label) })).toBeVisible();
+test("phone: every settings page opens from the index, leads back to it, and fits the screen", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: t("nav.settings") })).toBeVisible();
+  const index = page.getByRole("navigation", { name: t("settings.nav.label") });
+  const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const fits = async (what: string) => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow, `${t(label)} scrolls sideways`).toBeLessThanOrEqual(0);
+    expect(overflow, `${what} scrolls sideways`).toBeLessThanOrEqual(0);
+  };
+  await fits("the index");
+  for (const def of SETTINGS_PAGES.filter((p) => p.group !== null)) {
+    await index.getByRole("link", { name: new RegExp(`^${escapeRegExp(t(def.label))}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`${def.to}$`));
+    await expect(page.getByRole("heading", { level: 1, name: t(def.label) })).toBeVisible();
+    // No sidebar and no tab bar on a phone: the page itself is all there is, with one way back.
+    await expect(index).toHaveCount(0);
+    await fits(t(def.label));
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: t("settings.shell.back"), exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/settings$/);
   }
 });
 

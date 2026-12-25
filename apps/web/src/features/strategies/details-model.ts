@@ -7,7 +7,7 @@ export type DetailKey = "costs" | "delivery" | "schedule" | "batch" | "protectio
 
 /** The draft fields each row edits: an error on one opens the row, Reset puts them back. */
 export const DETAIL_FIELDS: Record<DetailKey, (keyof StrategyDraft)[]> = {
-  costs: ["feeLevel", "maxFeePct", "feePolicy", "maxLegFeePct", "minBatchUsd"],
+  costs: ["feeLevel", "maxFeePct", "feePolicy", "maxLegFeePct", "minBatchUsd", "gasWaitHours"],
   delivery: ["delivery"],
   schedule: ["scheduleMode", "every", "atUtc", "weekday", ...CALENDAR_FIELDS, "thresholdUsd"],
   batch: ["catchUpBps", "maxAssetsPerBuy", "executionMode"],

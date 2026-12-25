@@ -40,6 +40,13 @@ import { registerBasketRoutes } from "./routes-baskets.ts";
 const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
 
+/** An edit that doesn't name the execution mode, the retry time or the wait for a cheaper network fee leaves them as they are. */
+const keptUnnamed = (body: Partial<Pick<StrategyRow, "executionMode" | "retryMinutes" | "gasWaitHours">>, existing: StrategyRow) => ({
+  executionMode: body.executionMode ?? existing.executionMode,
+  retryMinutes: body.retryMinutes ?? existing.retryMinutes,
+  gasWaitHours: body.gasWaitHours ?? existing.gasWaitHours,
+});
+
 /**
  * Strategies (when and how to buy), and the routes around them in the order they are registered: baskets (routes-baskets.ts), a deposit's
  * split, closing, replanning, pricing, the pot's money, the batch before it happens, gas and analytics.
@@ -67,7 +74,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     },
     async (req) => {
       requireAdmin(req);
-      // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings → Trading; ANY_TIME_DEX until
+      // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings › Buying; ANY_TIME_DEX until
       // changed) unless it asks for others (older ones keep what they always did). The default is filled in before the checks, so a
       // default that needs a premium limit is refused without one like a named policy is.
       const { laneTransfers, shareWallet, ...given } = req.body;
@@ -138,8 +145,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
     const speed = body.catchUpBps === undefined && body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
     const before = configVersion(app.store, existing).fingerprint;
-    // An edit that doesn't name the execution mode or the retry time leaves them as they are.
-    const mode = { executionMode: req.body.executionMode ?? existing.executionMode, retryMinutes: req.body.retryMinutes ?? existing.retryMinutes };
+    const mode = keptUnnamed(req.body, existing);
     // Its lanes follow the wallet it started on: a strategy with lanes keeps it, like one with history.
     if (body.walletId !== existing.walletId && app.store.lanesOf(existing).length > 0)
       throw new HttpError(

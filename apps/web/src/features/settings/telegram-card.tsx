@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLinkIcon, LinkIcon, SendIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -17,7 +18,6 @@ import { usePatchTelegram, useRebindTelegram, useRemoveTelegram, useSetupTelegra
 import { useT, type MessageKey } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { HelpLink } from "@/features/help/help-link";
-import { StatusBadge } from "./integration-card";
 import { useUnsavedChanges } from "./leave-guard";
 import { bareUsername, handle, TELEGRAM_STATUS } from "./notifications-model";
 import { SettingsGroup, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
@@ -47,7 +47,14 @@ export function TelegramCard() {
         id="telegram"
         icon="/services/telegram.svg"
         title={t("settings.telegram.title")}
-        badge={badge && <StatusBadge tone={badge.tone}>{t(badge.label)}</StatusBadge>}
+        badge={
+          badge && (
+            <Badge variant={badge.tone}>
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+              {t(badge.label)}
+            </Badge>
+          )
+        }
         description={t("settings.telegram.desc")}
       >
         {tg.isPending ? (

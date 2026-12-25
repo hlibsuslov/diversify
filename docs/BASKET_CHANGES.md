@@ -36,7 +36,8 @@ the pot for that token and bought once what is kept for it is.
 
 No buy is smaller than the fee limit allows: one buy's network fee over *Highest fee share* (`maxFeePct`). A $4.40 batch
 with a $0.024 fee and a 2% limit makes at most three buys of $1.20 or more, so the smallest shares are left out. Blank
-(`"auto"`) *Most tokens per batch* means as many tokens as that allows. With Off, a token left out is owed its share by
+(`"auto"`) *Most tokens per batch* means as many tokens as are worth making: buys whose fee is at most a quarter of that limit ($4.80
+here, so this batch buys one token), or one token when the batch pays for none (ADR 0024). With Off, a token left out is owed its share by
 weight and goes first in the next batches, so over time every token gets its weight; Gently and Fast need no such
 memory, as what you hold already shows what is missing.
 

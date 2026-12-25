@@ -5,6 +5,7 @@ import {
   NATIVE,
   Token,
   UNKNOWN_ERROR_CODE,
+  MAX_BASKET_ITEMS,
   Wallet,
   errorCodeInfo,
   errorCodeOf,
@@ -295,7 +296,10 @@ export const SENDS: ToolAnnotations = { ...SPENDS, idempotentHint: true };
 
 export type AssetResolver = (refs: ReadonlyArray<{ chain: ChainKey; asset: string }>) => Promise<AssetLookup>;
 
-const MAX_LOOKUPS_PER_CALL = 25;
+/** Two full baskets (a basket's tokens and their alternatives); the tokens of a longer answer are named by later calls. */
+const MAX_LOOKUPS_PER_CALL = 2 * MAX_BASKET_ITEMS;
+/** Lookups sent at once: the engine reads an unknown token from its chain, and 60 at once were a burst on its RPC. */
+const LOOKUPS_AT_ONCE = 6;
 
 export function tokenPath(chain: ChainKey, address: string): string {
   return `/api/tokens/${chain}/${encodeURIComponent(normalizeAsset(chain, address))}`;
@@ -315,16 +319,19 @@ export function createAssetResolver(api: DiversifyClient): AssetResolver {
       const key = keyOf(ref.chain, ref.asset);
       if (ref.asset !== NATIVE && !known.has(key)) missing.set(key, ref);
     }
-    await Promise.all(
-      [...missing].slice(0, MAX_LOOKUPS_PER_CALL).map(async ([key, ref]) => {
+    const queue = [...missing].slice(0, MAX_LOOKUPS_PER_CALL);
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [key, ref] = next;
         try {
           const token = await api.get(tokenPath(ref.chain, ref.asset), Token);
           known.set(key, { symbol: untrusted(token.symbol, 24), decimals: token.decimals });
         } catch {
           // Unknown or unreachable token: its amounts are shown in raw base units.
         }
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, worker));
     return (chain, asset) => (asset === NATIVE ? nativeInfo(chain) : (known.get(keyOf(chain, asset)) ?? null));
   };
 }

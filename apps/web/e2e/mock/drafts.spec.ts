@@ -66,7 +66,7 @@ test("a strategy draft survives a trip to Connections, stays apart from the live
     await expect(dialog).toBeHidden();
     await goTo(page, "settings");
     await page
-      .getByRole("link", { name: t("settings.connections.nav") })
+      .getByRole("link", { name: t("settings.shell.pages.connections") })
       .first()
       .click();
     await expect(page).toHaveURL(/\/settings\/connections$/);
@@ -249,5 +249,5 @@ test("a basket opened from the catalog with a token offers the old new-basket dr
   await expect(editor.getByRole("textbox", { name: t("baskets.dialog.name") })).toHaveValue("");
   await editor.getByRole("button", { name: t("drafts.discard") }).click();
   await expect(editor.getByText(t("drafts.found"))).toHaveCount(0);
-  await expect(basketRow(editor, 1).getByRole("combobox")).toContainText("LINK");
+  await expect(basketRow(editor, 1)).toContainText("LINK");
 });

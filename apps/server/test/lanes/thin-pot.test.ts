@@ -111,24 +111,41 @@ afterEach(async () => {
 });
 
 describe("a pot too thin for every token's share", () => {
-  it("buys four tokens with $2.48 and owes the fifth, which goes first with the next money", async () => {
+  it("buys one token with $2.48 where it bought four, and the next one with the next money (ADR 0024)", async () => {
+    // The smallest buy is $0.61; one worth making, at a quarter of the fee limit, $2.43: the pot makes one.
     arrived(2.475531);
     await rig.app.scheduler.tick();
     const first = buys("bsc");
-    expect(new Set(first.map((e) => e.assetOut))).toEqual(new Set(AWAY.slice(0, 4)));
-    for (const e of first) expect(usdOf(e.amountIn)).toBeCloseTo(0.6189, 3);
+    expect(first.map((e) => e.assetOut)).toEqual([AWAY[0]]);
+    expect(usdOf(first[0]!.amountIn)).toBeCloseTo(2.4755, 3);
     expect(first.reduce((n, e) => n + BigInt(e.amountIn), 0n)).toBe(units("bsc", 2.475531));
     const owed = readOwed(store(), `${s.id}:bsc`);
-    expect(owed.get(AWAY[4]!)).toBeCloseTo(0.4951, 3);
+    for (const token of AWAY.slice(1)) expect(owed.get(token)).toBeCloseTo(0.4951, 3);
     expect([...owed.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(0, 3);
 
+    // $0.70 pays for one smallest buy and none worth making: one token, the first of those behind.
     arrived(0.7);
     await rig.app.scheduler.tick();
     expect(
       buys("bsc")
         .filter((e) => !first.some((f) => f.id === e.id))
         .map((e) => e.assetOut),
-    ).toEqual([AWAY[4]]);
+    ).toEqual([AWAY[1]]);
+  });
+
+  it("with a catch-up speed it buys four, as before ADR 0024: without the ledger a token left out would get no turn", async () => {
+    await rig.close();
+    await world({ catchUpBps: 3_000 });
+    arrived(2.475531);
+    await rig.app.scheduler.tick();
+    expect(buys("bsc")).toHaveLength(4);
+  });
+
+  it("buys four of five once four are worth making", async () => {
+    arrived(4 * 2.44);
+    await rig.app.scheduler.tick();
+    expect(new Set(buys("bsc").map((e) => e.assetOut))).toEqual(new Set(AWAY.slice(0, 4)));
+    expect(readOwed(store(), `${s.id}:bsc`).get(AWAY[4]!)).toBeCloseTo(1.952, 3);
   });
 
   it('keeps every share with "all", as before', async () => {
@@ -142,7 +159,7 @@ describe("a pot too thin for every token's share", () => {
 });
 
 describe("a move for a pot that would buy nothing on arrival", () => {
-  // Leaving Ethereum takes about $1.50 at the 5% limit, so the smallest buy is made $3 here: what holds the move is the pot, not its cost.
+  // Leaving Ethereum takes about $1.14 at the 5% limit, so the smallest buy is made $3 here: what holds the move is the pot, not its cost.
   beforeEach(() => {
     feeUsd = 0.03;
     store().updateSettings({ crossChain: { ...store().getSettings().crossChain, maxBridgeFeePct: 5 } });
@@ -159,6 +176,25 @@ describe("a move for a pot that would buy nothing on arrival", () => {
 
     deposit("ethereum", 1);
     expect(await funder().tick()).toMatchObject([{ outcome: "started" }]);
+  });
+
+  it("counts only what can move now: a coin too small to move justifies no move of the other", async () => {
+    const inUsdc = (usd: number) =>
+      planDeposit(store(), lane("ethereum"), depositOf(rig.app, lane("ethereum"), stable("ethereum", "USDC"), units("ethereum", usd)));
+    // $2.10 in USDT could move, $1.10 in USDC could not (from $1.14 at the 5% limit). Together they would buy a token ($3.04 on arrival);
+    // the $2.10 alone would arrive as $2.00 and buy nothing.
+    deposit("ethereum", 4.2);
+    inUsdc(2.2);
+    const f = funder();
+    expect(await f.tick()).toMatchObject([{ outcome: "waiting" }, { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$1\.14/) }]);
+    expect(relay.asked).toHaveLength(0);
+    const waits = (await state("bsc")).owed.map((o) => o.wait!).sort((a, b) => a.code.localeCompare(b.code));
+    expect(waits).toMatchObject([
+      { code: "pot", needUsd: expect.closeTo(3, 4), haveUsd: expect.closeTo(1.995, 4) },
+      { code: "size", haveUsd: 1.1, needUsd: 1.14 },
+    ]);
+    inUsdc(0.4);
+    expect(await f.tick()).toMatchObject([{ outcome: "started" }, { outcome: "started" }]);
   });
 
   it("counts what the pot there already holds", async () => {

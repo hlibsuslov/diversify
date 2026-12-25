@@ -628,6 +628,16 @@ export function ownerCommands(): Command[] {
       done: "Saved.",
     }),
     command({
+      name: "set_rent_reclaim",
+      title: "Reclaim Solana account deposits automatically: on or off",
+      about: "Let the engine close the wallets' empty Solana token accounts by itself; their rent returns to the same wallet. Off by default.",
+      route: "PATCH /api/settings/reclaim-rent",
+      input: { enabled: z.boolean().describe("On or off.") },
+      levels: ["none", "spend"],
+      consent: (a) => (a.enabled === false ? "none" : "spend"),
+      done: "Saved.",
+    }),
+    command({
       name: "create_bridge",
       title: "Plan a transfer of USDC to another network",
       about: "Plan a transfer of USDC between two of your wallets on different networks. Nothing moves until approve-bridge.",

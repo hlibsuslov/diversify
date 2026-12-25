@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
-import { MOCK_TOKENS } from "../../src/chains/mock/driver.ts";
+import { MAX_BASKET_ITEMS, NATIVE, type Strategy, type Wallet } from "@diversify/shared";
+import { MOCK_TOKENS, registerMockToken } from "../../src/chains/mock/driver.ts";
 import { CB, esc, failuresMessage, killSwitchMessage, lateDepositMessage, link } from "../../src/notify/telegram-format.ts";
-import { journalLine, type JournalEntry } from "../../src/notify/telegram-screens.ts";
+import { CAPTION_MAX, journalLine, visibleLength, type JournalEntry } from "../../src/notify/telegram-screens.ts";
 import { configureAndBind, dayCard, harness, message, OWNER, PASSWORD, tap, type Harness } from "./helpers.ts";
 
 const E18 = 10n ** 18n;
@@ -185,6 +185,56 @@ describe("notifications from engine events", () => {
     await h.bot.flushBursts();
     expect(dayCard(h)).not.toMatch(/Deposits|💰/);
     expect(dayCard(h)).toContain("Buys: <b>2</b>");
+  });
+
+  it("a full basket: 60 buys of one deposit, and every message and screen stays within Telegram's limits", async () => {
+    const w = await wallet();
+    const tokens = Array.from({ length: MAX_BASKET_ITEMS }, (_, i) => `0x${(0xa000 + i).toString(16).padStart(40, "0")}`);
+    tokens.forEach((address, i) => registerMockToken({ address, symbol: `WIDE${i}`, name: `Wide token <${i}>`, decimals: 18, priceUsd: 1 + i }));
+    const items = tokens.map((token, i) => ({ token, weightBps: i < 40 ? 167 : 166 }));
+    const basket = await h.call<{ id: string }>("POST", "/api/baskets", { name: "Wide", chain: "mock", items });
+    expect(basket.status, basket.raw).toBe(200);
+    const made = await h.call<Strategy>("POST", "/api/strategies", {
+      name: "Sixty at once",
+      enabled: true,
+      walletId: w.id,
+      percentBps: 10_000,
+      triggerAssets: ["*", NATIVE],
+      allocation: { mode: "basket", basketId: basket.body.id },
+      maxAssetsPerBuy: "all",
+    });
+    expect(made.status, made.raw).toBe(200);
+    await h.call("POST", "/api/deposits/simulate", { walletId: w.id, asset: NATIVE, amount: (100n * E18).toString() });
+    await h.app.scheduler.tick();
+    const legs = h.app.store.listExecutions({ kind: "auto_buy", limit: 100, offset: 0 }).items;
+    expect(legs).toHaveLength(MAX_BASKET_ITEMS);
+    for (const e of legs) await h.app.executor.drive(e.id);
+    await vi.waitFor(async () => {
+      await h.bot.flushBursts();
+      expect(dayCard(h)).toContain(`Buys: <b>${MAX_BASKET_ITEMS}</b>`);
+    });
+    // Every screen the owner can open, with the basket's 60 tokens held and 60 buys in the journal.
+    await h.bot.handleUpdate(message(OWNER, "/start"));
+    const screens = [
+      CB.portfolio,
+      CB.wholePortfolio,
+      CB.activity(0),
+      CB.activity(5),
+      CB.strategies,
+      CB.strategy(made.body.id),
+      CB.needs,
+      CB.addresses,
+      CB.reports,
+      CB.home,
+    ];
+    for (const screen of screens) await tap(h, screen);
+    const shown = h.tg.shown();
+    expect(shown.length).toBeGreaterThan(screens.length);
+    for (const m of shown) {
+      const caption = m.params.caption !== undefined || m.params.media !== undefined;
+      if (!m.params.rich_message) expect(visibleLength(m.text), m.text.slice(0, 80)).toBeLessThanOrEqual(caption ? CAPTION_MAX : 4096);
+      else expect((m.params.rich_message as { blocks: unknown[] }).blocks.length).toBeLessThanOrEqual(500);
+    }
   });
 
   it("reports every send an API key makes, with sound", async () => {

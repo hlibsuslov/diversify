@@ -195,7 +195,11 @@ describe("a fee ceiling (bridge transactions)", () => {
     expect(markets()).toBe(before);
     await driver.estimateDeliveryFee(USDC, "standard", { fresh: true });
     expect(markets()).toBe(before + 1);
-    await driver.estimateApprovalFee("standard");
+    const one = await driver.estimateApprovalFee("standard");
+    expect(markets()).toBe(before + 1);
+    // Of as many approvals as the caller knows are sent; one through every router but the Uniswap API's.
+    expect(await driver.estimateApprovalFee("standard", 3)).toBe(3n * one);
+    expect([driver.approvalsThrough("uniswap-v3"), driver.approvalsThrough("kyberswap"), driver.approvalsThrough("uniswap-api")]).toEqual([1, 1, 2]);
     expect(markets()).toBe(before + 1);
   });
 });

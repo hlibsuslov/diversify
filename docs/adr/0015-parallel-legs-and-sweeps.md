@@ -53,6 +53,7 @@ wait for it for ever. While a switch holds it, it is looked at every 10 s and th
 
 - Four transactions of one wallet can be in flight, so an emergency stop can find up to four already sent, where it found one before.
 - The recipient's token accounts are opened in one transaction: a sweep of 6 new tokens needs about 0.012 SOL of rent at once.
+  (Note, 2026-12-24: the rent was lowered since; 6 accounts of 165 bytes now need 4,526,850 lamports, 0.0045 SOL.)
 - Without a Jupiter key only 5 swaps can be built in 10 s, then one per 2 s: for a large batch that is the limit, not the chain.
 
 ## Not chosen

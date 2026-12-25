@@ -1,3 +1,4 @@
+import { DOOR_HEADER } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -92,6 +93,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/key-(sends|buys)$/],
   // Cross-chain: turning bridging on, and every bridge operation (planning, approving, resuming) move or free money across chains.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
+  // The engine closing token accounts by itself signs live transactions nobody confirmed one by one: the owner's switch (ADR 0026).
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/reclaim-rent$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
@@ -302,7 +305,10 @@ async function servePanel(server: FastifyInstance, webDir: string): Promise<void
 
 function authenticate(app: App, req: FastifyRequest, reply: FastifyReply): Principal | null {
   const header = req.headers.authorization;
-  if (header?.startsWith("Bearer ")) return app.auth.apiKey(header.slice(7).trim());
+  // The public door says so itself; it can only take rights away. Nothing but a key is a way in from there.
+  const door = req.headers[DOOR_HEADER] !== undefined;
+  if (header?.startsWith("Bearer ")) return app.auth.apiKey(header.slice(7).trim(), door);
+  if (door) return null;
   if (app.auth.mode === "none") return { kind: "local", address: null, scope: "admin" };
   const token = req.cookies[SESSION_COOKIE];
   if (token !== undefined) return app.auth.session(token);

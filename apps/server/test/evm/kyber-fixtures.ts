@@ -95,3 +95,51 @@ export function tampered(name: CaseName, change: (execution: Execution, tx: Kybe
   tx.data = encodeFunctionData({ abi: KYBER_SWAP_ABI, functionName: "swap", args: [execution as never] });
   return tx;
 }
+
+/**
+ * Builds that pay another address than the sender, recorded on 2026-12-25 from the public API: for each case one GET /routes, then
+ * POST /route/build twice with that routeSummary and slippage 100 bps, once with recipient = sender and once with the recipient below.
+ * Senders and the recipient are public addresses of others; nothing was signed or sent. Simulated the same minutes with eth_simulateV1
+ * (bsc-dataseed.binance.org, ethereum-rpc.publicnode.com; the sender's stable balance and allowance set by state override): in 7 of the 8
+ * the output arrived at the recipient and nothing at the sender, the call reverted with "Return amount is not enough" when
+ * minReturnAmount was doubled, and also when dstReceiver was set back to the sender while the executor still paid the recipient (the
+ * router measures at dstReceiver). bsc-usdt-cake-100 (a prop AMM's quote, three minutes old by then) reverted with "Call failed" for
+ * the sender's build and the recipient's alike.
+ */
+export const PAID: Address = getAddress("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+const SENDER = { 1: getAddress("0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"), 56: getAddress("0x8894E0a0c962CB723c1976a4421c95949bE2D4E3") } as const;
+export const RECIPIENT_CASES = [
+  "bsc-usdt-cake-10",
+  "bsc-usdt-cake-100",
+  "bsc-usdt-tslaon-10",
+  "bsc-usdt-tslaon-100",
+  "eth-usdc-link-10",
+  "eth-usdc-link-100",
+  "eth-usdc-tslaon-10",
+  "eth-usdc-tslaon-100",
+] as const;
+export type RecipientCase = (typeof RECIPIENT_CASES)[number];
+
+/** One recorded pair: the transaction built for the sender and the one built for the recipient, and what the guard holds each to. */
+export function recipientCase(name: RecipientCase) {
+  const chainId = name.startsWith("eth") ? 1 : 56;
+  const summary = fixture<RoutesAnswer>(`recipient/${name}.routes`).data.routeSummary as RoutesAnswer["data"]["routeSummary"] & {
+    tokenIn: Address;
+    tokenOut: Address;
+  };
+  const tx = (who: "to-sender" | "to-recipient"): KyberSwapTx => {
+    const built = fixture<BuildAnswer>(`recipient/${name}.${who}.build`).data;
+    return { to: built.routerAddress, data: built.data, value: built.transactionValue, chainId };
+  };
+  const intent: KyberSwapIntent = {
+    chainId,
+    wallet: SENDER[chainId],
+    tokenIn: getAddress(summary.tokenIn),
+    tokenOut: getAddress(summary.tokenOut),
+    amountIn: BigInt(summary.amountIn),
+    minOut: minOutFor(BigInt(summary.amountOut), SLIPPAGE_BPS),
+  };
+  return { intent, toSender: tx("to-sender"), toRecipient: tx("to-recipient") };
+}
+
+export const executionOf = (tx: KyberSwapTx): Execution => decodeFunctionData({ abi: KYBER_SWAP_ABI, data: tx.data as Hex }).args[0] as unknown as Execution;

@@ -364,6 +364,29 @@ describe("preflight: how many tokens one batch can buy, and the books against th
     expect(pre.allocation!.note).toMatch(/maxAssetsPerBuy 4 limits each batch to 4 of the basket's 20 tokens; the fee limit would allow 20/);
   });
 
+  it('counts the buys worth making for "auto": fewer than the fee limit alone would allow (ADR 0024)', async () => {
+    const w = await setupWallet();
+    const limited = await techFuture20(w.id, { enabled: false, maxAssetsPerBuy: 20 });
+    const s = await techFuture20(w.id, { enabled: false, maxAssetsPerBuy: "auto" });
+    app.chains.mock.injectDeposit(w.address, mUSD, DEPOSIT);
+    await app.monitor.tick("mock");
+    // A fee at which the money pays for 20 smallest buys and more.
+    const fee = await app.chains.mock.estimateSwapFee("standard");
+    const dear = vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(fee * 5n);
+    const preflight = async (id: string) => (await call<import("@diversify/shared").Preflight>("GET", `/api/strategies/${id}/preflight`)).body.allocation!;
+    const [byLimit, auto] = [await preflight(limited.id), await preflight(s.id)];
+    expect(byLimit.feasibleTokens).toBe(20);
+    expect(auto.smallestBuyUsd).toBe(byLimit.smallestBuyUsd);
+    // A quarter of the fee limit a buy: a quarter of the count, rounded down.
+    expect(auto.feasibleTokens).toBe(Math.floor(auto.forUsd! / (4 * auto.smallestBuyUsd!)));
+    expect(auto.feasibleTokens).toBeLessThan(20);
+    dear.mockRestore();
+    expect(auto).toMatchObject({
+      limitedBy: "fees",
+      note: expect.stringMatching(/"auto" counts buys of \$[\d.]+ or more, whose fee is a quarter of the limit/),
+    });
+  });
+
   it("blocks with pot_exceeds_balance when the pots claim more than the wallet holds", async () => {
     const w = await setupWallet();
     const s = await techFuture20(w.id, { enabled: false });

@@ -65,6 +65,7 @@ describe("a Solana deposit's simulation", () => {
       rpc: {
         getLatestBlockhash: () => rpcContext({ blockhash: addr(77), lastValidBlockHeight: 4242 }),
         getFeeForMessage: () => rpcContext(5_000),
+        getMinimumBalanceForRentExemption: () => 790_525, // 179 bytes, read 2026-12-24
         simulateTransaction: () => simulation({ preBalances: [LAMPORTS], postBalances: [LAMPORTS - 5_000], ...over }),
       },
     });

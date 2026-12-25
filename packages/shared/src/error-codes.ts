@@ -183,7 +183,7 @@ const NOTES: Record<string, readonly string[]> = {
     "Usual causes: a fast market, a thin pool, or a limit that is tight for a volatile token.",
     "Each new try takes a fresh quote, then other venues, then a smaller part. The engine never raises your limit.",
   ],
-  "DVF-FND-002": ["On Solana every token new to the wallet also needs about 0.002 SOL of account rent, a refundable deposit."],
+  "DVF-FND-002": ["On Solana every token new to the wallet also needs about 0.00075 SOL of account rent (December 2026), a refundable deposit."],
   "DVF-TX-006": [
     "6020 (0x1784) means something else in each program: InvalidProgramAuthority in Jupiter, NotConsumingFullAmountIn in Meteora DLMM Pro. When the error doesn't name its program, its cause is not known.",
   ],
@@ -646,7 +646,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     true,
     "Network node is busy",
     "The chain's RPC node is rate limiting requests.",
-    "Nothing to do for now; add your own RPC in Settings › Connections if it lasts.",
+    "Nothing to do for now; add your own RPC in Settings › Networks & keys if it lasts.",
   ),
   e(
     "DVF-RPC-002",
@@ -655,7 +655,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     false,
     "Network node refused access",
     "The RPC node refused access (key missing, wrong or out of credit).",
-    "Check the RPC and its key in Settings › Connections.",
+    "Check the RPC and its key in Settings › Networks & keys.",
   ),
   e(
     "DVF-RPC-003",
@@ -682,7 +682,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     false,
     "Network node rejected a request",
     "The RPC node rejected the request.",
-    "If it repeats, try another RPC in Settings › Connections.",
+    "If it repeats, try another RPC in Settings › Networks & keys.",
   ),
   e(
     "DVF-PRV-001",
@@ -691,7 +691,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     true,
     "Outside service is busy",
     "An outside service (aggregator, bridge, price source) is rate limiting requests.",
-    "Nothing to do; a provider key in Settings › Connections raises the limit.",
+    "Nothing to do; a provider key in Settings › Networks & keys raises the limit.",
   ),
   e(
     "DVF-PRV-002",
@@ -709,7 +709,7 @@ export const ERROR_CODES: readonly ErrorCodeInfo[] = Object.freeze([
     false,
     "Outside service refused the key",
     "An outside service refused the request (key missing or wrong).",
-    "Check the provider's key in Settings › Connections.",
+    "Check the provider's key in Settings › Networks & keys.",
   ),
   e(
     "DVF-PRV-004",

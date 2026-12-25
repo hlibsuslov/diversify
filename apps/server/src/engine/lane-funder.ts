@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CASH, CHAINS, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey } from "@diversify/shared";
+import { CASH, CHAINS, laneCoinAddress, waitRecord, type BridgePlan, type ChainKey, type PegPrice } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
@@ -15,7 +15,8 @@ import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { setAsideDust } from "./dust.ts";
 import type { EventBus } from "../db/events.ts";
 import { Loop, loopFailed, type Pulse, Steps } from "./loop.ts";
-import { netOppositeDebts } from "./lane-netting.ts";
+import { netDebts, nettedText, pegsToRead } from "./lane-netting.ts";
+import type { PriceService } from "./prices.ts";
 import { gasUsdOf, hasMoveGas, laneBalance, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
@@ -71,7 +72,8 @@ export interface LaneQuoter {
 export interface LaneFunderDeps {
   store: Store;
   chains: { enabled(chain: ChainKey): boolean } & OriginGasDeps["chains"];
-  prices: OriginGasDeps["prices"];
+  /** `pegPrice`: what USDT and USDC trade at; without it only the same coin is netted. */
+  prices: OriginGasDeps["prices"] & Partial<Pick<PriceService, "pegPrice">>;
   vault: Pick<Vault, "unlocked">;
   bus: Pick<EventBus, "log" | "logThrottled">;
   config: Pick<Config, "allowLive">;
@@ -348,8 +350,10 @@ export class LaneFunder {
   }
 
   /**
-   * A deposit was split between lanes, or a transfer's transaction is proven never to have landed: what one lane owes another is looked at
-   * now. Any other transfer that failed or was refunded waits for the next tick, so it can't start again in a circle.
+   * What one lane owes another is looked at now: a deposit was split between lanes, a transfer arrived (deposits held for it are
+   * released) or was refunded (its money is owed again), its transaction is proven never to have landed, or the owner answered a
+   * proposal. A pass wakes nothing by itself, and a lane that fails or is refunded twice in a row pauses (lane-waits.ts), so a wake
+   * can't start transfers in a circle. A transfer that failed any other way waits for the next tick.
    */
   wake(): void {
     this.loop?.wake();
@@ -385,27 +389,28 @@ export class LaneFunder {
     } catch (err) {
       this.deps.bus.logThrottled("lanes.release", 60_000, "warn", "lanes.funder", `Releasing held deposits failed: ${errorMessage(err)}`);
     }
-    try {
-      // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
-      // the lane it sits on spends it. Like held deposits, whatever the switches say. So is what a strategy with its moves between chains
-      // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011).
-      for (const strategy of this.store.listStrategies()) {
-        if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
+    // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
+    // the lane it sits on spends it. Like held deposits, whatever the switches say. So is what a strategy with its moves between chains
+    // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011). Each strategy by
+    // itself: one whose books can't be freed doesn't keep the others' money set aside.
+    for (const strategy of this.store.listStrategies()) {
+      if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
+      try {
         const freed = strategy.laneTransfers ? releaseStrandedReservations(this.store, strategy) : endMoves(this.store, strategy.id);
         if (freed > 0)
           this.deps.bus.log("info", "lanes.freed", `${strategy.name}: money set aside for another chain is spent where it is`, {
             strategyId: strategy.id,
             credits: freed,
           });
+      } catch (err) {
+        this.deps.bus.logThrottled(
+          `lanes.stranded:${strategy.id}`,
+          60_000,
+          "warn",
+          "lanes.funder",
+          `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
+        );
       }
-    } catch (err) {
-      this.deps.bus.logThrottled(
-        "lanes.stranded",
-        60_000,
-        "warn",
-        "lanes.funder",
-        `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
-      );
     }
     for (const { id } of this.store.listStrategies()) await this.steps.take(id, () => this.fundStrategy(id, out));
     return out;
@@ -429,7 +434,7 @@ export class LaneFunder {
     const chains = strategyChains(this.store, strategy);
     let short: Map<string, PotNeed>;
     try {
-      short = await potShortfalls(this.store, this.deps.scheduler, strategy, lanes, groups);
+      short = await potShortfalls(this.deps, strategy, lanes, groups);
     } catch (err) {
       // A threshold lane's need can't be told: nothing of this strategy moves before it can.
       this.deps.bus.logThrottled("lanes.pot", 60_000, "warn", "lanes.funder", `Reading a lane's pot failed: ${errorMessage(err)}`, {
@@ -463,6 +468,7 @@ export class LaneFunder {
    */
   private async settleBooks(id: string): Promise<{ strategy: StrategyRow; groups: Group[] } | null> {
     const values = new Map<string, number | null>();
+    const pegs = new Map<string, PegPrice | null>();
     for (;;) {
       const s = this.store.getStrategy(id);
       if (!s || s.lifecycle !== "active" || this.store.lanesOf(s).length < 2 || this.store.getSettings().killSwitch) return null;
@@ -478,16 +484,26 @@ export class LaneFunder {
         }
         continue;
       }
+      if (await this.readPegs(s, pegs)) continue;
       for (const d of owed) setAsideDust(this.store, this.deps.bus, s, d, values.get(d) ?? null);
-      for (const n of netOppositeDebts(this.store, s)) {
-        const [a, b] = n.between.map((c) => CHAINS[c].name);
-        this.deps.bus.log("info", "lanes.netted", `${s.name}: ${a} and ${b} owed each other $${n.usd.toFixed(2)} in ${n.coin}; each keeps its own`, {
-          strategyId: s.id,
-          ...n,
-        });
-      }
+      const netted = netDebts(this.store, s, (chain, asset) => pegs.get(`${chain}:${asset}`) ?? null, this.now());
+      for (const n of netted) this.deps.bus.log("info", "lanes.netted", nettedText(s.name, n), { strategyId: s.id, ...n });
       return { strategy: s, groups: owedGroups(this.store, s) };
     }
+  }
+
+  /**
+   * USDT cancels USDC only while both hold their peg (ADR 0028): the prices of the coins that could are read like the deposits'
+   * values, before the books are touched. Returns whether it waited for any, so the books are read again. A price that can't be
+   * read stays unknown for this round, and unknown nets nothing.
+   */
+  private async readPegs(s: StrategyRow, pegs: Map<string, PegPrice | null>): Promise<boolean> {
+    const coins = s.laneTransfers ? pegsToRead(this.store, s).filter((c) => !pegs.has(`${c.chain}:${c.asset}`)) : [];
+    for (const c of coins) {
+      const read = this.deps.prices.pegPrice?.(c.chain, c.asset);
+      pegs.set(`${c.chain}:${c.asset}`, read ? await read.catch(() => null) : null);
+    }
+    return coins.length > 0;
   }
 
   /** A group whose attempt came to nothing: why is stored, and it is not asked again before `waitMs` (or a growing pause) has passed. */

@@ -7,11 +7,13 @@ import {
   executablePrices,
   independentPrice,
   knownSharesPerToken,
+  MAINNET_CHAINS,
   NATIVE,
   normalizeAsset,
   TRUSTED_STOCK_PROVIDERS,
   type ChainKey,
   type MarketQuote,
+  type PegReading,
   type PriceBasis,
   type PriceStatus,
   type PriceVerdict,
@@ -26,11 +28,12 @@ import {
   type Witness,
   witnessesOf,
   readableTokenName,
+  OWNER_PICKED_COINGECKO_ID,
 } from "@diversify/shared";
 import { MOCK_TOKENS } from "../chains/mock/driver.ts";
 import type { ChainRegistry } from "../chains/registry.ts";
 import { errorMessage } from "../chains/registry.ts";
-import type { RiskFlag, UiMultiplier } from "../chains/types.ts";
+import type { MintControls, RiskFlag, UiMultiplier } from "../chains/types.ts";
 import { PriceWitnessStore } from "../db/price-witness-store.ts";
 import type { Store } from "../db/store.ts";
 import type { EventBus } from "../db/events.ts";
@@ -38,6 +41,7 @@ import type { PricingCheck } from "./pricing-check.ts";
 import { Breaker } from "../lib/backoff.ts";
 import { lastPriced } from "../market/shares.ts";
 import { FUNDS_RETRY_MS, FUNDS_TTL_MS, FundDirectory } from "./funds.ts";
+import { BACKPACK_COINGECKO_ID, fetchBackpackStocks } from "./providers/backpack.ts";
 import { BSTOCKS_LIST_URL, fetchBStocks } from "./providers/bstocks.ts";
 import { fetchCoinGeckoTop, type CoinGeckoOptions, type RankedAsset, type RankedChain } from "./providers/coingecko.ts";
 import { fetchLlamaPrices, LLAMA_BATCH } from "./providers/defillama.ts";
@@ -55,6 +59,8 @@ const STORED_PRICE_MAX_AGE_MS = 24 * 60 * 60_000;
 const WITNESS_DUE_MS = { doubted: 5 * 60_000, believed: 60 * 60_000 } as const;
 /** A buy may be waiting for the price: an independent source that is slower than this is left out. */
 const WITNESS_TIMEOUT_MS = 5_000;
+/** A coin's peg is asked of DefiLlama at most this often: the funder's rounds are seconds apart, a peg is not. */
+const PEG_ASK_MS = 60_000;
 const NO_PRICE: PriceVerdict = { status: "unproven", priceUsd: null, by: [], seenUsd: null, pool: null };
 /** How often a token's count of shares is read for its price's sake, and how many tokens at most in one refresh. */
 const SHARES_DUE_MS = 60 * 60_000;
@@ -73,7 +79,7 @@ export const QUOTES_SWEPT_KEY = "market.coingeckoSweptAt";
 const STOCKS_RETRY_MS = 6 * 3_600_000;
 const STOCKS_SYNCED_KEY = "tokens.stocksSyncedAt";
 const STOCKS_TRIED_KEY = "tokens.stocksTriedAt";
-const STOCK_SOURCES = ["xstocks", "ondo", "bstocks"] as const satisfies readonly StockProvider[];
+const STOCK_SOURCES = ["xstocks", "ondo", "bstocks", "backpack"] as const satisfies readonly StockProvider[];
 type StockSource = (typeof STOCK_SOURCES)[number];
 /** A list with less than this part of the issuer's known tokens is a cut one: what it lacks says nothing. */
 const MIN_LISTED = 0.9;
@@ -98,8 +104,13 @@ const OLD_AFTER = 2;
 /** xStocks symbols one sync may newly read as "only taken back": 10 were in all on 2026-12-22, and they come a few at a time. */
 const MAX_NEWLY_CLOSED = 20;
 /** How CoinGecko's id names each issuer's tokens: all 4,068 stock tokens it lists have it, and no list of an issuer writes it (read 2026-12-22). */
-const COINGECKO_ISSUER: Partial<Record<StockProvider, RegExp>> = { xstocks: /xstock|backed/, ondo: /ondo-/, bstocks: /bstock/ };
-const RANKED_CHAINS: readonly RankedChain[] = ["ethereum", "bsc", "solana"];
+const COINGECKO_ISSUER: Partial<Record<StockProvider, RegExp>> = {
+  xstocks: /xstock|backed/,
+  ondo: /ondo-/,
+  bstocks: /bstock/,
+  backpack: BACKPACK_COINGECKO_ID,
+};
+const RANKED_CHAINS = MAINNET_CHAINS as readonly RankedChain[];
 
 /** Why a token has no reference price now: a code for the hold, the words, the check that said no, and when to look again if known. */
 export interface ReferenceFailure {
@@ -173,7 +184,7 @@ export class TokenCatalog {
       });
     }
     if (!this.store.getSettings().marketData.tokenLists) return;
-    for (const chain of ["ethereum", "bsc", "solana"] as const) {
+    for (const chain of MAINNET_CHAINS) {
       if (this.chains.enabled(chain) && this.store.countTokens(chain) === 0) await this.syncLists(chain).catch(() => undefined);
     }
     await this.refreshStocks(true);
@@ -190,7 +201,7 @@ export class TokenCatalog {
     const synced = this.stocksSynced();
     const stocksTried = this.store.getKv<string>(STOCKS_TRIED_KEY);
     const short = this.shortReads();
-    const stocks = STOCK_SOURCES.filter((s) => s !== "bstocks" || (this.chains.enabled("bsc") && BSTOCKS_LIST_URL));
+    const stocks = STOCK_SOURCES.filter((s) => this.stockSourceOn(s));
     const list: { id: CatalogSource; good: string | null; ttl: number; retryAt: number | null }[] = [
       { id: "coingecko", good: this.store.getKv<string>(RANKS_SYNCED_KEY), ttl: this.ranksTtlMs, retryAt: this.tries.retryAt("coingecko") },
       ...stocks.map((id) => ({
@@ -218,6 +229,41 @@ export class TokenCatalog {
     });
   }
 
+  /** bStocks are on BNB Chain only and Backpack's tokens on Solana only: with the chain off, their list is not asked for. */
+  private stockSourceOn(source: StockSource): boolean {
+    if (source === "bstocks") return this.chains.enabled("bsc") && BSTOCKS_LIST_URL !== null;
+    return source !== "backpack" || this.chains.enabled("solana");
+  }
+
+  /**
+   * Backpack Securities' tokens: CoinGecko's contracts under the issuer's id, each proven by its mint on chain (providers/backpack.ts).
+   * A listed contract the chain doesn't confirm is told once.
+   */
+  private async readBackpack(opts: { onError: (why: string) => void }): Promise<StockSeed[]> {
+    const refused: string[] = [];
+    let read = true;
+    const seeds = await fetchBackpackStocks({
+      onError: (why) => {
+        read = false;
+        opts.onError(why);
+      },
+      coingecko: this.coingecko,
+      readMints: (mints) => this.chains.get("solana").getMintControls!(mints),
+      onRefused: (text) => void refused.push(text),
+    });
+    // A read that failed says nothing about what was refused before.
+    if (read && this.tries.tell("backpack:refused", refused.length > 0 ? refused.join() : null))
+      this.bus.log(
+        "warn",
+        "tokens.stocks",
+        `${refused.length} contracts CoinGecko lists as Backpack Securities' are not taken: ${refused.slice(0, 10).join("; ")}`,
+        {
+          refused,
+        },
+      );
+    return seeds;
+  }
+
   /** One warning when a list gets old, however often it fails after that. */
   checkSources(): void {
     for (const s of this.sources()) {
@@ -242,7 +288,7 @@ export class TokenCatalog {
       });
       this.bus.log("info", "tokens.sync", `Token lists for ${CHAINS[c].name}: ${seeds.length} tokens`, { chain: c, count: seeds.length });
     }
-    if (!chain || chain === "ethereum" || chain === "bsc" || chain === "solana") added += await this.syncStocks();
+    if (!chain || MAINNET_CHAINS.includes(chain)) added += await this.syncStocks();
     return added;
   }
 
@@ -365,7 +411,8 @@ export class TokenCatalog {
   }
 
   /**
-   * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter mints, Binance's bStocks list).
+   * Tokenized stocks from the issuers' own lists (xStocks API, Ondo token list + verified Jupiter mints, Binance's bStocks list), and
+   * Backpack Securities' from CoinGecko's contracts proven on chain (ADR 0027).
    * Decimals are read on chain, never assumed per issuer: the old Backed tokens have 9 on Solana where newer xStocks have 8 (bTSLA,
    * read 2026-12-22). A new token whose decimals can't be read is left out until they can, and its list counts as failed; a stored one
    * is corrected.
@@ -380,14 +427,14 @@ export class TokenCatalog {
       if (seeds.length === 0) fail(source, "the list came empty");
       return seeds;
     };
-    // bStocks are on BNB Chain only: no request to Binance's list when it is off.
-    const [x, ondo, b] = await Promise.all([
+    const [x, ondo, b, bp] = await Promise.all([
       read("xstocks", fetchXStocks),
       read("ondo", fetchOndoStocks),
-      this.chains.enabled("bsc") && BSTOCKS_LIST_URL ? read("bstocks", fetchBStocks) : [],
+      this.stockSourceOn("bstocks") ? read("bstocks", fetchBStocks) : [],
+      this.stockSourceOn("backpack") ? read("backpack", (o) => this.readBackpack(o)) : [],
     ]);
     let added = 0;
-    const listed = [...x, ...ondo, ...b].filter((s) => this.chains.enabled(s.chain)).map((s) => ({ ...s, address: normalizeAsset(s.chain, s.address) }));
+    const listed = [...x, ...ondo, ...b, ...bp].filter((s) => this.chains.enabled(s.chain)).map((s) => ({ ...s, address: normalizeAsset(s.chain, s.address) }));
     const addresses = new Map<string, Set<string>>();
     const note = (key: string, address: string) => addresses.set(key, (addresses.get(key) ?? new Set()).add(address));
     const shares = new Map<string, string>();
@@ -480,7 +527,14 @@ export class TokenCatalog {
     );
     const at = new Date().toISOString();
     if (whole.length > 0) this.store.setKv(STOCKS_SYNCED_KEY, { ...this.stocksSynced(), ...Object.fromEntries(whole.map((s) => [s, at])) });
-    this.bus.log("info", "tokens.stocks", `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks`, { added });
+    this.bus.log(
+      "info",
+      "tokens.stocks",
+      `Tokenized stocks synced: ${x.length} xStocks, ${ondo.length} Ondo deployments, ${b.length} bStocks, ${bp.length} Backpack`,
+      {
+        added,
+      },
+    );
     return added;
   }
 
@@ -556,7 +610,8 @@ export class TokenCatalog {
         return 0;
       }
       const wanted = top.filter((r) => r.address !== NATIVE && chains.includes(r.chain));
-      const added = await this.addMissingRanked(wanted);
+      // A contract of an issuer the owner picks is the stock sync's to add, once the mint proves itself (ADR 0027).
+      const added = await this.addMissingRanked(wanted.filter((r) => !OWNER_PICKED_COINGECKO_ID.test(r.coingeckoId)));
       const ranked = this.store.setTokenRanks(wanted);
       if (quotes.size > 0) {
         this.store.setAssetQuotes(quotes);
@@ -625,8 +680,8 @@ export class TokenCatalog {
    * mints keep raw balances, so shares = raw × multiplier. Ondo and bStocks take the share price
    * xStocks quotes for the same ticker.
    *
-   * Ondo and bStocks keep raw balances too (ADR 0010). Ondo on Solana: the mint's own multiplier, read
-   * with every check; unreadable, one share or the last known part of one. Ondo on EVM has no source
+   * Ondo and bStocks keep raw balances too (ADR 0010), and so do Backpack's tokens (ADR 0027). Ondo and Backpack on Solana: the
+   * mint's own multiplier, read with every check; unreadable, one share or the last known part of one. Ondo on EVM has no source
    * here and counts as 1. bStocks: Binance's list, read with every new reference price; when the list
    * can't say, there is no reference. A ratio above MAX_SHARES_PER_TOKEN counts as 1.
    */
@@ -665,7 +720,7 @@ export class TokenCatalog {
       this.store.setTokenStock(chain, address, { ...current, multiplier });
       this.store.setKv(`refmult:${key}`, Date.now());
     }
-    if (chain === "solana" && stock.provider === "ondo") {
+    if (mintSaysShares(chain, stock.provider)) {
       const read = await this.uiMultiplier(chain, address);
       // Not readable now: one share, as without a multiplier, or the part of a share known before, whichever is less.
       const next = read?.current ?? (multiplier !== null && multiplier < 1 ? multiplier : null);
@@ -702,6 +757,31 @@ export class TokenCatalog {
       return null;
     }
     return { priceUsd: check.quote.priceUsd, unitsPerToken, quote: check.quote, others: check.others };
+  }
+
+  /**
+   * Whether the issuer halts the token now. Where the mint itself carries the halt (Backpack's pause switch) it is read with every
+   * check, so a pause holds a buy back within the same run and not at the next daily sync; a read that fails leaves what is known.
+   */
+  async issuerHalt(token: Pick<Token, "chain" | "address" | "symbol" | "stock">): Promise<boolean> {
+    const stock = token.stock;
+    if (!stock) return false;
+    if (!mintSaysHalt(token.chain, stock.provider)) return stock.halted;
+    let mint: MintControls | undefined;
+    try {
+      mint = (await this.chains.get(token.chain).getMintControls?.([token.address]))?.get(token.address);
+    } catch {
+      return stock.halted;
+    }
+    if (!mint) return stock.halted;
+    const current = this.store.getToken(token.chain, token.address)?.stock;
+    if (current && current.halted !== mint.paused) {
+      this.store.setTokenStock(token.chain, token.address, { ...current, halted: mint.paused });
+      const chain = CHAINS[token.chain].name;
+      if (mint.paused) this.bus.log("warn", "tokens.stocks", `${token.symbol} on ${chain}: its issuer paused transfers, buys wait`, { address: token.address });
+      else this.bus.log("info", "tokens.stocks", `${token.symbol} on ${chain}: its issuer resumed transfers`, { address: token.address });
+    }
+    return mint.paused;
   }
 
   private async uiMultiplier(chain: ChainKey, address: string): Promise<UiMultiplier | null> {
@@ -868,6 +948,29 @@ export class TokenCatalog {
     });
   }
 
+  /**
+   * Every source's newest price of one coin, for judging a peg (ADR 0028): the believed pools' price (read again when older than
+   * `maxAgeMs`), DefiLlama's asked now (kept for a minute; its time is DefiLlama's own measurement), and what is stored of the
+   * other sources. A source that doesn't answer is absent; the caller decides what that means. Never throws.
+   */
+  async pegReadings(chain: ChainKey, address: string, maxAgeMs: number): Promise<PegReading[]> {
+    const out: PegReading[] = [];
+    const pools = await this.marketPrice(chain, address, maxAgeMs).catch(() => null);
+    const poolsAt = this.marketReadAt(chain, address);
+    if (pools !== null && poolsAt !== null) out.push({ source: "pools", usd: pools, readAt: poolsAt });
+    if (Date.now() - (this.priceWitnesses.get(chain, address)?.askedAt ?? 0) >= PEG_ASK_MS && this.llama.canTry()) {
+      const refs = [{ chain, address }];
+      const prices = await fetchLlamaPrices(refs, { timeoutMs: WITNESS_TIMEOUT_MS, onError: (m) => this.llama.failure(m) }).catch(() => null);
+      if (prices) {
+        this.llama.success();
+        this.priceWitnesses.save(refs, prices);
+      }
+    }
+    const t = this.store.getToken(chain, address);
+    for (const w of t ? this.witnesses(t) : []) out.push({ source: w.source, usd: w.priceUsd, readAt: w.at });
+    return out;
+  }
+
   /** DefiLlama's prices of tokens nothing better confirms, and the share counts without which a stock's price can't be judged. Never throws. */
   private async askWitnesses(chain: ChainKey, tokens: readonly { address: string; verdict: PriceVerdict }[]): Promise<void> {
     const now = Date.now();
@@ -897,7 +1000,7 @@ export class TokenCatalog {
       const t = this.store.getToken(chain, address);
       const provider = t?.stock?.provider;
       if (!t || !provider || now - (this.sharesReadAt.get(`${chain}:${address}`) ?? 0) < SHARES_DUE_MS) return [];
-      return provider === "bstocks" || (chain === "solana" && (provider === "xstocks" || provider === "ondo")) ? [t] : [];
+      return provider === "bstocks" || (chain === "solana" && provider === "xstocks") || mintSaysShares(chain, provider) ? [t] : [];
     });
     // One list has every bStock's count: read once for all of them.
     const bstocks = due.filter((t) => t.stock!.provider === "bstocks");
@@ -1029,8 +1132,13 @@ export class TokenCatalog {
   }
 }
 
+/** The mint's own display multiplier is the token's count of shares, read with every check: Ondo and Backpack on Solana (ADR 0010, 0027). */
+const mintSaysShares = (chain: ChainKey, provider: string): boolean => chain === "solana" && (provider === "ondo" || provider === "backpack");
+/** The issuer's halt is a switch on the mint itself: Backpack's pausable mints (ADR 0027). */
+export const mintSaysHalt = (chain: ChainKey, provider: string): boolean => chain === "solana" && provider === "backpack";
+
 const symbolKey = (t: { chain: ChainKey; symbol: string; stock: { provider: string } }) => `${t.stock.provider}:${t.chain}:${t.symbol.toUpperCase()}`;
-/** The issuer, the chain and the share; null for a list that gives no ISIN (Ondo, bStocks). */
+/** The issuer, the chain and the share; null for a list that gives no ISIN (Ondo, bStocks, Backpack). */
 const shareKey = (t: { chain: ChainKey; stock: { provider: string; underlyingIsin?: string | null } }) =>
   t.stock.underlyingIsin ? `${t.stock.provider}:${t.chain}:${t.stock.underlyingIsin}` : null;
 
@@ -1059,7 +1167,7 @@ export function marketFlags(m: TokenMarket | null): RiskFlag[] {
  * issuer anyway, so for these trusted assets those controls are shown as expected notes, not as alarms.
  * Risk never gates a buy; this only keeps the displayed level honest.
  */
-const ISSUER_CONTROLS = new Set(["freeze_authority", "permanent_delegate", "mint_authority", "transfer_hook", "default_frozen"]);
+const ISSUER_CONTROLS = new Set(["freeze_authority", "permanent_delegate", "mint_authority", "transfer_hook", "default_frozen", "pausable"]);
 const TRUSTED_PROVIDERS = new Set<string>(TRUSTED_STOCK_PROVIDERS);
 
 export function isTrustedIssuer(t: Pick<Token, "assetClass" | "stock" | "rank">): boolean {

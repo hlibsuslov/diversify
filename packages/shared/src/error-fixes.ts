@@ -5,10 +5,10 @@ import type { FailureFacts } from "./failure-facts.ts";
 
 /** Where in the panel each kind of fix is made. */
 export const ERROR_FIX_PATH: Record<ErrorFix, string> = {
-  rpc: "/settings/sources#rpc",
+  rpc: "/settings/connections#rpc",
   connections: "/settings/connections",
-  cross_chain: "/settings#cross-chain",
-  trading_mode: "/settings#trading-mode",
+  cross_chain: "/settings/cross-chain",
+  trading_mode: "/settings/trading#trading-mode",
   strategy: "/strategies",
   basket: "/strategies/baskets",
   wallets: "/wallets",
@@ -269,7 +269,7 @@ export function suggestFixes(code: string, facts: FailureFacts | null, ctx: FixC
       return choose([wait("wait_gather"), ...raise("raise_fee", "maxFeePct", facts?.limit === "fee" && measured !== null ? roomFor(measured) : null)]);
     case "DVF-FND-004": {
       if (facts?.limit === "daily_cap") return choose([wait(), setting("daily_cap", "dailyCapUsd", null)]);
-      if (facts?.limit === "global_daily_cap") return choose([wait(), { ...text("daily_cap"), setting: null, href: "/settings#limits" }]);
+      if (facts?.limit === "global_daily_cap") return choose([wait(), { ...text("daily_cap"), setting: null, href: "/settings/trading#limits" }]);
       const min = ctx.settings.minTradeUsd;
       const lower = facts?.limit === "min_trade" && measured !== null && measured >= 1 && typeof min === "number" && measured < min;
       return choose([wait("wait_gather"), ...(lower ? [setting("lower_min_trade", "minTradeUsd", roundUsd(measured, "floor"))] : [])]);

@@ -1,5 +1,11 @@
 # Upgrading
 
+## 0.3.0 → Unreleased: apps on the internet
+
+Nothing to do, and nothing is opened. Database migration **v32** adds the column `remote` to `api_keys`; existing keys are not for the internet. An older version
+refuses a v32 database: going back means restoring the copy made before the update. To let ChatGPT or Claude in: [docs/HOSTED_APPS.md](docs/HOSTED_APPS.md).
+Docker Compose 2.24.4 or newer is needed.
+
 ## 0.3.0 → Unreleased: `bin/diversify`, `diversify connect` and `diversify mcp`
 
 Nothing to do. MCP clients set up with `DIVERSIFY_API_KEY`, `diversify-mcp` and the shell function from the old README work as before. Docker Compose

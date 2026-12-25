@@ -4,6 +4,7 @@ import {
   defaultSources,
   type CrossChainSettingsPatch,
   type KeySendChange,
+  type ReclaimRentSettings,
   type RpcTestRequest,
   type RpcTestResult,
   type Settings,
@@ -12,7 +13,9 @@ import {
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
-export type SettingsPatchInput = Partial<Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends" | "keyBuys">>;
+export type SettingsPatchInput = Partial<
+  Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends" | "keyBuys" | "reclaimRent">
+>;
 
 export function useSettings() {
   return useQuery({ queryKey: qk.settings, queryFn: () => api.get<Settings>("/settings") });
@@ -57,6 +60,9 @@ export const useTestRpc = () =>
 
 /** Owner-only: whether bridges may run at all, and the bounds a route must stay within. */
 export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSettingsPatch) => api.patch("/settings/cross-chain", patch));
+
+/** Owner-only: whether the engine closes empty Solana token accounts by itself (ADR 0026). */
+export const useSetReclaimRent = () => useSettingsMutation((v: ReclaimRentSettings) => api.patch("/settings/reclaim-rent", v));
 
 /** Owner-only: the most API keys may send, or spend on buying, in 24 hours. Raising it carries the master password: not kept, and the dialog shows a refusal. */
 export const useSetKeyLimit = (limit: "key-sends" | "key-buys", { silent = false } = {}) =>

@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
 test("cross-chain: once off, turned on only after a confirmation, compared without sending anything", async ({ page }) => {
-  await page.goto("/settings?mock=lanes-off");
+  await page.goto("/settings/cross-chain?mock=lanes-off");
   await expectCurrentPage(page, "settings");
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   await expect(card).toContainText(t("settings.crossChain.off"));
@@ -50,7 +50,7 @@ test("cross-chain: once off, turned on only after a confirmation, compared witho
 });
 
 test("cross-chain: a basket across chains splits a deposit and prices each move, reading only", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/cross-chain");
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   await card.getByRole("button", { name: t("settings.crossChain.lanes.trigger") }).click();
   const dialog = page.getByRole("dialog", { name: t("settings.crossChain.lanes.title") });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BasketItem, MarketSource, PriceStatus, UnverifiedTokens } from "./api.ts";
+import { BasketItem, MAX_BASKET_ITEMS, MarketSource, PriceStatus, UnverifiedTokens } from "./api.ts";
 import { ChainKey } from "./chains.ts";
 import { LiquidityGrade } from "./liquidity.ts";
 import { AssetKind, PlacementState } from "./placement.ts";
@@ -60,7 +60,7 @@ export const BasketCheckRequest = z
   .strictObject({
     /** The basket's own chain: where its stablecoin share is kept, and an item without a chain. */
     chain: ChainKey,
-    items: z.array(BasketCheckItem).min(1).max(20),
+    items: z.array(BasketCheckItem).min(1).max(MAX_BASKET_ITEMS),
     weights: BasketCheckWeights.prefault({}),
     /** One typical batch over the whole basket, USD: a token is judged at its share of it. */
     amountUsd: z.number().positive().max(1_000_000),

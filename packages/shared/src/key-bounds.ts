@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ApiKeyScope } from "./api.ts";
 
 /**
  * Bounds of one API key (ADR 0020): what narrows it beside its scope. Each is optional and only takes away; the limits all keys share
@@ -58,4 +59,20 @@ export function widensBounds(before: KeyBounds, after: KeyBounds): boolean {
     higher(before.dailySendUsd, after.dailySendUsd) ||
     higher(at(before.expiresAt), at(after.expiresAt))
   );
+}
+
+/** How long a key for the internet may last: its holder keeps it on machines the owner has no view of. */
+export const REMOTE_MAX_DAYS = 90;
+const DAY_MS = 86_400_000;
+
+/** What a key for the internet lacks (ADR 0023): an end, and a daily limit of its own on whatever its scope can spend. */
+export function remoteBoundsProblems(scope: ApiKeyScope, bounds: KeyBounds, now = Date.now()): ("end" | "buy" | "send")[] {
+  // One more day: a last day is chosen as a date and ends with it, in the owner's time zone.
+  const ends = bounds.expiresAt !== null && Date.parse(bounds.expiresAt) <= now + (REMOTE_MAX_DAYS + 1) * DAY_MS;
+  const buys = scope === "admin" || scope === "full";
+  return [
+    ...(ends ? [] : ["end" as const]),
+    ...(buys && bounds.dailyBuyUsd === null ? ["buy" as const] : []),
+    ...(scope === "full" && bounds.dailySendUsd === null ? ["send" as const] : []),
+  ];
 }

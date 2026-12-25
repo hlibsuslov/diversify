@@ -29,7 +29,7 @@ diversify: your engine from the terminal
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands [words]                 all 173 commands, or those about something
+  diversify commands [words]                 all 174 commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
@@ -116,6 +116,7 @@ mcp: connect an AI client (claude-code, claude-desktop, cursor, vscode, codex, g
 
 The key stays in a file only you can read (~/.config/diversify), never in the client's settings.
 serve also takes --http [host:port], --allow-remote and --allow-host <name>: one server for many clients, each with its own key.
+--door [host] makes it the public door for ChatGPT, Claude and others on the internet (docs/HOSTED_APPS.md).
 ```
 
 ```text
@@ -231,7 +232,7 @@ Search the token catalog. Search the engine's token catalog by symbol, name, sto
 - `--query <text>`: Free text.
 - `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>`: Restrict to one chain.
 - `--asset-class <crypto|stock>`: crypto or tokenized stock.
-- `--issuer <xstocks|ondo|bstocks>`: Only tokenized stocks of one issuer.
+- `--issuer <xstocks|ondo|bstocks|backpack>`: Only tokenized stocks of one issuer.
 - `--verified-only`: Only tokens from curated lists.
 - `--include-unverified`: Also list unverified tokens in a search (ranked last); they are easy to fake.
 - `--min-liquidity-usd <number>`: Minimum liquidity of the top pair, in USD.
@@ -366,7 +367,7 @@ Can these tokens be bought and sold back, at which sizes. Quotes each token both
 
 ### get-liquidity
 
-How liquid these tokens are, in one look. Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size.
+How liquid these tokens are, in one look. Liquidity profile of up to 60 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size.
 
 - `--tokens <json>` (required)
 - `--check`: Queue a measurement for tokens not measured lately.
@@ -672,7 +673,7 @@ Create a basket. Create a basket. It asks nothing. For people also `new-basket`.
 - `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>` (required): The basket's own chain.
 - `--description <text>`: Short description (up to 300 characters).
 - `--sector <text>`: Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".
-- `--items <json>` (required): 1-20 tokens.
+- `--items <json>` (required): 1-60 tokens.
 
 ### update-basket
 
@@ -683,7 +684,7 @@ Update a basket. Change a basket. It asks for consent. For people also `edit-bas
 - `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>`: The basket's own chain.
 - `--description <text>`: Short description (up to 300 characters).
 - `--sector <text>`: Sector or theme label for grouping, e.g. "AI", "Blue chips", "US tech stocks".
-- `--items <json>`: 1-20 tokens.
+- `--items <json>`: 1-60 tokens.
 
 ### delete-basket
 
@@ -702,12 +703,13 @@ Create a strategy (always disabled). Create an auto-buy strategy. It asks nothin
 - `--allocation <json>` (required): What to buy.
 - `--rebalance <weights|drift>`: Older form of catchUpBps, still accepted.
 - `--catch-up-bps <number>`: Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights.
-- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-20, default 1), "auto".
+- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-60, default 1), "auto".
 - `--execution-mode <instant|adaptive|economy>`: How eagerly the strategy spends.
 - `--schedule <json>`: When the pot is spent (never how much of it, nor at what price).
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
 - `--max-fee-pct <number>`: No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2).
 - `--retry-minutes <number>`: How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).
+- `--gas-wait-hours <number>`: How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits…
 - `--fee-policy <individual|portfolio|hybrid>`: What maxFeePct is held to.
 - `--max-leg-fee-pct <number>`: With feePolicy portfolio or hybrid.
 - `--fee-level <economy|standard|fast>`: Network fee level.
@@ -737,12 +739,13 @@ Update a strategy. Change a strategy's configuration. It asks for consent. For p
 - `--allocation <json>`: What to buy.
 - `--rebalance <weights|drift>`: Older form of catchUpBps, still accepted.
 - `--catch-up-bps <number>`: Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights.
-- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-20, default 1), "auto".
+- `--max-assets-per-buy <number|auto|all>`: At most this many different tokens per batch (1-60, default 1), "auto".
 - `--execution-mode <instant|adaptive|economy>`: How eagerly the strategy spends.
 - `--schedule <json>`: When the pot is spent (never how much of it, nor at what price).
 - `--min-batch-usd <number>`: Do not spend the pot until it holds at least this many USD (null = no minimum).
 - `--max-fee-pct <number>`: No buy is planned whose network fee (the swap, plus an approval when it pays with a token) is above this percent of it (0.1-50, default 2).
 - `--retry-minutes <number>`: How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).
+- `--gas-wait-hours <number>`: How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits…
 - `--fee-policy <individual|portfolio|hybrid>`: What maxFeePct is held to.
 - `--max-leg-fee-pct <number>`: With feePolicy portfolio or hybrid.
 - `--fee-level <economy|standard|fast>`: Network fee level.
@@ -1162,6 +1165,12 @@ Moving money between networks: switch and limits. Moving money between networks.
 - `--auto-lanes`
 - `--max-in-transit-usd <number>`
 - `--daily-transfer-usd <number>`
+
+### set-rent-reclaim
+
+Reclaim Solana account deposits automatically: on or off. Let the engine close the wallets' empty Solana token accounts by itself; their rent returns to the same wallet. It asks nothing, or asks for consent, because it moves money or lets it move.
+
+- `--enabled` (required): On or off.
 
 ### create-bridge
 

@@ -9,7 +9,49 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-### Fixed
+### Changed (basket editor)
+
+- The basket window shows the weights first: one line per token (asset, chain, cost of one buy, weight), and the basket's total, chains, typical batch and
+  next buys always in view beside them. A row opens its details: where it is bought, its cost by size, its fallbacks. A new basket starts empty.
+
+### Added (wide baskets, several chains)
+
+- A basket holds up to 60 tokens (was 20), the same number in the API, the panel, the command line and for agents. From 20 Solana tokens without a
+  Jupiter key the basket editor says that the buys come slowly.
+- KyberSwap pays the recipient of a direct delivery itself: one transaction instead of two. The address is checked at the quote, at the build and on the
+  bytes that are signed; checked against live builds, not with real money.
+- Readiness says when Ethereum gas is in the dearest quarter of the last days and which hours were cheaper. The API and agents
+  show it, the panel doesn't yet.
+- Backpack Securities' tokenized stocks and ETFs on Solana (78 tokens). The engine never chooses or recommends them, you add them by hand: one key of the
+  issuer can freeze, pause or move them ([ADR 0027](docs/adr/0027-backpack-stocks-on-solana.md)).
+- A strategy may wait up to 12 hours for a cheaper network fee on Ethereum. Off by default; "Buy now" never waits
+  ([ADR 0025](docs/adr/0025-wait-for-cheap-ethereum-gas.md)).
+- The engine can close empty Solana token accounts by itself, so their deposit comes back: Settings › Mode & limits, off by default
+  ([ADR 0026](docs/adr/0026-reclaim-solana-rent.md)).
+
+### Changed (fees and transfers between chains)
+
+- **"auto" buys fewer tokens at a time, each larger**, so that a buy's network fee stays within a quarter of the limit. The other tokens get their turn
+  with later deposits, and weights take longer to settle. Choose "all" to buy the whole basket every time; a strategy with a catch-up speed keeps the old count
+  ([ADR 0024](docs/adr/0024-auto-buys-fewer-larger.md)).
+- What the chains of a strategy owe each other is netted over all of them, and USDT against USDC while two price sources agree that both are within
+  0.25% of $1. Small deposits need fewer transfers ([ADR 0028](docs/adr/0028-net-debts-over-all-lanes-and-both-coins.md)).
+- The buy's fee limit is checked against the fee of the Solana transaction that is signed, not only against the estimate.
+- On BNB Smart Chain and Ethereum one refill brings coin for the whole batch: 20 of 20 buys go through where 16 did. A refill too small to
+  start a buy isn't bought; the pot says how much coin is missing.
+- The cost of a transfer follows current network fees. The smallest transfer shown is the one the engine moves: Ethereum to BNB Smart Chain, $13.05.
+- A threshold strategy counts what arrives, not what is sent. Money no longer moves when the lane couldn't buy with it, or to a chain that is down.
+- A lane is told of money and approvals at once instead of on the next minute; a deposit is signed in the step that sees its approval mined.
+
+### Fixed (fees and transfers between chains)
+
+- A transfer that Relay kept refunding was started again at once, each time paying the origin's fees. Refunds now count towards the pause (up to 30 minutes).
+- Two transfers from one wallet could sign with the same nonce; one is in flight at a time now.
+- One bad quote on a small buy kept a token from being bought for several deposits.
+- Placement and the basket check priced moves by a route that the engine doesn't run.
+- Money left on a chain that the basket no longer uses is shown with its sum and reason.
+
+### Fixed (the pass over the repository)
 
 - **Command line and MCP: an amount with a comma is refused.** `diversify withdraw --amount 0,25` sent 25. Write a decimal point and no thousands
   separators: `0.25`, `1250.5`. `1,000`, which was read as 1000, is refused too.
@@ -31,7 +73,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   server an open tab notices that the vault is locked.
 - `diversify watch` no longer announces old operations as new, or ends with exit code 1 for them. `diversify plan` lists what changes only once.
 
-### Changed
+### Changed (speed)
 
 - The panel asks for fresh data at most once a second during a batch: one deposit with three buys made the Wallets page send 484 requests, now 30.
 - The panel's files are sent compressed and kept by the browser: the first load of Home is 0.85 MB instead of 2.4 MB.
@@ -41,7 +83,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added (connecting)
 
-- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Integrations with the access and daily limits you choose.
+- ChatGPT, Claude and other AI apps that run on the internet can use diversify ([guide](docs/HOSTED_APPS.md),
+  [ADR 0023](docs/adr/0023-a-public-door-for-hosted-apps.md)). Off until you start it: a door for MCP alone, through Tailscale Funnel, your own domain or
+  OpenAI's tunnel. You connect an app in Settings › Agents & API keys with a one-time code. Not yet tried with real accounts.
+- Keys for the internet: always with an end within 90 days and daily limits of their own, and the only ones the door takes. Making or widening one
+  takes the master password.
+- An agent gets its API key by a code: `diversify connect` shows it, you approve it in Settings › Agents & API keys with the access and daily limits you choose.
   Nobody copies a key. A `full` key takes the master password. It works from an agent's shell too: the wait can be cut off and taken up again.
 - `diversify agent setup <client>`: the key, the MCP connection and, for Claude Code, the skill in one command ([design](docs/design/agent-access.md)).
 - `diversify mcp add <client>` connects Claude Code at once and prints the entry for Claude Desktop, Cursor, VS Code, Codex and Gemini. The key is
@@ -50,7 +97,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
   real trading not allowed on the server, a used-up daily limit.
 - An AI client on another machine without a tunnel or an open port: `diversify mcp config <client> --via-ssh me@server`.
 - `bin/diversify`: the command from a link, with Node or, on a Docker host without Node, inside the engine's container.
-- Settings › Integrations shows these commands for six clients instead of a template with placeholders.
+- Settings › Agents & API keys shows these commands for six clients instead of a template with placeholders.
+
+### Changed (panel)
+
+- Settings has a sidebar (an index on phones), an Overview of where things stand and a search (`/` or Ctrl+K). Trading is now
+  Mode & limits, Buying, Cross-chain and Deposits; Integrations is Agents & API keys; Connections is Networks & keys; Security
+  is also under Settings. Limits, gas reserve, deposit rules and market data are each saved on their own and show what a
+  changed value was. A new API key is made behind "New key". Old links keep working.
+- The Overview names a network node that doesn't answer (the health the panel already asks for), and Account no longer repeats
+  the trading mode and the vault: Mode & limits and Security own them. Amounts are written with "USD" after the number, a key's
+  own limits have a column, and a switch says Saving…, Saved or Couldn't save in its own row.
+
+- One-time codes (a terminal, an agent, the first sign-in) are entered in cells. A whole code goes by itself; the line or the link it stands in can be
+  pasted; one wrong character is changed without retyping the rest; a Cyrillic keyboard layout works. A terminal's code from a link still waits
+  for your button, and every approval asks what it asked before.
+- Settings, the approval dialogs and the first sign-in say the same in fewer words, most of all on a phone. Choices and text fields are no longer
+  framed when they have the focus. The account menu is smaller.
 
 ### Fixed (command line)
 

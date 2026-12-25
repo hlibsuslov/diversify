@@ -47,6 +47,7 @@ import {
   type TransactionMessageBytesBase64,
 } from "@solana/kit";
 import { DepositLook, MULTIPLE_ACCOUNTS_MAX } from "./deposit-look.ts";
+import { readMintControls } from "./mint-controls.ts";
 import { z } from "zod";
 import {
   DirectUnsupportedError,
@@ -57,6 +58,7 @@ import {
   type BroadcastOptions,
   type FeeLevel,
   type FeeOptions,
+  type MintControls,
   type PreparedTx,
   type ProgramInstruction,
   type ReadOnlyQuote,
@@ -77,7 +79,16 @@ import {
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
-import { WSOL_MINT, exactSpendError, extractDeposits, lamportDelta, receivedAmount, receivedAsset, type ParsedTransaction } from "./balances.ts";
+import {
+  WSOL_MINT,
+  exactSpendError,
+  extractDeposits,
+  lamportDelta,
+  receivedAmount,
+  receivedAsset,
+  type BalanceMeta,
+  type ParsedTransaction,
+} from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { isPublicRpc } from "../../lib/public-rpc.ts";
 import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
@@ -112,7 +123,7 @@ import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { VERIFIED_ORDER_ROUTERS, assertSafeOrderTransaction, proveOrderSwap, type VerifiedOrder } from "./order-guard.ts";
 import { ORDER_VENUE, OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
-import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
+import { VENUE_OFF, chooseAmong, type VenueLog, type VenueSetting } from "../venue.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -282,8 +293,16 @@ type DirectPayload = z.infer<typeof DirectPayload>;
 const PrepPayload = z.object({ recipient: z.string(), mint: z.string(), tokenProgram: z.string(), ata: z.string() });
 
 /** Payload of every PreparedTx this driver builds: an unsigned wire transaction. */
-/** Rent a program call that spends a coin may pay from the wallet: two token accounts (2,039,280 lamports each) and a margin. */
-const SPEND_RENT_ALLOWANCE_LAMPORTS = 5_000_000n;
+/**
+ * Rent a program call that spends a coin may pay from the wallet beyond its fee: two token accounts of this size at the rent the node
+ * names now, and a margin. 179 bytes: a Token-2022 account with the immutable-owner, transfer-hook and pausable extensions (165 + 1 + 4
+ * + 5 + 4). Read on 2026-12-24 (getMinimumBalanceForRentExemption, api.mainnet-beta.solana.com): 754,475 lamports for 165 bytes,
+ * 767,350 for 170, 790,525 for 179, so 1,681,050 in all where a fixed 5,000,000 stood.
+ */
+const SPEND_ACCOUNT_SIZE = 179;
+const SPEND_RENT_MARGIN_LAMPORTS = 100_000n;
+/** The balances of a simulation, as far as the node returned them. */
+type SpendBalances = { readonly [K in keyof BalanceMeta]?: BalanceMeta[K] | null | undefined };
 
 const TxPayload = z.object({
   txBase64: z.string().min(1),
@@ -360,6 +379,7 @@ const ParsedTokenAccount = z.object({
           isNative: z.boolean().optional(),
           tokenAmount: z.object({ amount: z.string() }),
           closeAuthority: z.string().nullish(),
+          delegate: z.string().nullish(),
           extensions: z.array(z.looseObject({ extension: z.string(), state: z.unknown().optional() })).optional(),
         }),
       }),
@@ -854,6 +874,25 @@ export class SolanaDriver implements ChainDriver {
     return out;
   }
 
+  async getMintControls(assets: readonly string[]): Promise<Map<string, MintControls>> {
+    const out = new Map<string, MintControls>();
+    for (let i = 0; i < assets.length; i += MULTIPLE_ACCOUNTS_MAX) {
+      const batch = assets.slice(i, i + MULTIPLE_ACCOUNTS_MAX);
+      const { value } = await send(
+        this.rpc.getMultipleAccounts(
+          batch.map((a) => address(a)),
+          { encoding: "jsonParsed", commitment: this.commitment },
+        ),
+      );
+      value.forEach((account, j) => {
+        if (!account || (account.owner !== TOKEN_PROGRAM_ADDRESS && account.owner !== TOKEN_2022_PROGRAM)) return;
+        const controls = readMintControls(account.data, account.owner === TOKEN_2022_PROGRAM);
+        if (controls) out.set(batch[j]!, controls);
+      });
+    }
+    return out;
+  }
+
   async getUiMultiplier(asset: string): Promise<UiMultiplier | null> {
     const state = ScaledUiAmount.safeParse((await this.fetchMint(asset))?.extensions.get("scaledUiAmountConfig"));
     if (!state.success) return null;
@@ -913,7 +952,7 @@ export class SolanaDriver implements ChainDriver {
     if (compared && req.fairOut !== undefined && pinned.value.expectedOut * 10_000n >= req.fairOut * BigInt(10_000 - venue.minAdvantageBps))
       return pinned.value;
     const [order] = await Promise.allSettled([this.orderVenue.quote(req, { onlyChance: !compared })]);
-    return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
+    return chooseNetOfFees(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps, req.outPerNative);
   }
 
   directSkipsVenues(): boolean {
@@ -1257,7 +1296,7 @@ export class SolanaDriver implements ChainDriver {
    * The 5000-lamport signature fee plus the priority fee of a typical swap (100k CU) at `level`, read from
    * Jupiter's own fee-market estimate and clamped to the level's cap. Not from the RPC's getRecentPrioritizationFees: asked for the same
    * pools it said 0 at the median where Jupiter's was 6k to 321k (4 routes, 2026-12-22), and a fee read as 0 passes every fee limit.
-   * Only the fee: the rent for a token account the wallet may need to open (about 0.002 SOL, refundable) is not included. Cached for 30 s.
+   * Only the fee: the rent for a token account the wallet may need to open (754,475 lamports on 2026-12-24, refundable) is not included. Cached for 30 s.
    */
   async estimateSwapFee(level: FeeLevel, opts: { freshForMs?: number } = {}): Promise<bigint> {
     return (await this.estimateSwapFeeDetail(level, opts)).total;
@@ -1649,6 +1688,7 @@ export class SolanaDriver implements ChainDriver {
       this.messageFee(payload.txBase64),
     ]);
     const fee = messageFee ?? value.fee;
+    const exact = exactFeeOf(payload, fee);
 
     let amountOut: bigint | null = null;
     if (payload.outAsset && value.err === null && value.preBalances && value.postBalances) {
@@ -1663,26 +1703,11 @@ export class SolanaDriver implements ChainDriver {
       );
     }
     if (payload.spend && value.err === null) {
-      // The program may have changed since its accounts and arguments were checked: what it would take is read from the simulation.
-      // The wallet is the fee payer (index 0); beyond the fee it may pay the rent of the accounts the transaction may open.
-      const proof =
-        value.preBalances && value.postBalances && value.preTokenBalances && value.postTokenBalances
-          ? exactSpendError(
-              {
-                preBalances: value.preBalances,
-                postBalances: value.postBalances,
-                preTokenBalances: value.preTokenBalances,
-                postTokenBalances: value.postTokenBalances,
-              },
-              wallet,
-              0,
-              { ...payload.spend, amount: BigInt(payload.spend.amount), maxLamports: (fee ?? 0n) + SPEND_RENT_ALLOWANCE_LAMPORTS },
-            )
-          : "the RPC did not return the simulation's balances";
+      const proof = await this.spendProof(payload.spend, value, wallet, exact.exactFee ?? fee ?? 0n);
       if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
     const logs = value.logs ?? undefined;
-    if (value.err === null) return { ok: true, error: null, fee, amountOut, logs };
+    if (value.err === null) return { ok: true, error: null, fee, ...exact, amountOut, logs };
     return {
       ok: false,
       error: describeError(value.err),
@@ -1692,6 +1717,23 @@ export class SolanaDriver implements ChainDriver {
       ...(await this.marketFailure(tx.label === "swap", value.err, logs)),
       ...(payload.sweep ? failedItem(value.err) : {}),
     };
+  }
+
+  /**
+   * What a program call that spends a coin would take, read from its simulation: the program may have changed since its accounts and
+   * arguments were checked. The wallet is the fee payer (index 0); beyond the fee it may pay the rent of the accounts the transaction
+   * may open, at the rent the node names now. That is only asked for when the fee alone doesn't explain what leaves; a node that can't
+   * say throws, and nothing is signed. Null: proven.
+   */
+  private async spendProof(spend: NonNullable<TxPayload["spend"]>, value: SpendBalances, wallet: string, fee: bigint): Promise<string | null> {
+    if (!value.preBalances || !value.postBalances || !value.preTokenBalances || !value.postTokenBalances)
+      return "the RPC did not return the simulation's balances";
+    const { preBalances, postBalances, preTokenBalances, postTokenBalances } = value;
+    const meta = { preBalances, postBalances, preTokenBalances, postTokenBalances };
+    const within = (maxLamports: bigint) => exactSpendError(meta, wallet, 0, { ...spend, amount: BigInt(spend.amount), maxLamports });
+    const feeOnly = within(fee);
+    if (feeOnly === null) return null;
+    return within(fee + 2n * (await this.rentOf(SPEND_ACCOUNT_SIZE)) + SPEND_RENT_MARGIN_LAMPORTS);
   }
 
   /**
@@ -1742,7 +1784,7 @@ export class SolanaDriver implements ChainDriver {
       },
       opensAccounts: verified.opensAccounts,
     });
-    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee: 0n, amountOut: proof.amountOut, logs };
+    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee: 0n, exactFee: 0n, amountOut: proof.amountOut, logs };
   }
 
   /**
@@ -1833,7 +1875,14 @@ export class SolanaDriver implements ChainDriver {
         (own && walletIndex >= 0 && own.lamports !== BigInt(value.preBalances[walletIndex] ?? own.lamports));
       if (moved) throw new Error("The wallet's balance changed while the swap was simulated; trying again");
     }
-    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee, amountOut: proof.amountOut, logs };
+    return {
+      ok: proof.ok,
+      error: proof.ok ? null : proof.error,
+      fee,
+      exactFee: max(messageFeeLamports(unsigned), fee ?? 0n),
+      amountOut: proof.amountOut,
+      logs,
+    };
   }
 
   /**
@@ -2244,6 +2293,11 @@ export class SolanaDriver implements ChainDriver {
     if (mint.extensions.has("nonTransferable"))
       flags.push({ code: "non_transferable", severity: "danger", message: "Token is non-transferable: it cannot be sold or forwarded" });
     if (hookProgram(mint)) flags.push({ code: "transfer_hook", severity: "warn", message: "A transfer hook program runs on every transfer and can block it" });
+    const pausable = z.looseObject({ authority: z.string().nullable(), paused: z.boolean() }).safeParse(mint.extensions.get("pausableConfig"));
+    if (pausable.success && pausable.data.paused)
+      flags.push({ code: "paused", severity: "danger", message: "The issuer paused this token: it cannot be transferred, bought or sold now" });
+    else if (pausable.success && pausable.data.authority)
+      flags.push({ code: "pausable", severity: "warn", message: "The issuer can pause every transfer of this token" });
     const accountState = z.looseObject({ accountState: z.string() }).safeParse(mint.extensions.get("defaultAccountState"));
     if (accountState.success && accountState.data.accountState === "frozen") {
       flags.push({ code: "default_frozen", severity: "danger", message: "New token accounts start frozen until the issuer thaws them" });
@@ -2375,6 +2429,7 @@ function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program
   const amount = BigInt(tokenAmount.amount);
   const isNative = entry.account.data.parsed.info.isNative === true;
   const closeAuthority = entry.account.data.parsed.info.closeAuthority ?? null;
+  const delegate = entry.account.data.parsed.info.delegate ?? null;
   // A withheld amount that can't be read counts as one: closing an account that holds transfer fees fails on chain.
   const fees = extensions.find((e) => e.extension === "transferFeeAmount");
   const withheld = fees === undefined ? null : WithheldFees.safeParse(fees.state);
@@ -2391,7 +2446,19 @@ function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program
             ? "extension"
             : null;
   const rent = isNative ? lamports - amount : lamports;
-  return { account: entry.pubkey, mint, program, owner, amount, isNative, closeAuthority, rentLamports: rent > 0n ? rent : 0n, hasWithheldFees, block };
+  return {
+    account: entry.pubkey,
+    mint,
+    program,
+    owner,
+    amount,
+    isNative,
+    closeAuthority,
+    ...(delegate ? { delegate } : {}),
+    rentLamports: rent > 0n ? rent : 0n,
+    hasWithheldFees,
+    block,
+  };
 }
 
 function directIntent(direct: DirectPayload): DirectSwapIntent {
@@ -2442,6 +2509,35 @@ function readPayload(tx: PreparedTx): TxPayload {
   const parsed = TxPayload.safeParse(tx.payload);
   if (!parsed.success) throw new Error("Prepared transaction has no Solana payload");
   return parsed.data;
+}
+
+/**
+ * The pinned route or the order, by what each leaves after its network fee where the caller prices the coin in the output
+ * (SwapQuoteRequest.outPerNative): an order's maker pays its fee, a swap of ours pays at least its signature. Its priority fee is only
+ * known once it is built, so it is not counted: the pinned route is never made to look dearer than it is. Without that price, by
+ * output alone.
+ */
+function chooseNetOfFees(
+  pinned: PromiseSettledResult<SwapQuote>,
+  order: PromiseSettledResult<SwapQuote | null>,
+  marginBps: number,
+  outPerNative: number | undefined,
+): SwapQuote {
+  const fulfilled = <T>(value: T): PromiseSettledResult<T> => ({ status: "fulfilled", value });
+  const priced = <T extends SwapQuote | null>(r: PromiseSettledResult<T>, fee: bigint): PromiseSettledResult<T> =>
+    r.status === "fulfilled" && r.value ? fulfilled({ ...r.value, gasEstimate: r.value.networkFee ?? fee }) : r;
+  const best = chooseAmong(priced(pinned, BASE_FEE_LAMPORTS), [{ result: priced(order, BASE_FEE_LAMPORTS), marginBps }], outPerNative);
+  // The quotes as they were given, not the copies priced for the comparison.
+  return order.status === "fulfilled" && order.value && best.venue === order.value.venue ? order.value : (pinned as PromiseFulfilledResult<SwapQuote>).value;
+}
+
+/**
+ * What the transaction pays when it lands (SimulationResult.exactFee): what its message says, and no less than the node's word. This is
+ * what a buy's fee limit is held to. A transfer is signed in the variant of its level (variantFor): its fee is not told from here.
+ */
+function exactFeeOf(payload: TxPayload, nodeFee: bigint | null): { exactFee?: bigint } {
+  if (payload.variants) return {};
+  return { exactFee: max(messageFeeLamports(decodeWireTransaction(payload.txBase64)), nodeFee ?? 0n) };
 }
 
 /** The transaction sign() signs at `level`: economy (and swaps, whose priority fee is built in) the plain one, the others their variant. */

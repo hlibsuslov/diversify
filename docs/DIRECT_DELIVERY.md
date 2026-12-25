@@ -55,6 +55,9 @@ measured where it was paid.
 | | ERC-20 / native | ERC-20 | Uniswap V3 (SwapRouter02), PancakeSwap V3 | **only for tokens that can't change their transfer rules** | `exactInput` with `recipient = B`. V3 checks what the pool paid, not what arrives, so a fee-on-transfer token would deliver less unnoticed. Allowed: the wrapped coin, the configured stablecoins, and tokens with code, no upgradeable-proxy slot and no active `owner()`. Anything else throws `DirectUnsupportedError`; unless the owner pinned a DEX, the engine then quotes the buy again through the chain's V2 routers (which check B's own gain) and uses that route if it passes the same guards (price impact, minimum liquidity, `minOut`), and only if there is none applies the policy. The preview shows a leg that cannot be paid directly as "waiting" (or "bought, then sent on") with the reason |
 | | ERC-20 | native | V3 | yes | `multicall[exactInput(recipient = router), unwrapWETH9(minOut, B)]` (SwapRouter02 uses the `address(2)` sentinel); `minOut` is enforced twice |
 | | any | any, multi-hop | V3 | same rule as above | encoded path, only the final recipient changes |
+| | ERC-20 / native | ERC-20 | KyberSwap (the venue, when the owner turned it on) | yes, since 2026-12-25 | `/route/build` is asked with `recipient = B` (the quote request names it, `SwapQuoteRequest.recipient`); the pinned router's `swap` compares the balance of `dstReceiver` with `minReturnAmount`, so the net amount is enforced at B as on V2. The guard decodes `dstReceiver` and requires exactly B; everything else it checked stays checked (`kyber-guard.ts`). A build that names the wallet or anyone else is not used, and the buy takes the on-chain routes |
+| | any | native | KyberSwap | no | the coin's arrival at B is not read from a KyberSwap receipt; the venue is not offered and the on-chain routes above deliver it |
+| | any | any | Uniswap Trading API (the venue) | no | not offered for a direct delivery: whether its `/quote` takes another recipient was not verified |
 | Token input (any route above) | ERC-20 | | | unchanged | the approval stays the wallet's own (spender = router, exact amount, USDT-style reset first when needed); it is a separate fee line, not part of the swap |
 | Contract vault (DiversifyVault) | any | any | V3 through the vault | no, stays `forward` | the vault's swap needs the output in its own balance (TWAP, `minOut`). A variant with an on-chain allowlisted recipient and a net-balance check would need a new contract version, an audit and a migration; it is described here and not built |
 | Simulator (`mock`) | any | any | in-memory pool | yes | outputs are credited to the recipient and show up as transfers in the recipient's scan, like on a real chain |
@@ -71,6 +74,12 @@ Before signing, in this order, nothing is signed if any step fails:
 3. the driver's own checks: network, configured router, quote age, amounts, `minOut > 0`, deadline, fee-on-transfer rule;
 4. the simulation's output is not below `minOut`; strategy USD limits, price impact, fee guard and the emergency stop
    still apply. A signed transaction is never re-routed: after a restart it is re-sent as it was, whatever the book says now.
+
+For a KyberSwap swap the recipient is read three times from the bytes themselves, never from what the API says about them: when the
+quote is taken, when the swap is built for the buy (`PreparedTx.recipient` is the decoded `dstReceiver`, which step 2 compares with the
+address chosen from the address book), and inside `driver.sign` on the payload that is signed (`assertKyberPays`). A quote built for
+the wallet is never turned towards a recipient (`DirectUnsupportedError`, the owner's policy applies), one built for a recipient is
+never signed for the wallet, and a buy that falls back to forwarding asks for its quote again without the recipient.
 
 Proof of delivery: for a direct buy the receipt is read at B (ERC-20: the `Transfer` logs to B; native: the lower of the
 wrapped-coin `Withdrawal` event and B's balance change). If that can't be read, `actual_out` holds the guaranteed
@@ -156,6 +165,17 @@ broadcast, confirm, restart, measure at B, no forward child, unique forward guar
 destination, amounts, deadline, router and approval, the V3 transfer-rule refusal, the policies and their fallbacks
 (including on retry), the pre-sign recipient re-check, the declared-recipient check, requote after a preparation tx,
 legacy rows and pending forwards, the monitor ignoring our own deliveries, and the owner-only rules.
+
+KyberSwap to a recipient was checked against the live API on 2026-12-25 (read-only, public addresses of others): on BNB Smart Chain
+and Ethereum, a stablecoin to a liquid token and to a stock token, $10 and $100, each built once for the sender and once for another
+recipient (`test/fixtures/kyber/recipient/`, 8 pairs). The guard accepts all 16 as they came, for exactly the address asked for; the
+router and executor are the pinned ones; the two builds of a pair differ in `dstReceiver`, in that address inside the executor's data,
+and in the build's own signature, deadline and client note. Simulated with `eth_simulateV1` (balance and allowance by state override),
+7 pairs: the output arrived at the recipient and none at the sender; the router reverted with "Return amount is not enough" when
+`minReturnAmount` was doubled, and when `dstReceiver` named the sender while the executor still paid the recipient, so the minimum is
+measured at `dstReceiver`. The eighth (a prop AMM's quote, three minutes old) reverted for the sender's build and the recipient's alike.
+Seen on the way: the API refuses some senders ("wallets invalid", an exchange's hot wallet on Ethereum), as any failed build the buy
+then takes the on-chain routes.
 
 Needs a connected environment: real Uniswap/PancakeSwap routers on a public chain or fork (the calldata is decoded, not
 executed against a router here), measured amounts from real receipts, the behaviour of real fee-on-transfer tokens,
@@ -287,7 +307,9 @@ SPL token, 10 USDC in, same quote on both sides.
 | Rent deposit on B's account (165 bytes) | 0 | 0 | 2,039,280 | 2,039,280 |
 | Rent on A's own output account, if A has none yet (kept by A, refundable) | 2,039,280 | 2,039,280 | 2,039,280 | 2,039,280 |
 
-A Token-2022 account for B is 170 bytes: 2,074,080. On mainnet the rent per byte was lowered: on 2026-12-10 the
+The deposit rows are the rent of before 2026-09-03. Read on 2026-12-24 (`getMinimumBalanceForRentExemption`, api.mainnet-beta.solana.com):
+754,475 lamports for 165 bytes, 767,350 for 170, 790,525 for 179.
+A Token-2022 account for B is 170 bytes: 2,074,080 then. On mainnet the rent per byte was lowered: on 2026-12-10 the
 rent sysvar read 2,575 lamports per byte, so a 165-byte token account cost 754,475 lamports and an empty system account
 329,600. The fee lines above do not change; only the deposit rows shrink. The engine always asks the RPC
 (`getMinimumBalanceForRentExemption`) for the size it is about to create. Direct delivery removes the second transaction only when B's account

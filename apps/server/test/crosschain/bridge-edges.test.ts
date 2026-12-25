@@ -140,8 +140,7 @@ describe("the source leg at its edges", () => {
     const a = await approved(w);
     await stepOnce(w, a.id);
     w.src.confirm(w.src.last().hash);
-    await stepOnce(w, a.id); // the approval confirmed
-    const waiting = await stepOnce(w, a.id); // allowance still 0
+    const waiting = await stepOnce(w, a.id); // the approval confirmed, and the burn tried in the same step: allowance still 0
     expect(waiting).toMatchObject({ state: "SOURCE_SUBMITTED", attempts: 1 });
     expect(waiting.error).toMatch(/does not show the allowance/);
     w.src.allowance = AMOUNT;
@@ -170,7 +169,6 @@ describe("the source leg at its edges", () => {
     await stepOnce(w, a.id);
     w.src.confirm(w.src.last().hash);
     w.src.allowance = AMOUNT;
-    await stepOnce(w, a.id);
     w.store.updateSettings({ crossChain: { ...DEFAULT_CROSS_CHAIN, enabled: false } });
     expect((await stepOnce(w, a.id)).note).toMatch(/cross-chain execution is off/);
     expect(w.src.labels()).toEqual(["approve"]);

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LIQUIDITY_LADDER_USD, type LiquidityAnswer, type Placement, type Tradability } from "@diversify/shared";
+import { MAX_BASKET_ITEMS, LIQUIDITY_LADDER_USD, type LiquidityAnswer, type Placement, type Tradability } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
@@ -149,7 +149,7 @@ describe("POST /api/liquidity", () => {
 
   it("refuses a malformed request: no tokens, too many, an extra key", async () => {
     expect((await post({ tokens: [] })).status).toBe(400);
-    expect((await post({ tokens: Array.from({ length: 41 }, () => ({ chain: "mock", address: mBTC })) })).status).toBe(400);
+    expect((await post({ tokens: Array.from({ length: MAX_BASKET_ITEMS + 1 }, () => ({ chain: "mock", address: mBTC })) })).status).toBe(400);
     expect((await post({ tokens: [{ chain: "mock", address: mBTC }], force: true })).status).toBe(400);
   });
 

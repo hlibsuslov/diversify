@@ -46,6 +46,8 @@ import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
 import {
   FEE_CACHE_MS,
+  GAS_BUFFER_DEN,
+  GAS_BUFFER_NUM,
   NATIVE_TRANSFER_GAS,
   TOKEN_TRANSFER_GAS,
   TYPICAL_APPROVAL_GAS,
@@ -53,6 +55,7 @@ import {
   assertUnderCeiling,
   feesFor,
   loadFeeSnapshot,
+  signingRoom,
 } from "./fees.ts";
 import type { FeeSnapshot } from "./fees.ts";
 import { candidatePaths, minOutFor, priceImpactBps, referenceAmount, toAddress } from "./math.ts";
@@ -64,7 +67,7 @@ import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuot
 import type { SwapPayload } from "./swap.ts";
 import { EvmCctp } from "./cctp.ts";
 import { KyberApiClient } from "./kyber-api.ts";
-import { KYBER_ROUTER, KyberGuardError, assertSafeKyberSwap } from "./kyber-guard.ts";
+import { KYBER_ROUTER, KyberGuardError, assertKyberPays, assertSafeKyberSwap, kyberPaysWallet } from "./kyber-guard.ts";
 import { KyberQuotePayload, KyberVenue, isKyberPayload } from "./kyber-venue.ts";
 import { UniswapApiClient } from "./uniswap-api.ts";
 import { PERMIT2, UNIVERSAL_ROUTER, UniswapGuardError, assertSafeUniswapSwap } from "./uniswap-guard.ts";
@@ -107,8 +110,6 @@ export interface EvmDriverOptions {
 }
 
 const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
-const GAS_BUFFER_NUM = 12n;
-const GAS_BUFFER_DEN = 10n;
 const ALREADY_KNOWN = /already known|known transaction|already imported|already in mempool|already exists/;
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
@@ -218,9 +219,6 @@ function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () 
   };
 }
 
-/** BNB Chain makes a block every 0.45 s (2026-12): a transaction is mined a block or two after it was sent. */
-const BSC_POLL_MS = 750;
-
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
@@ -257,9 +255,9 @@ export class EvmDriver implements ChainDriver {
     }
 
     this.chain = options.chain;
-    if (options.chain === "bsc" || options.chain === "bsc-testnet") this.pollMs = BSC_POLL_MS;
     this.meta = CHAINS[options.chain];
     this.cfg = evmChainConfig(options.chain);
+    this.pollMs = this.cfg.pollMs;
     this.client = createEvmClient(options.chain, options.rpcUrls);
     this.confirmations = BigInt(confirmations);
     const api = options.uniswapApi;
@@ -598,18 +596,23 @@ export class EvmDriver implements ChainDriver {
   /**
    * KyberSwap's transaction, with the approval it needs built here, never taken from the API: the token's allowance to the pinned router for this
    * swap's amount (or the total of the wallet's open buys of the token) and no more. The swap itself is the transaction the guard read when the
-   * quote was made, read again. It pays the wallet; a recipient is served by the forward that follows the buy.
+   * quote was made, read again, and held to whom this buy pays: the wallet, or the recipient of a direct delivery, for which the quote must
+   * have been asked (SwapQuoteRequest.recipient). The native coin is paid to the wallet only (see KyberVenue.usableFor).
    */
   private async buildKyberSwap(quote: SwapQuote, wallet: string, recipient: string, opts?: SwapBuildOptions): Promise<PreparedTx[]> {
     // The owner may have turned the venue off since the quote: a quote taken while it was on is not signed after.
     if (!this.kyber.active) throw new Error("KyberSwap was turned off after this quote; request a new one");
     const owner = toAddress(wallet);
-    if (toAddress(recipient) !== owner) throw new DirectUnsupportedError("KyberSwap's transactions are bought to the wallet and sent on afterwards");
+    const to = toAddress(recipient);
     const age = Date.now() - quote.quotedAt;
     if (age > QUOTE_MAX_AGE_MS) throw new Error(`Quote is ${Math.round(age / 1000)}s old (limit ${QUOTE_MAX_AGE_MS / 1000}s); request a new one`);
     const { tx } = KyberQuotePayload.parse(quote.payload);
+    // A transaction built for the wallet can't be turned towards a recipient, nor can the coin be measured there: the owner's policy decides.
+    if (to !== owner && (quote.assetOut === NATIVE || kyberPaysWallet(tx, owner)))
+      throw new DirectUnsupportedError("This KyberSwap transaction was built to pay the wallet; its output is sent on afterwards");
+    let paid: string;
     try {
-      assertSafeKyberSwap(tx, this.kyber.intentOf({ ...quote, wallet: owner }, quote.minOut));
+      paid = assertSafeKyberSwap(tx, this.kyber.intentOf({ ...quote, wallet: owner, recipient: to }, quote.minOut)).recipient.toLowerCase();
     } catch (err) {
       if (err instanceof KyberGuardError) throw new Error(`KyberSwap's transaction fails the safety check: ${err.message}`);
       throw err;
@@ -627,7 +630,8 @@ export class EvmDriver implements ChainDriver {
         txs.push(approveTx("approve", token, router, need, txs.length > 0));
       }
     }
-    txs.push({ ...callTx("swap", toAddress(tx.to), tx.data as Hex, BigInt(tx.value), txs.length > 0), recipient: owner });
+    // Who the swap pays, read from its own bytes: the engine holds it against the recipient it chose, and sign() reads the bytes again.
+    txs.push({ ...callTx("swap", toAddress(tx.to), tx.data as Hex, BigInt(tx.value), txs.length > 0), recipient: paid });
     return txs;
   }
 
@@ -695,6 +699,11 @@ export class EvmDriver implements ChainDriver {
 
   private feeCache: { at: number; snapshot: FeeSnapshot } | null = null;
 
+  lastBaseFee(): { wei: bigint; at: number } | null {
+    const cached = this.feeCache;
+    return cached?.snapshot.model === "eip1559" ? { wei: cached.snapshot.baseFee, at: cached.at } : null;
+  }
+
   /** One read of the fee market; `maxAgeMs` 0 forces a fresh read (signing), FEE_CACHE_MS allows reuse (estimates). */
   private async feeSnapshot(maxAgeMs: number): Promise<FeeSnapshot> {
     const cached = this.feeCache;
@@ -708,10 +717,21 @@ export class EvmDriver implements ChainDriver {
     return TYPICAL_SWAP_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
-  /** One approval's fee; twice while the Uniswap API venue is on, since a swap through it approves the token to Permit2 and Permit2 to the router. */
-  async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
-    const approvals = this.uniswap.active ? 2n : 1n;
+  approvalsThrough(router: string): number {
+    return router === "uniswap-api" ? 2 : 1;
+  }
+
+  /**
+   * One approval's fee; twice while the Uniswap API venue is on, since a swap through it approves the token to Permit2 and Permit2 to the
+   * router. `count`: of exactly that many, for a caller that knows the router (approvalsThrough) or holds the built transactions.
+   */
+  async estimateApprovalFee(level: FeeLevel, count?: number): Promise<bigint> {
+    const approvals = BigInt(count ?? (this.uniswap.active ? 2 : 1));
     return approvals * TYPICAL_APPROVAL_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
+  }
+
+  async signingRoom(fee: bigint, level: FeeLevel): Promise<bigint> {
+    return signingRoom(fee, feesFor(await this.feeSnapshot(FEE_CACHE_MS), level));
   }
 
   /** A send of `asset` at the typical gas of a native or ERC-20 transfer (not a swap's). */
@@ -756,6 +776,7 @@ export class EvmDriver implements ChainDriver {
       throw new Error(`This transaction must be signed by ${toAddress(tx.from)}, but the key belongs to ${account.address.toLowerCase()}`);
     }
     const { to, data, value, gas: fixedGas } = parseTxPayload(tx.payload);
+    assertKyberPays(this.cfg.evmChainId, to, data, tx.recipient ?? tx.from ?? account.address);
 
     const estimateGas = async (): Promise<bigint> => {
       if (fixedGas !== undefined) return fixedGas;

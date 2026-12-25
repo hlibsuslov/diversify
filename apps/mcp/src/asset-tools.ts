@@ -10,6 +10,7 @@ import {
   CLOSE_CONFIRMATION,
   Capabilities,
   ChainKey,
+  MAINNET_CHAINS,
   MarketStatus,
   Operation,
   StrategyClosePreview,
@@ -29,8 +30,11 @@ import {
   type LiquidityAnswer as LiquidityAnswerT,
   type LiquidityGrade,
   type MeasureWait,
+  MAX_BASKET_ITEMS,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
+
+const MainnetChain = z.enum(MAINNET_CHAINS as [ChainKey, ...ChainKey[]]);
 
 const pctText = (n: number | null) => (n === null ? "?" : `${n.toFixed(2)}%`);
 
@@ -57,7 +61,7 @@ export function placementText(p: PlacementT): string {
     `Recommendation: ${untrusted(p.reason, 300)}`,
     ...(p.session ? [`US stock market now: ${p.session}.`] : []),
     ...p.options.map((o) => {
-      const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? "passes every rule" : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
+      const head = `- ${o.recommended ? "RECOMMENDED " : ""}${untrusted(o.symbol, 24)}${o.issuer ? ` by ${untrusted(o.issuer, 24)}` : ""} on ${o.chain} ${o.address}: ${o.eligible === true ? (o.ownerPicked ? "passes every rule, but the engine never chooses this issuer: only the owner may pick it" : "passes every rule") : o.eligible === null ? "data missing" : "fails a rule"}; cost per buy ${pctText(o.costPct.total)} (impact ${pctText(o.costPct.impact)}, network ${pctText(o.costPct.network)}, moving money ${pctText(o.costPct.funding)})`;
       const failed = o.checks.filter((c) => c.ok !== true).map((c) => `    ${c.ok === false ? "fails" : "unknown"} ${c.code}: ${untrusted(c.text, 160)}`);
       return [head, ...comparisonText(o), ...failed].join("\n");
     }),
@@ -289,7 +293,7 @@ export function assetReadTools(): Tool[] {
         "Quotes each token both ways at each size (stablecoin -> token, then exactly that amount back): status per size (TRADABLE, TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE, PROVIDER_UNAVAILABLE, HALTED, UNKNOWN), price impact, round-trip cost, deviation from the share price for tokenized stocks, and better quotes from venues this engine does not execute through. Nothing is traded. UNKNOWN and PROVIDER_UNAVAILABLE never mean 'no liquidity'. At most 60 token sizes per call and one assessment at a time (quotes share the rate limit with real buys); many take a while: the answer then carries an operation id for get_operation_status.",
       inputSchema: {
         chain: ChainKey.describe("The tokens' chain."),
-        tokens: z.array(z.string().min(1)).min(1).max(50).describe("Token addresses."),
+        tokens: z.array(z.string().min(1)).min(1).max(MAX_BASKET_ITEMS).describe("Token addresses."),
         sizesUsd: sizesField,
       },
       annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
@@ -300,8 +304,7 @@ export function assetReadTools(): Tool[] {
     defineTool({
       name: "get_liquidity",
       title: "How liquid these tokens are, in one look",
-      description:
-        "Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.",
+      description: `Liquidity profile of up to ${MAX_BASKET_ITEMS} catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.`,
       inputSchema: {
         tokens: z
           .array(
@@ -312,7 +315,7 @@ export function assetReadTools(): Tool[] {
             }),
           )
           .min(1)
-          .max(40),
+          .max(MAX_BASKET_ITEMS),
         check: z.boolean().optional().describe("Queue a measurement for tokens not measured lately. Default true."),
       },
       annotations: { ...READ_ONLY, idempotentHint: false },
@@ -381,10 +384,10 @@ export function assetReadTools(): Tool[] {
         kind: AssetKind.optional().describe(
           "With query: crypto, stock, etf or commodity. Give it whenever you know it: SUI, NEAR and others are both a coin and a share, and without a kind such a query is refused with the candidates (code ambiguous). Never pick one for the owner: ask.",
         ),
-        chain: z.enum(["ethereum", "bsc", "solana", "sepolia", "bsc-testnet", "solana-devnet", "mock"]).optional().describe("With token."),
+        chain: ChainKey.optional().describe("With token."),
         token: z.string().min(20).max(100).optional().describe("With chain: one token's address."),
         buyUsd: z.number().positive().max(1_000_000).describe("One buy of this asset, USD (its weight times a typical batch)."),
-        depositChain: z.enum(["ethereum", "bsc", "solana"]).optional().describe("Where the strategy's money lands."),
+        depositChain: MainnetChain.optional().describe("Where the strategy's money lands."),
         depositCoin: z.enum(["USDT", "USDC"]).optional().describe("With depositChain."),
         strategyId: z.string().max(64).optional().describe("The strategy that buys it: its fee limit, vault and sends to a recipient are then counted."),
         maxFeePct: z.number().min(0.1).max(50).optional().describe("The strategy's fee limit, %. Default: the strategy's, else 2."),

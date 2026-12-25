@@ -24,6 +24,9 @@ import {
   AuthLinkRequest,
   AuthSession,
   DeviceLoginRequest,
+  HostedInvite,
+  HostedInvited,
+  PublicDoor,
   AuthPasswordIfNeeded,
   AuthVerifyRequest,
   Balance,
@@ -56,6 +59,7 @@ import {
   Placement,
   PlacementRequest,
   CrossChainSettingsPatch,
+  ReclaimRentSettings,
   KeySendChange,
   Deposit,
   EventEntry,
@@ -241,6 +245,18 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: Ok,
     samples: () => [{ path: "/auth/device/approve", body: { userCode: "BCDF-GHJK", password: PASSWORD } }],
   },
+  "GET /auth/device/door": { declared: "PublicDoor", schema: PublicDoor, samples: () => [{ path: "/auth/device/door" }] },
+  "POST /auth/device/invite": {
+    declared: "HostedInvited",
+    schema: HostedInvited,
+    input: HostedInvite,
+    samples: () => [
+      {
+        path: "/auth/device/invite",
+        body: { client: "chatgpt", key: { name: "ChatGPT", scope: "read", bounds: { expiresAt: "2099-01-01T00:00:00.000Z" } }, password: PASSWORD },
+      },
+    ],
+  },
   "GET /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
   "DELETE /auth/sessions/:id": {
     declared: "z.array(AuthSession)",
@@ -388,6 +404,15 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/settings/cross-chain", body: { enabled: true, minGainPct: 2 } },
       { path: "/settings/cross-chain", body: { enabled: false } },
+    ],
+  },
+  "PATCH /settings/reclaim-rent": {
+    declared: "Settings",
+    schema: Settings,
+    input: ReclaimRentSettings,
+    samples: () => [
+      { path: "/settings/reclaim-rent", body: { enabled: true } },
+      { path: "/settings/reclaim-rent", body: { enabled: false } },
     ],
   },
   "PATCH /settings/key-sends": {

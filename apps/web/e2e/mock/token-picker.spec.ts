@@ -1,4 +1,4 @@
-import { basketRow, pickerOption, tokenPicker, weightOf } from "../support/basket.ts";
+import { basketRow, chooseNetwork, openRow, pickerOption, tokenPicker, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
@@ -84,10 +84,11 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     await expect(picker.getByRole("list", { name: t("pickers.dialog.picked") }).getByRole("listitem")).toHaveCount(3);
     await add(3).click();
     await expect(picker).toBeHidden();
-    await expect(basketRow(dialog, 1).getByRole("combobox")).toContainText("WBNB");
-    await expect(basketRow(dialog, 1)).toContainText(t("baskets.dialog.heldAsWrapped", { coin: "BNB", wrapped: "WBNB" }));
-    await expect(basketRow(dialog, 2).getByRole("combobox")).toContainText("NVDAB");
-    await expect(basketRow(dialog, 3).getByRole("combobox")).toContainText("CAKE");
+    await expect(basketRow(dialog, 1)).toContainText("WBNB");
+    await expect(basketRow(dialog, 1)).toContainText(t("baskets.editor.heldAs", { wrapped: "WBNB" }));
+    await expect((await openRow(dialog, "WBNB")).getByText(t("baskets.dialog.heldAsWrapped", { coin: "BNB", wrapped: "WBNB" }))).toBeVisible();
+    await expect(basketRow(dialog, 2)).toContainText("NVDAB");
+    await expect(basketRow(dialog, 3)).toContainText("CAKE");
     // The new row gets an equal share; the weights still add up to 100%.
     await expect(weightOf(dialog, 1)).toHaveValue("33.34");
     await expect(weightOf(dialog, 2)).toHaveValue("33.33");
@@ -126,20 +127,22 @@ test("basket picker keeps identical tickers on different networks and the rows k
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
   await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill("E2E cross-network basket");
 
-  // Assign the second empty row to BNB Chain, then select the two same-symbol tokens in the opposite order.
-  await basketRow(dialog, 2)
-    .getByRole("button", { name: t("baskets.dialog.rowNetwork", { name: t("baskets.dialog.rowN", { n: 2 }) }) })
+  // A basket that opens with empty rows: the second is assigned to BNB Chain, and the two same-symbol tokens, selected in the
+  // opposite order, each go to the row of their network. One that opens without rows gets them in the order selected.
+  await expect(dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).first()).toBeVisible();
+  const assigned = (await basketRow(dialog, 2).count()) > 0;
+  if (assigned) await chooseNetwork(basketRow(dialog, 2), "BNB Chain");
+  await dialog
+    .getByRole("button", { name: t("baskets.dialog.addToken") })
+    .first()
     .click();
-  await page.getByRole("menuitemradio", { name: "BNB Chain", exact: true }).click();
-  await dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).click();
   const picker = tokenPicker(page);
   await picker.getByRole("radio", { name: t("baskets.page.allChains"), exact: true }).click();
   const search = picker.getByRole("combobox", { name: t("pickers.dialog.search") });
   await search.fill("USDT");
   const bsc = pickerOption(picker, "USDT").filter({ hasText: "BNB Chain" });
   const eth = pickerOption(picker, "USDT").filter({ hasText: "Ethereum" });
-  await bsc.click();
-  await eth.click();
+  for (const option of assigned ? [bsc, eth] : [eth, bsc]) await option.click();
   await expect(bsc).toHaveAttribute("aria-selected", "true");
   await expect(eth).toHaveAttribute("aria-selected", "true");
   await picker.getByRole("button", { name: tPlural("pickers.dialog.add", 2) }).click();
@@ -150,24 +153,25 @@ test("basket picker keeps identical tickers on different networks and the rows k
     [2, "BNB Chain"],
   ] as const) {
     const row = basketRow(dialog, index);
-    await expect(row.getByRole("combobox")).toContainText("USDT");
-    await expect(row.getByRole("button", { name: t("baskets.dialog.rowNetwork", { name: "USDT" }) })).toContainText(chain);
+    await expect(row).toContainText("USDT");
+    // The chain is the row's own text, never a control.
+    await expect(row).toContainText(chain);
     await expect(weightOf(dialog, index)).toHaveValue("50");
   }
 
-  // A new network for a filled row opens a token choice. Cancel leaves the existing token and network untouched.
+  // Another network for a filled row opens a token choice. Cancel leaves the existing token and network untouched.
   const first = basketRow(dialog, 1);
-  await first.getByRole("button", { name: t("baskets.dialog.rowNetwork", { name: "USDT" }) }).click();
-  await page.getByRole("menuitemradio", { name: "Solana", exact: true }).click();
+  await chooseNetwork(first, "Solana");
   const replacement = page.getByRole("dialog", { name: t("baskets.dialog.chooseToken") });
   await expect(replacement).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(replacement).toBeHidden();
-  await expect(first.getByRole("button", { name: t("baskets.dialog.rowNetwork", { name: "USDT" }) })).toContainText("Ethereum");
+  await expect(first).toContainText("Ethereum");
+  await expect(first).toContainText("USDT");
 
   await dialog.getByRole("button", { name: t("baskets.dialog.create") }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "E2E cross-network basket" }) }).click();
   const edit = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  await expect(basketRow(edit, 2).getByRole("button", { name: t("baskets.dialog.rowNetwork", { name: "USDT" }) })).toContainText("BNB Chain");
+  await expect(basketRow(edit, 2)).toContainText("BNB Chain");
 });
