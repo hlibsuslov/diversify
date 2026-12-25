@@ -267,7 +267,6 @@ describe("the strategy's switch turned off at the last moment", () => {
       if (label === "deposit") {
         await engine.step(op(id));
         eth.confirm(eth.last().hash);
-        await engine.step(op(id));
       }
       eth.afterSign = () => store().updateSettings({ killSwitch: true }); // held back before its first send
       await engine.step(op(id));
@@ -292,7 +291,6 @@ describe("the strategy's switch turned off at the last moment", () => {
     const id = await transfer();
     await engine.step(op(id));
     eth.confirm(eth.last().hash);
-    await engine.step(op(id));
     eth.afterSign = () => store().updateSettings({ killSwitch: true });
     await engine.step(op(id));
     eth.afterSign = null;
@@ -345,7 +343,6 @@ describe("the strategy's switch turned off at the last moment", () => {
     const id = await transfer();
     await engine.step(op(id));
     eth.confirm(eth.last().hash);
-    await engine.step(op(id));
     const other = { label: "deposit", state: "submitted", sentAt: clock.now, signed: { hash: "0xother", raw: "", validity: { nonce: 1 } } };
     eth.whileReading = () =>
       void store()
@@ -362,9 +359,8 @@ describe("the strategy's switch turned off at the last moment", () => {
       const id = await transfer();
       await engine.step(op(id));
       eth.confirm(eth.last().hash);
-      await engine.step(op(id)); // the approval is mined; nothing in flight
-      const stale = op(id);
-      await engine.step(stale); // the deposit is signed and sent
+      const stale = op(id); // read before the approval is seen mined
+      await engine.step(stale); // the approval is seen mined, and the deposit signed and sent
       expect(op(id).sourceTxs.at(-1)).toMatchObject({ label: "deposit", state: "submitted" });
       clock.now = stale.plan.lane!.quote.expiresAt * 1000;
       await makeEngine(other).step(stale);
