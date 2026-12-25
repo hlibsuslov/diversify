@@ -250,6 +250,8 @@ export interface World {
 }
 
 const START = "2026-12-21T15:00:00Z"; // a Monday, the US session open
+/** Every transfer of a run, however long: the list answers 200 unless told. */
+const EVERY = 1_000_000;
 /** What the source chain takes to confirm a deposit before the solver is paid: about 2.5 minutes on Ethereum (docs/CHAIN_LANES.md, phase 4). */
 const CONFIRM_SEC: Record<Chain3, number> = { solana: 0, bsc: 0, ethereum: 150 };
 const ENDED = ["confirmed", "failed", "skipped", "cancelled"];
@@ -383,7 +385,8 @@ export async function world(o: WorldOptions): Promise<World> {
   store.updateSettings({ tradingMode: "paper" });
 
   const fresh = store.getStrategy(strategy.id)!;
-  const laneWallet = (chain: Chain3) => store.getWallet(store.lanesOf(fresh).find((l) => l.chain === chain)!.walletId)!;
+  // A basket whose mix leaves a chain out has no lane there: its wallet is never asked for.
+  const laneWallet = (chain: Chain3) => store.getWallet(store.lanesOf(fresh).find((l) => l.chain === chain)?.walletId ?? "")!;
   const wallets = { solana: laneWallet("solana"), bsc: laneWallet("bsc"), ethereum: laneWallet("ethereum") };
   const deposited: { at: number; id: string }[] = [];
 
@@ -505,7 +508,7 @@ export async function world(o: WorldOptions): Promise<World> {
         buyFeeUsd += SWAP_FEE_USD[chain];
         last = Math.max(last, Date.parse(e.updatedAt));
       }
-      const ops = listBridgeOps(store, {}).filter((op) => op.kind === "lane" && op.state === "DELIVERED");
+      const ops = listBridgeOps(store, { limit: EVERY }).filter((op) => op.kind === "lane" && op.state === "DELIVERED");
       let moveCost = 0n;
       let moveGasUsd = 0;
       let txs = done.length;
@@ -624,7 +627,7 @@ export async function checkInvariants(w: World, depositIds: string[]): Promise<v
 
   // 1b. Where every unit is now.
   const open = credits.filter((c) => c.batch_id === null).reduce((n, c) => n + wei(chainOf(c.wallet_id), c.amount), 0n);
-  const ops = listBridgeOps(store, {}).filter((op) => op.kind === "lane");
+  const ops = listBridgeOps(store, { limit: EVERY }).filter((op) => op.kind === "lane");
   let moveCost = 0n;
   let inTransit = 0n;
   for (const op of ops) {

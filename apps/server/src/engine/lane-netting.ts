@@ -1,29 +1,67 @@
 import { randomUUID } from "node:crypto";
-import { StableCoin, laneCoinAddress, type ChainKey } from "@diversify/shared";
+import { CHAINS, nextNetting, pegHolds, StableCoin, stepKey, laneCoinAddress, type ChainKey, type LaneDebt, type NettingStep, type PegPrice } from "@diversify/shared";
 import { relayStable } from "../chains/relay/contracts.ts";
 import { RELEASED_LANE, type Store, type StrategyRow } from "../db/store.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import { owedGroups, type Group } from "./lane-waits.ts";
 
 /**
- * Opposite debts of two lanes, settled in the books (docs/CHAIN_LANES.md). A deposit on Solana owes BNB Smart Chain its share, a deposit
- * on BNB Smart Chain owes Solana its: moving both pays two fees to end where a smaller move, or none, would. The part both owe each
- * other is given back to the lane it already sits on, and only the difference is left owed. Nothing moves on any chain.
+ * Debts between a strategy's lanes, settled in the books (docs/CHAIN_LANES.md, ADR 0023). A deposit on Solana owes BNB Smart Chain its
+ * share, a deposit on BNB Smart Chain owes Solana its: moving both pays two fees to end where a smaller move, or none, would. A lane
+ * that holds money for a second lane while a third holds money for it keeps its own, and the third lane's debt is pointed at the
+ * second; when the third is the second, both keep their own. Nothing moves on any chain and nothing is signed.
  *
- * It never makes or loses a unit: every amount stays on its wallet, in its coin. Only the same coin is netted (USDT against USDT): USDT and
- * USDC differ by a fraction of a percent, so netting them would move value between lanes unasked. BNB Smart Chain's coins have 18
- * decimals and Solana's 6, so the netted sum is a whole number of the coarser unit; the rest stays owed. Real and test money never meet.
- * Pairs only: a debt that runs in a circle over three chains is left to the transfers.
+ * It never makes or loses a unit: every amount stays on its wallet, in its coin, with its deposit. Which debts cancel is decided by
+ * `nextNetting` (shared), one step at a time: the same coin always, USDT against USDC only while `pegs` shows both inside the band.
+ * Sums are whole millionths of a dollar at face value (BNB Smart Chain's coins have 18 decimals, the others 6); the rest stays owed.
+ * Real and test money never meet. Only open credits owed to a lane are read: nothing in a transfer, a batch, kept for a token or set
+ * aside is touched.
  */
 
 export interface Netted {
-  coin: StableCoin;
-  between: [ChainKey, ChainKey];
+  kind: NettingStep["kind"];
+  /** pair: the two lanes. chain: the lane that owed, the lane that keeps its own, the lane now owed. */
+  lanes: ChainKey[];
+  /** The coin of the debt that was owed to the middle lane, and of the money it keeps. */
+  coins: [StableCoin, StableCoin];
   usd: number;
   simulated: boolean;
 }
 
-/** One group's side of a pair: the credits given back whole, and at most one given back in part. */
+/** A coin's believed price on a chain, or null when none can be trusted now. */
+export type PegReader = (chain: ChainKey, asset: string) => PegPrice | null;
+
+const MICRO_DECIMALS = 6;
+/** More steps than any real book needs: each one is whole by itself, so stopping here loses nothing. */
+const MAX_STEPS = 500;
+const CHANGED = "A credit changed while debts were netted";
+
+/** One group of owed credits as a debt: its lanes, its coin and what a millionth of a dollar is in its units. */
+interface Side {
+  g: Group;
+  from: ChainKey;
+  coin: StableCoin;
+  unit: bigint;
+}
+
+function sidesOf(store: Store, s: StrategyRow, simulated: boolean): Map<string, Side> {
+  const lanes = store.lanesOf(s);
+  const out = new Map<string, Side>();
+  for (const g of owedGroups(store, s)) {
+    const from = lanes.find((l) => l.walletId === g.walletId)?.chain;
+    if (g.simulated !== simulated || !from || from === g.toChain || !lanes.some((l) => l.chain === g.toChain)) continue;
+    const coin = StableCoin.options.find((c) => laneCoinAddress(from, c) === g.asset);
+    const decimals = isRelayChain(from) ? relayStable(from, g.asset)?.decimals : undefined;
+    if (!coin || decimals === undefined || decimals < MICRO_DECIMALS) continue;
+    out.set(g.key, { g, from, coin, unit: 10n ** BigInt(decimals - MICRO_DECIMALS) });
+  }
+  return out;
+}
+
+const debtsOf = (sides: Map<string, Side>): LaneDebt[] =>
+  [...sides.values()].map((x) => ({ key: x.g.key, from: x.from, to: x.g.toChain, coin: x.coin, micros: x.g.amount / x.unit }));
+
+/** The credits given back or pointed elsewhere whole, and at most one in part. */
 interface Pick {
   whole: string[];
   part: { id: string; amount: bigint } | null;
@@ -33,24 +71,47 @@ interface Pick {
 /**
  * Up to `target` of a group's credits, in the group's units, no more. A credit that is the only one of its kind (a refund, a withdrawal's
  * change, a conversion's output, what an API key put in) is taken whole or not at all: the books find it by where it came from.
+ * `pointAt`: the credits are to be owed to this lane instead. One of a kind is then left out, and so is a part of a deposit whose
+ * part for that lane is no longer open to join (a deposit has one credit per lane).
  */
-function pickUpTo(store: Store, g: Group, target: bigint): Pick {
+function pickUpTo(store: Store, g: Group, target: bigint, pointAt?: ChainKey): Pick {
   const single = store.db.prepare(
     `SELECT 1 FROM credits c WHERE c.id = ? AND (c.source_execution_id IS NOT NULL OR c.converted_from IS NOT NULL OR c.transferred_from IS NOT NULL
      OR EXISTS (SELECT 1 FROM key_funding k WHERE k.credit_id = c.id))`,
   );
-  const rows = g.credits.map((c) => ({ id: c.id, amount: BigInt(c.amount), single: single.get(c.id) !== undefined }));
+  const shut = store.db.prepare(
+    `SELECT 1 FROM credits c WHERE c.deposit_id = ? AND c.strategy_id = ? AND c.reserved_for_lane = ?
+     AND (c.batch_id IS NOT NULL OR c.reserved_for IS NOT NULL OR c.wallet_id != ? OR c.asset != ?)`,
+  );
+  const rows = g.credits
+    .map((c) => ({ c, amount: BigInt(c.amount), single: single.get(c.id) !== undefined }))
+    .filter((r) => !pointAt || (!r.single && !(r.c.depositId && shut.get(r.c.depositId, r.c.strategyId, pointAt, r.c.walletId, r.c.asset))));
   const out: Pick = { whole: [], part: null, sum: 0n };
   // Those that can't be split first, while there is most room for them.
   for (const r of [...rows.filter((x) => x.single), ...rows.filter((x) => !x.single)]) {
     const room = target - out.sum;
     if (room === 0n) break;
-    if (r.amount <= room) out.whole.push(r.id);
+    if (r.amount <= room) out.whole.push(r.c.id);
     else if (r.single) continue;
-    else out.part = { id: r.id, amount: room };
+    else out.part = { id: r.c.id, amount: room };
     out.sum += r.amount <= room ? r.amount : room;
   }
   return out;
+}
+
+/** Takes `amount` off an open credit owed to `lane` and writes it as a credit of its own beside it, under `as`. */
+function splitOff(store: Store, id: string, amount: bigint, lane: ChainKey, as: string): void {
+  const row = store.db.prepare("SELECT amount FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?").get(id, lane) as
+    | { amount: string }
+    | undefined;
+  if (!row || BigInt(row.amount) <= amount) throw new Error(CHANGED);
+  store.db.prepare("UPDATE credits SET amount = ? WHERE id = ?").run((BigInt(row.amount) - amount).toString(), id);
+  store.db
+    .prepare(
+      `INSERT INTO credits (id, strategy_id, wallet_id, deposit_id, asset, amount, note, simulated, source_batch_id, source_strategy_id, reserved_for_lane, created_at)
+       SELECT ?, strategy_id, wallet_id, deposit_id, asset, ?, note, simulated, source_batch_id, source_strategy_id, ?, created_at FROM credits WHERE id = ?`,
+    )
+    .run(randomUUID(), amount.toString(), as, id);
 }
 
 /** Gives the picked credits back to the lane they sit on; a part becomes a credit of its own beside what stays owed. */
@@ -58,62 +119,114 @@ function giveBack(store: Store, pick: Pick, toChain: ChainKey): void {
   // A label of its own: one deposit may be given back in several parts, and its credits are told apart by it (credits_deposit).
   const label = () => `${RELEASED_LANE}${toChain}:${randomUUID().slice(0, 8)}`;
   const free = store.db.prepare("UPDATE credits SET reserved_for_lane = ? WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?");
-  for (const id of pick.whole) if (free.run(label(), id, toChain).changes !== 1) throw new Error("A credit changed while debts were netted");
-  if (!pick.part) return;
-  const { id, amount } = pick.part;
-  const row = store.db.prepare("SELECT amount FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?").get(id, toChain) as
-    | { amount: string }
-    | undefined;
-  if (!row || BigInt(row.amount) <= amount) throw new Error("A credit changed while debts were netted");
-  store.db.prepare("UPDATE credits SET amount = ? WHERE id = ?").run((BigInt(row.amount) - amount).toString(), id);
-  store.db
-    .prepare(
-      `INSERT INTO credits (id, strategy_id, wallet_id, deposit_id, asset, amount, note, simulated, source_batch_id, source_strategy_id, reserved_for_lane, created_at)
-       SELECT ?, strategy_id, wallet_id, deposit_id, asset, ?, note, simulated, source_batch_id, source_strategy_id, ?, created_at FROM credits WHERE id = ?`,
-    )
-    .run(randomUUID(), amount.toString(), label(), id);
+  for (const id of pick.whole) if (free.run(label(), id, toChain).changes !== 1) throw new Error(CHANGED);
+  if (pick.part) splitOff(store, pick.part.id, pick.part.amount, toChain, label());
 }
 
-/** Nets every pair of opposite debts of one strategy, in one transaction. */
-export function netOppositeDebts(store: Store, s: StrategyRow): Netted[] {
-  if (!s.laneTransfers) return [];
-  return store.transaction(() => {
-    const lanes = store.lanesOf(s);
-    const chainOf = (g: Group) => lanes.find((l) => l.walletId === g.walletId)?.chain ?? null;
-    const coinOf = (chain: ChainKey, asset: string) => StableCoin.options.find((c) => laneCoinAddress(chain, c) === asset) ?? null;
-    const groups = owedGroups(store, s);
-    const out: Netted[] = [];
-    for (const [i, a] of groups.entries()) {
-      const from = chainOf(a);
-      const coin = from && coinOf(from, a.asset);
-      if (!from || !coin) continue;
-      const b = groups
-        .slice(i + 1)
-        .find((x) => chainOf(x) === a.toChain && x.toChain === from && x.simulated === a.simulated && coinOf(a.toChain, x.asset) === coin);
-      const decA = isRelayChain(from) ? relayStable(from, a.asset)?.decimals : undefined;
-      const decB = b && isRelayChain(a.toChain) ? relayStable(a.toChain, b.asset)?.decimals : undefined;
-      if (!b || decA === undefined || decB === undefined) continue;
-      // Both sums in the coarser of the two units, rounded down.
-      const common = Math.min(decA, decB);
-      const [stepA, stepB] = [10n ** BigInt(decA - common), 10n ** BigInt(decB - common)];
-      const [owedA, owedB] = [a.amount / stepA, b.amount / stepB];
-      let net = owedA < owedB ? owedA : owedB;
-      // A credit that can't be split may leave one side short: both then settle for what the shorter one can give.
-      for (;;) {
-        const [x, y] = [pickUpTo(store, a, net * stepA), pickUpTo(store, b, net * stepB)];
-        const [gotA, gotB] = [x.sum / stepA, y.sum / stepB];
-        const got = gotA < gotB ? gotA : gotB;
-        if (got === 0n) break;
-        if (got < net) {
-          net = got;
-          continue;
-        }
-        giveBack(store, x, a.toChain);
-        giveBack(store, y, from);
-        out.push({ coin, between: [from, a.toChain], usd: Number(net) / 10 ** common, simulated: a.simulated });
-        break;
-      }
+/**
+ * Makes one credit, or `part` of it, owed to `to` instead of `from`. A deposit has one credit per lane, so where it already has an
+ * open one for `to` the money joins that one; nothing but the lane it is owed to changes.
+ */
+function pointAt(store: Store, id: string, part: bigint | null, from: ChainKey, to: ChainKey): void {
+  const c = store.db
+    .prepare("SELECT amount, deposit_id, strategy_id FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for IS NULL AND reserved_for_lane = ?")
+    .get(id, from) as { amount: string; deposit_id: string | null; strategy_id: string } | undefined;
+  if (!c || (part !== null && BigInt(c.amount) <= part)) throw new Error(CHANGED);
+  const joins = c.deposit_id
+    ? (store.db
+        .prepare("SELECT id, amount FROM credits WHERE deposit_id = ? AND strategy_id = ? AND reserved_for_lane = ? AND batch_id IS NULL AND reserved_for IS NULL")
+        .get(c.deposit_id, c.strategy_id, to) as { id: string; amount: string } | undefined)
+    : undefined;
+  if (!joins) {
+    if (part !== null) return splitOff(store, id, part, from, to);
+    const moved = store.db.prepare("UPDATE credits SET reserved_for_lane = ? WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?").run(to, id, from);
+    if (moved.changes !== 1) throw new Error(CHANGED);
+    return;
+  }
+  const amount = part ?? BigInt(c.amount);
+  const grown = store.db.prepare("UPDATE credits SET amount = ? WHERE id = ? AND batch_id IS NULL AND amount = ?");
+  if (grown.run((BigInt(joins.amount) + amount).toString(), joins.id, joins.amount).changes !== 1) throw new Error(CHANGED);
+  const rest = BigInt(c.amount) - amount;
+  const left =
+    rest === 0n
+      ? store.db.prepare("DELETE FROM credits WHERE id = ? AND batch_id IS NULL AND amount = ?").run(id, c.amount)
+      : store.db.prepare("UPDATE credits SET amount = ? WHERE id = ? AND batch_id IS NULL AND amount = ?").run(rest.toString(), id, c.amount);
+  if (left.changes !== 1) throw new Error(CHANGED);
+}
+
+/**
+ * Makes one step in the books, for as much of it as the credits allow: one that can't be split may leave a side short, and both then
+ * settle for what the shorter one can give. Returns what was netted, in millionths of a dollar; 0 when nothing could be.
+ */
+function applyStep(store: Store, passes: Side, keeps: Side, step: NettingStep): bigint {
+  let want = step.micros;
+  for (;;) {
+    const kept = pickUpTo(store, keeps.g, want * keeps.unit);
+    const passed = pickUpTo(store, passes.g, want * passes.unit, step.kind === "chain" ? keeps.g.toChain : undefined);
+    const [gotKept, gotPassed] = [kept.sum / keeps.unit, passed.sum / passes.unit];
+    const got = gotKept < gotPassed ? gotKept : gotPassed;
+    if (got === 0n) return 0n;
+    if (got < want) {
+      want = got;
+      continue;
     }
-    return out;
-  });
+    giveBack(store, kept, keeps.g.toChain);
+    if (step.kind === "pair") giveBack(store, passed, passes.g.toChain);
+    else {
+      for (const id of passed.whole) pointAt(store, id, null, passes.g.toChain, keeps.g.toChain);
+      if (passed.part) pointAt(store, passed.part.id, passed.part.amount, passes.g.toChain, keeps.g.toChain);
+    }
+    return got;
+  }
+}
+
+/** Nets one kind of money (real, or test) until no two debts meet. */
+function netKind(store: Store, s: StrategyRow, simulated: boolean, pegs: PegReader, now: number): Netted[] {
+  const out: Netted[] = [];
+  const tried = new Set<string>();
+  for (let n = 0; n < MAX_STEPS; n++) {
+    const sides = sidesOf(store, s, simulated);
+    const peg = (key: string) => pegs(sides.get(key)!.from, sides.get(key)!.g.asset);
+    const step = nextNetting(debtsOf(sides), { tried, sameValue: (a, b) => pegHolds(peg(a.key), peg(b.key), now) });
+    if (!step) break;
+    const [passes, keeps] = [sides.get(step.passes)!, sides.get(step.keeps)!];
+    const got = applyStep(store, passes, keeps, step);
+    if (got === 0n) {
+      tried.add(stepKey(step));
+      continue;
+    }
+    // The books changed: a step they could not make before may be one they can make now.
+    tried.clear();
+    const lanes = step.kind === "pair" ? [passes.from, keeps.from] : [passes.from, keeps.from, keeps.g.toChain];
+    out.push({ kind: step.kind, lanes, coins: [passes.coin, keeps.coin], usd: Number(got) / 10 ** MICRO_DECIMALS, simulated });
+  }
+  return out;
+}
+
+/** Nets the debts between one strategy's lanes, in one transaction. `pegs`: left out, only the same coin is netted. */
+export function netDebts(store: Store, s: StrategyRow, pegs: PegReader = () => null, now = Date.now()): Netted[] {
+  if (!s.laneTransfers) return [];
+  return store.transaction(() => [false, true].flatMap((simulated) => netKind(store, s, simulated, pegs, now)));
+}
+
+/** The coins whose prices a netting across coins would rest on: those of two debts in different coins that meet in a lane. */
+export function pegsToRead(store: Store, s: StrategyRow): { chain: ChainKey; asset: string }[] {
+  const out = new Map<string, { chain: ChainKey; asset: string }>();
+  for (const simulated of [false, true]) {
+    const sides = [...sidesOf(store, s, simulated).values()];
+    for (const a of sides)
+      for (const b of sides)
+        if (a.coin !== b.coin && a.g.toChain === b.from) for (const x of [a, b]) out.set(`${x.from}:${x.g.asset}`, { chain: x.from, asset: x.g.asset });
+  }
+  return [...out.values()];
+}
+
+/** What a netting did, for the activity log: who kept what, and which debt now goes where. */
+export function nettedText(name: string, n: Netted): string {
+  const [a, b, c] = n.lanes.map((chain) => CHAINS[chain].name);
+  const usd = `$${n.usd.toFixed(2)}`;
+  const [owed, kept] = n.coins;
+  if (n.kind === "chain") return `${name}: ${b} keeps ${usd} in ${kept} it owed ${c}; ${a} now owes ${c} its ${usd} in ${owed}`;
+  if (owed === kept) return `${name}: ${a} and ${b} owed each other ${usd} in ${owed}; each keeps its own`;
+  return `${name}: ${a} owed ${b} ${usd} in ${owed} and was owed it in ${kept}; each keeps its own`;
 }

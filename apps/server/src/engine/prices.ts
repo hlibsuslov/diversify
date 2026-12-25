@@ -1,4 +1,4 @@
-import { NATIVE, type PriceBasis, toFloat, type ChainKey } from "@diversify/shared";
+import { NATIVE, type PegPrice, type PriceBasis, toFloat, type ChainKey } from "@diversify/shared";
 import { isStable, STABLECOINS, WRAPPED_NATIVE } from "../chains/coins.ts";
 import { findMockToken, MOCK_NATIVE_PRICE_USD } from "../chains/mock/driver.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
@@ -33,6 +33,17 @@ export class PriceService {
     const price = await this.catalog.marketPrice(chain, lookup, TTL_MS);
     this.cache.set(k, { price, readAt: this.catalog.marketReadAt(chain, lookup), at: Date.now() });
     return price;
+  }
+
+  /**
+   * What a stablecoin trades at, with the time it was read: not the $1 every sum counts it as, but whether it holds it (ADR 0023). The
+   * believed market price alone; null when there is none. Its age is the caller's to judge.
+   */
+  async pegPrice(chain: ChainKey, asset: string): Promise<PegPrice | null> {
+    if (chain === "mock") return null;
+    const usd = await this.catalog.marketPrice(chain, asset, TTL_MS);
+    const readAt = this.catalog.marketReadAt(chain, asset);
+    return usd !== null && usd > 0 && readAt !== null ? { usd, readAt } : null;
   }
 
   /** The price as it is stored now, without a request: for reads that show many assets at once (the market service keeps held ones fresh). */

@@ -1,10 +1,11 @@
-import type { DepositSplit } from "@diversify/shared";
+import { type ChainKey, type DepositSplit, PEG_MAX_AGE_MS, type PegPrice } from "@diversify/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
-import { netOppositeDebts } from "../../src/engine/lane-netting.ts";
+import { netDebts, type PegReader } from "../../src/engine/lane-netting.ts";
 import { settleUnspent } from "../../src/engine/settlement.ts";
 import { queueWithdrawal } from "../../src/engine/withdrawals.ts";
 import { booksOf, creditLines, creditTotals, directWorld, reservedElsewhere, units, type DirectWorld } from "./direct-rig.ts";
+import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { FakeRelay } from "./funder-rig.ts";
 import { stable } from "./rig.ts";
 
@@ -17,7 +18,7 @@ afterEach(async () => {
 });
 const store = () => w.rig.app.store;
 const strategy = () => store().getStrategy(w.strategy.id)!;
-const net = () => netOppositeDebts(store(), strategy());
+const net = () => netDebts(store(), strategy());
 const owes = () => reservedElsewhere(w).map((c) => [store().getWallet(c.walletId)!.chain, c.amount, c.reservedForLane]);
 const relay = new FakeRelay();
 const funder = () =>
@@ -43,7 +44,7 @@ describe("two lanes that owe each other", () => {
     w = await directWorld({ solBps: 5_000, bnbBps: 5_000 });
     w.deposit("sol", 10);
     w.deposit("bnb", 10);
-    await unchangedBy(() => expect(net()).toMatchObject([{ coin: "USDT", usd: 5, simulated: false }]));
+    await unchangedBy(() => expect(net()).toMatchObject([{ kind: "pair", coins: ["USDT", "USDT"], usd: 5, simulated: false }]));
     expect(owes()).toEqual([]);
     expect(
       store()
@@ -102,7 +103,7 @@ describe("two lanes that owe each other", () => {
     expect(owes()).toEqual([]);
   });
 
-  it("never nets USDT against USDC, nor real money against test money", async () => {
+  it("without a price never nets USDT against USDC, and never real money against test money", async () => {
     w = await directWorld();
     w.deposit("sol", 5, { coin: "USDT" });
     w.deposit("bnb", 5, { coin: "USDC" });
@@ -240,5 +241,264 @@ describe("the funder's round", () => {
     w.deposit("bnb", 5);
     await funder().tick();
     expect(owes()).toEqual([["bsc", units("bsc", 3.5).toString(), "solana"]]);
+  });
+});
+
+// ---- ADR 0023: over all lanes, and USDT against USDC inside the peg band
+
+type Lane = "sol" | "bnb" | "eth";
+const CHAIN: Record<Lane, ChainKey> = { sol: "solana", bnb: "bsc", eth: "ethereum" };
+const walletOf = (lane: Lane) => (lane === "sol" ? w.sol : lane === "bnb" ? w.bnb : w.eth!);
+const three = () => directWorld({ solBps: 3_334, bnbBps: 3_333, ethBps: 3_333 });
+/** A debt written straight into the books: `from` holds `usd` for `to`. */
+function owe(from: Lane, to: Lane, usd: number, o: { coin?: "USDT" | "USDC"; simulated?: boolean; transferredFrom?: string } = {}): void {
+  store().addCredit({
+    strategyId: w.strategy.id,
+    walletId: walletOf(from).id,
+    depositId: null,
+    asset: stable(CHAIN[from], o.coin ?? "USDT"),
+    amount: units(CHAIN[from], usd).toString(),
+    reservedForLane: CHAIN[to],
+    simulated: o.simulated ?? false,
+    ...(o.transferredFrom ? { transferredFrom: o.transferredFrom } : {}),
+  });
+}
+/** What is owed, as "from>to coin dollars", summed and sorted. */
+function debts(): string[] {
+  const sums = new Map<string, bigint>();
+  for (const c of reservedElsewhere(w)) {
+    const chain = store().getWallet(c.walletId)!.chain;
+    const key = `${chain}>${c.reservedForLane} ${c.asset === stable(chain, "USDT") ? "USDT" : "USDC"}${c.simulated ? " test" : ""}`;
+    sums.set(key, (sums.get(key) ?? 0n) + BigInt(c.amount) / (chain === "bsc" ? 10n ** 12n : 1n));
+  }
+  return [...sums].map(([key, micros]) => `${key} ${Number(micros) / 1e6}`).sort();
+}
+/** A price read a second ago, or `ageMs` ago. */
+const at = (usd: number, ageMs = 1_000): PegPrice => ({ usd, readAt: Date.now() - ageMs });
+/** Every coin at the same price, read now. */
+const pegged: PegReader = () => at(1);
+const netWith = (pegs: PegReader) => netDebts(store(), strategy(), pegs);
+
+describe("three lanes", () => {
+  it("a debt that passes through a lane: the lane keeps its own and the first debt goes on to the third", async () => {
+    w = await three();
+    owe("sol", "bnb", 10);
+    owe("bnb", "eth", 4);
+    await unchangedBy(() => expect(net()).toMatchObject([{ kind: "chain", lanes: ["solana", "bsc", "ethereum"], usd: 4 }]));
+    expect(debts()).toEqual(["solana>bsc USDT 6", "solana>ethereum USDT 4"]);
+    expect(
+      store()
+        .spendableCredits(w.strategy.id, w.bnb.id)
+        .reduce((n, c) => n + BigInt(c.amount), 0n),
+    ).toBe(units("bsc", 4));
+    expect(net()).toEqual([]);
+  });
+
+  it("a circle of three closes: nobody owes anything, every unit where it was", async () => {
+    w = await three();
+    owe("sol", "bnb", 5);
+    owe("bnb", "eth", 5);
+    owe("eth", "sol", 5);
+    await unchangedBy(() => expect(net().map((n) => n.kind)).toEqual(["chain", "pair"]));
+    expect(debts()).toEqual([]);
+  });
+
+  it("deposits on all three: each deposit keeps one credit per lane and its whole sum, and only the difference stays owed", async () => {
+    w = await three();
+    const ids = [w.deposit("sol", 30), w.deposit("bnb", 30), w.deposit("eth", 30)];
+    const perDeposit = () =>
+      ids.map((id) =>
+        store()
+          .depositCredits(id)
+          .reduce((n, c) => n + BigInt(c.amount), 0n),
+      );
+    const before = perDeposit();
+    // Each lane holds 2 x $9.999 for the others (Solana's share is 33.34%) and is owed about as much.
+    expect(debts()).toHaveLength(6);
+    await unchangedBy(() => net());
+    expect(debts()).toEqual(["bsc>solana USDT 0.003", "ethereum>solana USDT 0.003"]);
+    expect(perDeposit()).toEqual(before);
+    for (const id of ids) {
+      const lanes = store()
+        .depositCredits(id)
+        .map((c) => c.reservedForLane)
+        .filter((l) => l === null || !l.startsWith("released:"));
+      expect(new Set(lanes).size).toBe(lanes.length);
+    }
+    // The deposit's split says the same: what was kept waits to be bought where it landed.
+    const parts = (await w.rig.call<DepositSplit>("GET", `/api/deposits/${ids[0]}/split`)).body.strategies[0]?.parts;
+    expect(parts).toMatchObject([{ chain: "solana", status: "scheduled", amount: "30000000" }]);
+  });
+
+  it("never owes more, to more lanes, than before: a debt is pointed on only in place of two", async () => {
+    w = await three();
+    owe("sol", "bnb", 3);
+    owe("sol", "eth", 3);
+    owe("bnb", "eth", 7);
+    // Nothing is owed to Solana and BNB Smart Chain owes more than it is owed: Solana's $3 for it goes on to Ethereum.
+    await unchangedBy(() => net());
+    expect(debts()).toEqual(["bsc>ethereum USDT 4", "solana>ethereum USDT 6"]);
+  });
+
+  it("a part of a deposit whose part for the third lane is already in a transfer stays owed where it was", async () => {
+    w = await three();
+    const id = w.deposit("sol", 30);
+    owe("bnb", "eth", 9);
+    store().db.prepare("UPDATE credits SET batch_id = 'lane:t1' WHERE deposit_id = ? AND reserved_for_lane = 'ethereum'").run(id);
+    const before = creditLines(w);
+    expect(net()).toEqual([]);
+    expect(creditLines(w)).toEqual(before);
+  });
+
+  it("a refund is never pointed at another lane, and what is kept for a token or in a batch is not read", async () => {
+    w = await three();
+    owe("sol", "bnb", 5, { transferredFrom: "t1" });
+    owe("bnb", "eth", 5);
+    owe("eth", "sol", 5);
+    store().db.prepare("UPDATE credits SET reserved_for = 'token' WHERE wallet_id = ?").run(w.eth!.id);
+    const before = store().db.prepare("SELECT * FROM credits ORDER BY rowid").all();
+    expect(net()).toEqual([]);
+    expect(store().db.prepare("SELECT * FROM credits ORDER BY rowid").all()).toEqual(before);
+  });
+
+  it("is one transaction over all its steps: a crash in the second leaves the first undone too", async () => {
+    w = await three();
+    owe("sol", "bnb", 5);
+    owe("bnb", "eth", 5);
+    owe("eth", "sol", 2);
+    const before = creditLines(w);
+    // The first step only relabels; the pair that follows splits a credit.
+    store().db.exec("CREATE TRIGGER crash BEFORE INSERT ON credits BEGIN SELECT RAISE(ABORT, 'crash'); END");
+    expect(() => net()).toThrow(/crash/);
+    expect(creditLines(w)).toEqual(before);
+    store().db.exec("DROP TRIGGER crash");
+    await unchangedBy(() => net());
+    expect(debts()).toEqual(["solana>ethereum USDT 3"]);
+  });
+});
+
+describe("USDT against USDC", () => {
+  const split = async () => {
+    w = await directWorld();
+    w.deposit("sol", 7, { coin: "USDC" }); // owes BNB Smart Chain 2.1
+    w.deposit("bnb", 3, { coin: "USDT" }); // owes Solana 2.1
+  };
+
+  it("cancel at face value while both hold their peg; each lane keeps the coin it holds", async () => {
+    await split();
+    await unchangedBy(() => expect(netWith(pegged)).toMatchObject([{ kind: "pair", usd: 2.1 }]));
+    expect(debts()).toEqual([]);
+    const coins = (walletId: string) => [...new Set(store().spendableCredits(w.strategy.id, walletId).map((c) => c.asset))];
+    expect(coins(w.sol.id)).toEqual([stable("solana", "USDC")]);
+    expect(coins(w.bnb.id)).toEqual([stable("bsc", "USDT")]);
+  });
+
+  it.each([
+    ["a price is missing", (chain: ChainKey) => (chain === "bsc" ? null : at(1))],
+    ["a price is older than 15 minutes", (chain: ChainKey) => at(1, chain === "bsc" ? PEG_MAX_AGE_MS + 1_000 : 1_000)],
+    ["a price is dated in the future", (chain: ChainKey) => at(1, chain === "bsc" ? -60_000 : 1_000)],
+    ["one coin is 0.3% off $1", (chain: ChainKey) => at(chain === "bsc" ? 0.997 : 1)],
+    ["both are near $1 and 0.35% apart", (chain: ChainKey) => at(chain === "bsc" ? 1.002 : 0.9985)],
+    ["a price is no number", (chain: ChainKey) => at(chain === "bsc" ? Number.NaN : 1)],
+  ] as const)("nothing is netted when %s", async (_, pegs) => {
+    await split();
+    const before = creditLines(w);
+    expect(netWith(pegs)).toEqual([]);
+    expect(creditLines(w)).toEqual(before);
+  });
+
+  it("the edge of the band still nets: 0.25% from $1 on one side", async () => {
+    await split();
+    expect(netWith((chain) => at(chain === "bsc" ? 0.9975 : 1))).toHaveLength(1);
+  });
+
+  it("the same coin needs no price, and is netted before the other coin", async () => {
+    w = await directWorld();
+    w.deposit("sol", 7, { coin: "USDT" }); // owes 2.1 in USDT
+    w.deposit("sol", 7, { coin: "USDC" }); // owes 2.1 in USDC
+    w.deposit("bnb", 3, { coin: "USDT" }); // owes 2.1
+    await unchangedBy(() => expect(net()).toMatchObject([{ coins: ["USDT", "USDT"], usd: 2.1 }]));
+    expect(debts()).toEqual(["solana>bsc USDC 2.1"]);
+  });
+
+  it("real money and test money never meet, whatever the coins", async () => {
+    await split();
+    store().db.prepare("UPDATE credits SET simulated = 1 WHERE wallet_id = ?").run(w.bnb.id);
+    const before = creditLines(w);
+    expect(netWith(pegged)).toEqual([]);
+    expect(creditLines(w)).toEqual(before);
+  });
+
+  it("across coins over three lanes: Solana keeps its USDC, and BNB Smart Chain's USDT goes on to Ethereum", async () => {
+    w = await three();
+    owe("bnb", "sol", 8, { coin: "USDT" });
+    owe("sol", "eth", 5, { coin: "USDC" });
+    await unchangedBy(() => expect(netWith(pegged)).toMatchObject([{ kind: "chain", coins: ["USDT", "USDC"], usd: 5 }]));
+    expect(debts()).toEqual(["bsc>ethereum USDT 5", "bsc>solana USDT 3"]);
+  });
+});
+
+describe("the funder's round, across coins", () => {
+  const pegs = (price: (chain: ChainKey) => PegPrice | null) => {
+    const prices = w.rig.app.prices;
+    return vi.spyOn(prices, "pegPrice").mockImplementation(async (chain) => price(chain));
+  };
+
+  it("reads the two prices, nets, and says in the log who kept what", async () => {
+    w = await directWorld();
+    w.deposit("sol", 7, { coin: "USDC" });
+    w.deposit("bnb", 3, { coin: "USDT" });
+    const read = pegs(() => at(1));
+    await funder().tick();
+    expect(debts()).toEqual([]);
+    expect(read.mock.calls.map(([chain, asset]) => `${chain}:${asset}`).sort()).toEqual(
+      [`bsc:${stable("bsc", "USDT")}`, `solana:${stable("solana", "USDC")}`].sort(),
+    );
+    expect(relay.asked).toHaveLength(0);
+    expect(store().listEvents({ type: "lanes.netted", limit: 5 })[0]?.message).toBe(
+      `${w.strategy.name}: BNB Smart Chain owed Solana $2.10 in USDT and was owed it in USDC; each keeps its own`,
+    );
+  });
+
+  it("asks for no price while only one coin is owed, and nets nothing across coins when the price can't be read", async () => {
+    w = await directWorld();
+    w.deposit("sol", 7, { coin: "USDT" });
+    w.deposit("bnb", 3, { coin: "USDT" });
+    const read = pegs(() => {
+      throw new Error("no price");
+    });
+    await funder().tick();
+    expect(read).not.toHaveBeenCalled();
+    expect(debts()).toEqual([]);
+    w.deposit("sol", 7, { coin: "USDC" });
+    w.deposit("bnb", 3, { coin: "USDT" });
+    await funder().tick();
+    expect(read).toHaveBeenCalled();
+    expect(debts()).toEqual(["bsc>solana USDT 2.1", "solana>bsc USDC 2.1"]);
+  });
+
+  it("is no approval: what is left after netting still waits for the owner's approval of its first transfer", async () => {
+    w = await three();
+    store().db.prepare("DELETE FROM lane_approvals").run();
+    owe("eth", "bnb", 6, { coin: "USDC" });
+    owe("bnb", "eth", 56, { coin: "USDT" });
+    pegs(() => at(1));
+    const out = await funder().tick();
+    expect(out).toMatchObject([{ outcome: "proposed" }]);
+    const ops = listBridgeOps(store(), {});
+    expect(ops).toMatchObject([{ kind: "lane", state: "PLANNED", approvedBy: null, sourceChain: "bsc", destChain: "ethereum" }]);
+    expect(ops[0]!.sourceTxs).toEqual([]);
+    expect(Number(ops[0]!.amount)).toBe(Number(units("bsc", 50)));
+    expect(store().db.prepare("SELECT COUNT(*) n FROM lane_approvals").get()).toEqual({ n: 0 });
+  });
+
+  it("a three-lane chain says which debt now goes where", async () => {
+    w = await three();
+    owe("sol", "bnb", 10);
+    owe("bnb", "eth", 4);
+    await funder().tick();
+    expect(store().listEvents({ type: "lanes.netted", limit: 5 })[0]?.message).toBe(
+      `${w.strategy.name}: BNB Smart Chain keeps $4.00 in USDT it owed Ethereum; Solana now owes Ethereum its $4.00 in USDT`,
+    );
   });
 });
