@@ -111,6 +111,7 @@ export const ENGINE: ServerTextTable = [
     "Зараз не купити жодного токена: {why}. Гроші лишаються у стратегії.",
     "No token can be bought right now: {why}. The money stays in the strategy.",
   ],
+  ["and {n:num} more", "і ще {n}", "and {n} more"],
   [
     "{n:num} token(s) wait for {coin} for their accounts",
     "{n} {n|токен чекає|токени чекають|токенів чекають} на {coin} для своїх рахунків",

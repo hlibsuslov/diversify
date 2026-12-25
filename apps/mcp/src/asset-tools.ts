@@ -30,6 +30,7 @@ import {
   type LiquidityAnswer as LiquidityAnswerT,
   type LiquidityGrade,
   type MeasureWait,
+  MAX_BASKET_ITEMS,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
 
@@ -292,7 +293,7 @@ export function assetReadTools(): Tool[] {
         "Quotes each token both ways at each size (stablecoin -> token, then exactly that amount back): status per size (TRADABLE, TRADABLE_WITH_LIMITS, EXCESSIVE_PRICE_IMPACT, NO_BUY_ROUTE, NO_SELL_ROUTE, MARKET_CLOSED, REFERENCE_PRICE_UNAVAILABLE, PROVIDER_UNAVAILABLE, HALTED, UNKNOWN), price impact, round-trip cost, deviation from the share price for tokenized stocks, and better quotes from venues this engine does not execute through. Nothing is traded. UNKNOWN and PROVIDER_UNAVAILABLE never mean 'no liquidity'. At most 60 token sizes per call and one assessment at a time (quotes share the rate limit with real buys); many take a while: the answer then carries an operation id for get_operation_status.",
       inputSchema: {
         chain: ChainKey.describe("The tokens' chain."),
-        tokens: z.array(z.string().min(1)).min(1).max(50).describe("Token addresses."),
+        tokens: z.array(z.string().min(1)).min(1).max(MAX_BASKET_ITEMS).describe("Token addresses."),
         sizesUsd: sizesField,
       },
       annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
@@ -303,8 +304,7 @@ export function assetReadTools(): Tool[] {
     defineTool({
       name: "get_liquidity",
       title: "How liquid these tokens are, in one look",
-      description:
-        "Liquidity profile of up to 40 catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.",
+      description: `Liquidity profile of up to ${MAX_BASKET_ITEMS} catalog tokens from the engine's own executable quotes (buy, then sell straight back) at $10, $100, $1,000 and $10,000 and at the token's own buy size: a grade at that size (deep, ok, thin, none, closed, unknown), what the buy costs one way, up to which size it stays comfortable (about 0.5% one way), and up to which size it was tested. Pools and 24h volume are shown as context and never graded. A token not measured lately is queued for a measurement (one at a time, behind real buys; tokenized stocks only in the US session), so a first look may say unknown and queued: ask again in a minute or two. check false only reads. Nothing is traded or signed.`,
       inputSchema: {
         tokens: z
           .array(
@@ -315,7 +315,7 @@ export function assetReadTools(): Tool[] {
             }),
           )
           .min(1)
-          .max(40),
+          .max(MAX_BASKET_ITEMS),
         check: z.boolean().optional().describe("Queue a measurement for tokens not measured lately. Default true."),
       },
       annotations: { ...READ_ONLY, idempotentHint: false },

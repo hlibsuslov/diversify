@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs";
+import { MAX_BASKET_ITEMS } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import { BASKETS, cellName, CHAINS, DEPOSITS, fullMatrix, MODES, runCell, type Cell, type Row } from "./matrix.ts";
 
@@ -21,7 +22,7 @@ const LANDS: Pick<Cell, "chain" | "coin">[] = [
 ];
 const base = { weights: "equal", moves: true, mode: "per_deposit" } as const;
 
-/** Every landing chain x every deposit x every basket, and each other dimension once around $100 into 20 tokens. */
+/** Every landing chain x every deposit x every basket, each other dimension once around $100 into 20 tokens, and a full basket. */
 function cut(): Cell[] {
   const out: Cell[] = [];
   for (const land of LANDS) for (const usd of DEPOSITS) for (const tokens of BASKETS) out.push({ ...land, usd, tokens, ...base });
@@ -29,6 +30,8 @@ function cut(): Cell[] {
   for (const tokens of BASKETS) out.push({ ...LANDS[1]!, usd: 100, tokens, ...base, weights: "skewed" });
   for (const land of LANDS) out.push({ ...land, usd: 100, tokens: 20, ...base, moves: false });
   for (const mode of MODES.slice(1)) for (const usd of [10, 100]) out.push({ ...LANDS[1]!, usd, tokens: 20, ...base, mode });
+  // A full basket (MAX_BASKET_ITEMS), from every chain.
+  for (const land of LANDS) out.push({ ...land, usd: 200, tokens: MAX_BASKET_ITEMS, ...base });
   return out;
 }
 
@@ -78,7 +81,17 @@ describe("one deposit into a basket over three chains", () => {
 
   it("keeps every invariant in every cell of the cut", { timeout: 120_000 }, async () => {
     rows = await run(cut());
-    expect(rows.length).toBe(58);
+    expect(rows.length).toBe(61);
+  });
+
+  it("buys every token of a full basket from $200, whichever chain it lands on: 60 buys, two transfers, costs under 0.5%", () => {
+    for (const land of LANDS) {
+      const r = row({ ...land, usd: 200, tokens: MAX_BASKET_ITEMS });
+      expect([r.tokensBought, r.transfers, r.potUsd, r.owedUsd]).toEqual([MAX_BASKET_ITEMS, 2, 0, 0]);
+      expect(r.txs).toBeLessThanOrEqual(MAX_BASKET_ITEMS + 4);
+      expect(r.feePct).toBeLessThan(0.5);
+      expect(r.quotes).toBe(MAX_BASKET_ITEMS);
+    }
   });
 
   it("buys all 55 tokens from $100, with two transfers and under 1% in costs", () => {

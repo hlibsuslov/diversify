@@ -274,10 +274,11 @@ The invariants hold in all of them.
 2. **Money that arrives on a chain the basket has left stays there.** A basket edit that takes Ethereum out frees what is owed to
    Ethereum (`docs/CHAIN_LANES.md`, "A chain that leaves the basket") but a transfer already under way still lands: $49.92 on Ethereum,
    reason "The active basket has no tokens on Ethereum", owed to nobody, still there a day and a deposit later. Only a withdrawal by
-   the owner gets it out. **Decided** (2026-12-25): this is ADR 0011's rule (money on a chain where the basket has no token is that
-   lane's free money), and a move back would be a second paid move. The lane now says what it is, with the sum; it is in that lane's
+   the owner gets it out. *Since 2026-12-25 the lane says so.* By ADR 0011's rule (money on a chain where the basket has no token is that
+   lane's free money) it stays there; a move back would be a second paid move. The reason names the sum, which is in that lane's
    pot and nowhere else.
-3. **A price that was off for a moment keeps a lane from buying for days.** Every Solana quote pays 5% under our prices once. On a buy
+3. **A price that was off for a moment keeps a lane from buying for days.** *Fixed 2026-12-25: the size is no longer a floor of the
+   scheduler's; the token waits out its hold (15 minutes, doubling to two hours) and is asked again at any size.* Every Solana quote pays 5% under our prices once. On a buy
    under $25 with a shortfall under $1 this is read as the route's fixed cost (`buy-checks.ts:108-112`): "$8.34 or more would pass".
    That size is kept on the token until a buy confirms and is never asked again (`scheduler.ts:1539-1542` reads the hold without its
    `nextCheckAt`). With every token of the lane held, the second $100 deposit buys nothing on Solana either ($100 in the pot), and the
@@ -288,7 +289,7 @@ The invariants hold in all of them.
    funder refuses: "the network fee is too close to the bridge fee limit". It needs room for twice the network fee before signing on
    Ethereum (`lane-gas.ts:38`, `lane-funder.ts:587`), which `minTransferUsd` (`packages/shared/src/lanes.ts:185`) doesn't count. With the
    stub's fees the real figure is about $16.6. In the month runs a share on Ethereum waits about a quarter longer than shown.
-5. **A basket over 20 can be bought but not read.** `GET /api/baskets` answers 500 (response validation: `Basket` carries
+5. **A basket over 20 can be bought but not read.** *Closed 2026-12-25 with the limit of 60 (section 7).* `GET /api/baskets` answers 500 (response validation: `Basket` carries
    `BasketInput`'s `.max(20)`), while the strategy's state reads fine. Only reachable below the API today; it is the first thing the
    cap's change has to cover.
 
@@ -339,6 +340,10 @@ Where cost grows with the count of tokens:
 
 Needs the owner's decision (a limit of the product; rules change by ADR). The engine needs no change.
 
+*Done 2026-12-25 (the owner asked for baskets of 50 and more): points 1 to 5, and finding 3 of point 6. `MAX_BASKET_ITEMS` in
+`packages/shared/src/api.ts` is the one figure; the liquidity and tradability requests take a whole basket. Finding 5 is closed by it.
+Open: findings 1, 2 and 4, the editor's warning of point 6, and section 8.*
+
 1. `packages/shared/src/api.ts`: `export const MAX_BASKET_ITEMS = 60`; use it in `BasketInput.items` and `MaxAssetsPerBuy`.
 2. `packages/shared/src/basket-check.ts`, `liquidity.ts`, `tradability.ts`: take the constant (the last two at least 60).
 3. `apps/mcp/src/basket-tools.ts`, `admin-tools.ts`: the constant in schemas and texts; `pnpm contracts:update` (seen outside: say so).
@@ -350,6 +355,26 @@ Needs the owner's decision (a limit of the product; rules change by ADR). The en
    token's share of the usual deposit is under its chain's smallest buy (`readiness` has the figures).
 7. Operations, not code: a Jupiter key and an own RPC endpoint for more than about 25 Solana tokens (Settings › Connections), since
    the measuring budget above is the first thing a wide basket exhausts.
+
+### Checked at 60 tokens (2026-12-25)
+
+Run, not read; each has its test. 30 tokens on Solana, 18 on BNB Smart Chain, 12 on Ethereum unless said otherwise.
+
+| what | at 60 | where |
+|---|---|---|
+| saving and reading | saved at 60, refused at 61; `GET /api/baskets` 5 kB, a strategy 2 kB, readiness 36 kB in 23 ms, the split preview 12 kB in 61 ms (stubs) | `scenarios/bugs.test.ts` |
+| one deposit of $200 | all 60 bought from any chain: 60 quotes, two transfers, costs under 0.5% | `scenarios/matrix.test.ts` |
+| a scheduler pass | 9 ms with a fresh deposit, 1 ms idle, three lanes (stubs) | `scenarios/bugs.test.ts` (under 50 ms) |
+| the panel | the list and the editor at 1440 px and 360 px: 60 rows, the total and Save stay in sight, nothing scrolls sideways; liquidity chips for all 60 (they stopped at 40) | `e2e/mock/basket-wide.spec.ts`, `basket-wide.mobile.spec.ts`, `?mock=baskets,wide` |
+| a setup file | exported whole (under 10 kB with its strategy), plans to nothing, one changed weight is one step, 61 items are refused | `apps/mcp/test/cli-setup.test.ts` |
+| Telegram | 60 buys of one deposit: the day's card is 3,790 characters and cuts itself at its limit ("… and N earlier"); every screen within 4,096, captions within 1,024 | `telegram/notifications.test.ts` |
+| a reason for many tokens | **fixed**: `waitingReason` listed every token set aside with its whole reason (10 tokens 2.4 kB, 30 about 7 kB, shown on the strategy's card); now the first three and a count | `scheduler.ts` `firstReasons`, `scenarios/bugs.test.ts` |
+| liquidity measuring (ADR 0007) | first measurement of the basket: 100 minutes without a Jupiter key, 50 with one (Solana's 900 requests set it; the EVM chains' 900 take 45). Four rounds a day of 30 thin Solana stocks are 3,600 of the keyless 4,000: it fits and leaves 400. A token about to be bought is measured next, after at most 4 minutes | `lanes/liquidity-watch.test.ts` |
+| a basket in the editor only | a look queues 10 tokens at a time (ADR 0007), so a new basket of 60 is measured ten by ten while the editor is open; by design, slow | not changed |
+| Jupiter without a key | 30 Solana buys wait about 53 s for the swap builds; the editor says so in one line from 20 Solana tokens | `basket-notes.tsx` |
+
+Not run: the MCP tools' texts (they list every item, uncapped: `list_baskets` is one line per basket with 60 entries; `get_strategy_readiness`
+carries the 36 kB above), anything on a real chain.
 
 ## 8. Tokens per buy
 
@@ -382,6 +407,6 @@ converge as in section 3, with fewer and larger buys. This changes what "auto" m
 - The bridge stepper under these scenarios (replaced by the world); a kill switch or restart between a signature and its confirmation
   is covered only by the existing single-transfer tests.
 - Venue minimums, fixed route costs and thin liquidity for 55 real tokens: the stub fills any size at 5 bps.
-- The panel with 60 rows, the MCP tools and the setup file with more than 20 items: read, not run.
+- The MCP tools' texts with 60 items: read, not run (the panel, the setup file and Telegram were run 2026-12-25, section 7).
 - Calendar schedules, rotations of baskets, forwards to a destination, the stablecoin share, alternatives: not in the matrix.
 - The times of section 6 and the tokens per buy of section 8 are arithmetic, not runs.

@@ -7714,7 +7714,7 @@
        ],
        "type": "object"
       },
-      "maxItems": 20,
+      "maxItems": 60,
       "minItems": 1,
       "type": "array",
       "x-refinements": 4
@@ -18015,7 +18015,7 @@
      "maxAssetsPerBuy": {
       "anyOf": [
        {
-        "maximum": 20,
+        "maximum": 60,
         "minimum": 1,
         "type": "integer"
        },
@@ -19346,7 +19346,7 @@
     "maxAssetsPerBuy": {
      "anyOf": [
       {
-       "maximum": 20,
+       "maximum": 60,
        "minimum": 1,
        "type": "integer"
       },
@@ -28706,7 +28706,7 @@
       ],
       "type": "object"
      },
-     "maxItems": 20,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array",
      "x-refinements": 4
@@ -28805,7 +28805,7 @@
       ],
       "type": "object"
      },
-     "maxItems": 20,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array",
      "x-refinements": 4
@@ -29013,7 +29013,7 @@
       "type": "object",
       "x-refinements": 3
      },
-     "maxItems": 20,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array"
     },
@@ -32917,7 +32917,7 @@
   "POST /api/liquidity body": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
-   "description": "Liquidity profiles of up to 40 tokens; unmeasured ones are queued for a measurement. Reads quotes only.",
+   "description": "Liquidity profiles of up to 60 tokens; unmeasured ones are queued for a measurement. Reads quotes only.",
    "properties": {
     "check": {
      "default": true,
@@ -32956,7 +32956,7 @@
       ],
       "type": "object"
      },
-     "maxItems": 40,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array"
     }
@@ -34778,7 +34778,7 @@
     "maxAssetsPerBuy": {
      "anyOf": [
       {
-       "maximum": 20,
+       "maximum": 60,
        "minimum": 1,
        "type": "integer"
       },
@@ -35648,7 +35648,7 @@
       "maxAssetsPerBuy": {
        "anyOf": [
         {
-         "maximum": 20,
+         "maximum": 60,
          "minimum": 1,
          "type": "integer"
         },
@@ -36851,7 +36851,7 @@
         ],
         "type": "object"
        },
-       "maxItems": 20,
+       "maxItems": 60,
        "minItems": 1,
        "type": "array",
        "x-refinements": 4
@@ -38870,7 +38870,7 @@
       "minLength": 1,
       "type": "string"
      },
-     "maxItems": 50,
+     "maxItems": 60,
      "minItems": 1,
      "type": "array"
     }
@@ -41362,7 +41362,7 @@
     "maxAssetsPerBuy": {
      "anyOf": [
       {
-       "maximum": 20,
+       "maximum": 60,
        "minimum": 1,
        "type": "integer"
       },

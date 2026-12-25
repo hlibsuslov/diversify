@@ -48,7 +48,7 @@ export function placementRefusal(err: PlacementError): HttpError {
  *   GET  /api/capabilities                         chains, venues (executable or quotes only), reference sources, issuers in the catalog
  *   POST /api/assets/placement                     where to buy an asset: every issuer's token on every chain, checked by the placement rules, by cost
  *   GET  /api/assets/catalog?kind&theme&buyUsd     browse assets by kind and theme, each with the option the placement rules rank first
- *   POST /api/liquidity                            liquidity profiles of up to 40 tokens from their last quotes; tokens not measured lately are queued
+ *   POST /api/liquidity                            liquidity profiles of a basket's tokens (MAX_BASKET_ITEMS) from their last quotes; tokens not measured lately are queued
  *   GET  /api/market                               the US market now (pre, regular, after-hours, overnight, closed), when that changes,
  *                                                  and which reference sources price the share in each part of the day
  *   POST /api/tradability                          start quoting tokens at sizes, both ways (an operation; read it by id)

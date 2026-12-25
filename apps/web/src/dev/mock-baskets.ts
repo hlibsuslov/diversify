@@ -1,9 +1,20 @@
 /**
  * `?mock=baskets`: the owner's kind of baskets (two stocks across chains, twenty on Solana, ten on BNB, three blue chips), with a
- * halted token, one without a market and a costly one. `baskets-0`, `baskets-1` and `baskets-12` change how many there are. Every
- * address is made up.
+ * halted token, one without a market and a costly one. `baskets-0`, `baskets-1` and `baskets-12` change how many there are. With
+ * `wide` beside it there is one more: a full basket (MAX_BASKET_ITEMS tokens) over Solana, BNB Smart Chain and Ethereum, half, three
+ * tenths and a fifth of them, and a strategy that buys it. Every address is made up.
  */
-import { CHAIN_STABLES, LIQUIDITY_LADDER_USD, type Basket, type ChainKey, type Strategy, type Token, type Tradability } from "@diversify/shared";
+import {
+  CHAIN_STABLES,
+  distribute,
+  LIQUIDITY_LADDER_USD,
+  MAX_BASKET_ITEMS,
+  type Basket,
+  type ChainKey,
+  type Strategy,
+  type Token,
+  type Tradability,
+} from "@diversify/shared";
 
 const at = (chain: ChainKey, n: number) => (chain === "solana" ? `Demo${"x".repeat(36)}${String(n).padStart(4, "q")}` : `0xba${String(n).padStart(38, "0")}`);
 
@@ -119,6 +130,8 @@ export function applyBasketScenario(
   const extra = db.baskets.filter((b) => b.id !== "b_blue");
   db.baskets = [...all, ...extra].slice(0, count);
   const template = db.strategies[0]!;
+  const wide = flags.has("wide") ? wideBasket(add, basket) : null;
+  if (wide) db.baskets.push(wide);
   db.strategies = [
     ["Weekly pair", "r_pair"],
     ["Daily Solana", "r_sol"],
@@ -131,4 +144,26 @@ export function applyBasketScenario(
     lanes: [],
     allocation: { mode: "basket" as const, basketId: basketId! },
   }));
+  if (wide) db.strategies.push({ ...template, id: "s_wide", name: "Wide DCA", chain: "solana", lanes: [], allocation: { mode: "basket", basketId: wide.id } });
+}
+
+/** A full basket: the lists above and made-up tickers after them, an equal split that adds up to 100%. */
+function wideBasket(
+  add: (chain: ChainKey, symbol: string, n: number) => string,
+  basket: (id: string, name: string, chain: ChainKey, sector: string, items: Basket["items"]) => Basket,
+): Basket {
+  const per: [ChainKey, number, string[]][] = [
+    ["solana", MAX_BASKET_ITEMS / 2, SOLANA],
+    ["bsc", (MAX_BASKET_ITEMS * 3) / 10, BSC],
+    ["ethereum", MAX_BASKET_ITEMS / 5, []],
+  ];
+  const tokens = per.flatMap(([chain, count, known]) =>
+    Array.from({ length: count }, (_, i) => ({
+      chain,
+      token: add(chain, known[i] ?? `${chain.slice(0, 1).toUpperCase()}${i + 1}x`, (chain === "ethereum" ? 200 : 100) + i),
+    })),
+  );
+  const weights = distribute(new Array<number>(tokens.length).fill(1), 10_000);
+  const items = tokens.map(({ chain, token }, i) => ({ token, weightBps: weights[i]!, ...(chain === "solana" ? {} : { chain }) }));
+  return basket("r_wide", `Wide · ${tokens.length}`, "solana", "Mixed", items);
 }

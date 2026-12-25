@@ -198,7 +198,9 @@ before, 14.3 s now (simulated clock). 30 status requests a minute per transfer; 
 ## Connections hints (built: option 1, without the link from a rate-limited batch)
 
 Settings › Connections says, one line each: on the Solana RPC row while it runs on the public default, that public nodes rate-limit
-and an own endpoint removes those waits; on the Jupiter key row, how many swaps Jupiter takes without one. Not built: the link from a batch's `rate_limit` progress line to Settings › Connections.
+and an own endpoint removes those waits; on the Jupiter key row, how many swaps Jupiter takes without one. The basket editor says the
+same of a wide basket (2026-12-25): from 20 tokens on Solana without a key, one line with the seconds a batch waits for Jupiter
+(`keylessBuildSeconds`: 5 at once, then one per 2.1 s; 30 buys, 53 s). Not built: the link from a batch's `rate_limit` progress line to Settings › Connections.
 
 ## Recommendation
 

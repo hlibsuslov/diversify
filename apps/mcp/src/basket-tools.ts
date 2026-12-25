@@ -1,4 +1,14 @@
-import { AssetKind, BasketCheck, type BasketCheckRow, CASH, ChainKey, MAX_ALTERNATIVES, MAX_CHECKED_READS, WeightsMode } from "@diversify/shared";
+import {
+  AssetKind,
+  BasketCheck,
+  type BasketCheckRow,
+  CASH,
+  ChainKey,
+  MAX_ALTERNATIVES,
+  MAX_BASKET_ITEMS,
+  MAX_CHECKED_READS,
+  WeightsMode,
+} from "@diversify/shared";
 import { z } from "zod";
 import { untrusted, usd } from "./format.ts";
 import { defineTool, READ_ONLY, type Tool } from "./toolkit.ts";
@@ -69,7 +79,7 @@ export function basketTools(): Tool[] {
       description: `Runs exactly the rules create_basket runs, and saves nothing: what passes here saves, and a refusal is the one saving would give. Items are tokens by address, or assets by ticker, for which the engine picks the issuer's token and the chain. Weights are yours (manual), equal, or by market cap, with a stablecoin share, a cap and a floor per token; they come out as basis points that add up to exactly 10000. For each token it says what the placement rules make of it at its share of amountUsd, its liquidity grade, whether its price is believed, whether its issuer halted it, and whether it is a known look-alike. What is not known is null with the reason: report it as unknown, never as fine. It measures nothing (get_liquidity does) and reads at most ${MAX_CHECKED_READS} tokens the catalog doesn't know. It says what is known, not what to buy. It checks a new basket: an edit of one that strategies buy meets their conditions when it is saved.`,
       inputSchema: {
         chain: ChainKey.describe("The basket's own chain: where its stablecoin share is kept, and a token without a chain."),
-        items: z.array(Item).min(1).max(20),
+        items: z.array(Item).min(1).max(MAX_BASKET_ITEMS),
         weights: z
           .object({
             mode: WeightsMode.optional().describe("Default manual."),

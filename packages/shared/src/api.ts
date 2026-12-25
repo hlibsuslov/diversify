@@ -622,6 +622,11 @@ export function destinationAddresses(destination: Destination): string[] {
 
 /** Most alternative representations one basket item may list. */
 export const MAX_ALTERNATIVES = 5;
+/**
+ * Most tokens of one basket, everywhere a basket's tokens are counted: saving and reading one, a batch's tokens, a basket check, a
+ * liquidity or tradability request. 60 tokens over three chains were run in apps/server/test/scenarios (docs/research/2026-12-24-scenarios.md).
+ */
+export const MAX_BASKET_ITEMS = 60;
 
 export const BasketItem = z.object({
   token: z.union([z.literal("cash"), z.string().min(20, "must be the token's address, not its symbol")]),
@@ -648,7 +653,7 @@ export const BasketInput = z.object({
   items: z
     .array(BasketItem)
     .min(1)
-    .max(20)
+    .max(MAX_BASKET_ITEMS)
     .refine((items) => items.reduce((s, i) => s + i.weightBps, 0) === 10_000, "Weights must add up to 100%")
     // A token is a chain and an address: the same address on two chains is two tokens.
     .refine((items) => new Set(items.map((i) => `${i.chain ?? ""}:${i.token.toLowerCase()}`)).size === items.length, "Each token once")
@@ -741,12 +746,12 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
 /**
- * Most tokens one batch buys: 1 to 20; "auto" for as many as the fee limit allows (a leg below the smallest buy is dropped and its
+ * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as the fee limit allows (a leg below the smallest buy is dropped and its
  * share goes to the others, the left-out tokens go first next time); "all" for every token of the basket, each with its weight's
  * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
  * what is kept for it is worth a buy.
  */
-export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(20), z.literal("auto"), z.literal("all")]);
+export const MaxAssetsPerBuy = z.union([z.number().int().min(1).max(MAX_BASKET_ITEMS), z.literal("auto"), z.literal("all")]);
 export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
 
 /**

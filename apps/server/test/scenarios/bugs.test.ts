@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Strategy } from "@diversify/shared";
+import { MAX_BASKET_ITEMS, type Strategy } from "@diversify/shared";
 import { listBridgeOps } from "../../src/db/bridge-store.ts";
-import { basketItems, world, type Report, type World } from "./world.ts";
+import { basketItems, seedToken, world, type Report, type World } from "./world.ts";
 
 /**
  * What the scenarios found (docs/research/2026-12-24-scenarios.md, "Found"). Each has the run that shows it, pinned as it behaves today,
@@ -87,44 +87,47 @@ describe("2. money that arrives on a chain the basket has left is that lane's fr
   });
 });
 
-describe("3. a price that was off for a moment keeps a whole lane from buying for days", () => {
-  const days: Report[] = [];
+describe("3. a price that was off for a moment holds a lane for its hold, not for days (fixed)", () => {
+  let held: Report;
+  let askedWhileHeld = 0;
   let reason: string | null = null;
-  const run = async () => {
-    days.length = 0;
+  const run = async (laterBps: number) => {
     w = await world({ tokens: 20, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
-    // Every Solana quote pays 5% under our own prices, for the first pass only.
+    // Every Solana quote pays 5% under our own prices: $4.75 for $5.00, read as a route's fixed cost ("$8.34 or more would pass").
     w.impactBps.solana = 500;
     w.deposit("solana", "USDC", 100);
     await w.settle();
-    w.impactBps.solana = 5;
+    held = await w.report();
+    reason = (await w.state()).waitingReason;
+    askedWhileHeld = w.quotes.solana;
+    w.impactBps.solana = laterBps;
     w.wait(6 * 3_600_000);
     await w.settle();
-    days.push(await w.report());
-    for (let day = 2; day <= 3; day++) {
-      w.wait(DAY);
-      w.deposit("solana", "USDC", 100);
-      await w.settle();
-      await w.check();
-      days.push(await w.report());
-      if (day === 2) reason = (await w.state()).waitingReason;
-    }
   };
 
-  it("today: the $5 buys are read as too small for the route ($8.34 would pass), never asked again, and wait for the third deposit", async () => {
-    await run();
-    const [first, second, third] = days as [Report, Report, Report];
-    expect(first.buys.solana).toBe(0);
-    expect(w.quotes.solana).toBe(20); // ten refused on day one, none on day two, ten on day three
-    expect([second.buys.solana, second.potUsd]).toEqual([0, 100]);
-    // The reason names the network fee's smallest buy, not the $8.34 the shares are held to.
-    expect(reason).toMatch(/share of each token is below the smallest buy \(\$0\.043/);
-    expect([third.buys.solana, third.potUsd]).toEqual([10, 0]); // $15 a token at once
+  it("while the hold is on nothing is asked again, and the reason is the price check's own", async () => {
+    await run(5);
+    expect([held.buys.solana, held.potUsd, askedWhileHeld]).toEqual([0, 50, 10]);
+    expect(reason).toMatch(/Quote pays \$4\.75 for \$5\.00, more than 3\.00% below our own prices/);
+    expect(reason).not.toMatch(/below the smallest buy/);
+    // Ten tokens held for the same thing are three reasons and a count, not ten.
+    expect(reason).toMatch(/; and 7 more\)$/);
+    expect(reason!.length).toBeLessThan(900);
   });
 
-  it.fails("should: the size a refused buy 'would pass at' is tried again once its hold is over, as any other hold is", async () => {
-    await run();
-    expect(days[0]!.buys.solana).toBeGreaterThan(0);
+  it("the size a refused buy 'would pass at' is tried again once its hold is over, as any other hold is", async () => {
+    await run(5);
+    await w.check();
+    const r = await w.report();
+    expect([r.buys.solana, r.potUsd]).toEqual([10, 0]); // the same $5 a token, no second deposit needed
+  });
+
+  it("a price that stays off is asked once per hold, and the money waits in the pot", async () => {
+    await run(500);
+    await w.check();
+    const r = await w.report();
+    expect([r.buys.solana, r.potUsd]).toEqual([0, 50]);
+    expect(w.quotes.solana).toBe(20); // ten on the first pass, ten when the hold was over; none in the rounds between
   });
 });
 
@@ -169,18 +172,23 @@ describe("4. the smallest transfer the state names is the one the funder moves, 
   });
 });
 
-describe("5. a basket of more than 20 tokens", () => {
-  it("is refused by the API at 21", async () => {
+describe("5. a basket of up to 60 tokens (MAX_BASKET_ITEMS)", () => {
+  it("is refused by the API at 61, and saved at 60", async () => {
     w = await world({ tokens: 6, weights: "equal", moves: false, schedule: { mode: "per_deposit" } });
-    const items = basketItems({ tokens: 21, weights: "equal", mix: { solana: 10, bsc: 0, ethereum: 0 } }).map((i) => ({
-      token: i.token,
-      weightBps: i.weightBps,
-    }));
-    const res = await w.rig.call("POST", "/api/baskets", { name: "Wide", chain: "solana", items });
-    expect(res.status).toBe(400);
+    const save = (tokens: number) => {
+      const items = basketItems({ tokens, weights: "equal", mix: { solana: 10, bsc: 0, ethereum: 0 } });
+      items.forEach((i, n) => seedToken(w.rig.app, "solana", i.token, `W${n}`, 18));
+      return w.rig.call("POST", "/api/baskets", {
+        name: `Wide ${tokens}`,
+        chain: "solana",
+        items: items.map((i) => ({ token: i.token, weightBps: i.weightBps })),
+      });
+    };
+    expect((await save(MAX_BASKET_ITEMS + 1)).status).toBe(400);
+    expect((await save(MAX_BASKET_ITEMS)).status).toBe(200);
   });
 
-  it("60 tokens over three chains, stored below the API: $200 buys all 60 in 62 transactions, and the planner's work stays small", async () => {
+  it("60 tokens over three chains, saved through the API: $200 buys all 60 in 62 transactions, and the planner's work stays small", async () => {
     w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
     w.deposit("solana", "USDC", 200);
     await w.settle();
@@ -197,14 +205,11 @@ describe("5. a basket of more than 20 tokens", () => {
     expect((performance.now() - t) / 20).toBeLessThan(50);
   });
 
-  it("today: the strategy can be read with 60 tokens, the basket can't (the response has the same limit of 20)", async () => {
+  it("every answer that carries a basket takes 60 tokens: the baskets, the strategy's state, the split preview", async () => {
     w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
     expect((await w.state()).lanes.length).toBe(3);
-    expect((await w.rig.call("GET", "/api/baskets")).status).toBe(500);
-  });
-
-  it.fails("should: every answer that carries a basket takes what the store holds", async () => {
-    w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
-    expect((await w.rig.call("GET", "/api/baskets")).status).toBe(200);
+    const baskets = await w.rig.call<{ items: unknown[] }[]>("GET", "/api/baskets");
+    expect([baskets.status, baskets.body.map((b) => b.items.length)]).toEqual([200, [60]]);
+    expect((await w.rig.call("POST", `/api/strategies/${w.strategy.id}/next-split`, {})).status).toBe(200);
   });
 });
