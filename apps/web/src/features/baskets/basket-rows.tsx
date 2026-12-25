@@ -1,14 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronDownIcon, EllipsisIcon, LockIcon, LockOpenIcon, PlusIcon, ScanSearchIcon, Trash2Icon, XIcon } from "lucide-react";
-import {
-  CHAINS,
-  compareIssuerTokens,
-  MAX_ALTERNATIVES,
-  OWNER_PICKED_STOCK_PROVIDERS,
-  type ChainKey,
-  type LiquidityAdvice,
-  type Token,
-} from "@diversify/shared";
+import { CHAINS, MAX_ALTERNATIVES, type ChainKey, type LiquidityAdvice, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
