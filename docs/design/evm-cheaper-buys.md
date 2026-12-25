@@ -220,8 +220,8 @@ tests in `evm/kyber-guard.test.ts`, `evm/kyber-venue.test.ts`, `direct-delivery.
   still buys to the wallet: the saving comes when the owner picks a direct policy.
 - `dstReceiver` is checked at the quote, at the build and on the signed bytes; the engine's own address-book check before the
   signature compares the decoded address. A buy falling back to forwarding asks again without the recipient.
-- Not verified: a live build with another recipient (recorded builds with the field rewritten were used; the API is not
-  reachable from here). The guard refuses anything else that differs, and the buy then takes the on-chain routes.
+- Checked against the live API and by simulation on both chains on 2026-12-25 (DIRECT_DELIVERY.md, "What was verified";
+  fixtures in `test/fixtures/kyber/recipient/`).
 - The Uniswap Trading API is unchanged (not offered for direct delivery).
 
 The plan as written:

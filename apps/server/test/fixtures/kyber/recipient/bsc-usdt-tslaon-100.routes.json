@@ -1,0 +1,89 @@
+{
+ "code": 0,
+ "message": "successfully",
+ "data": {
+  "routeSummary": {
+   "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+   "amountIn": "100000000000000000000",
+   "amountInUsd": "99.52068080540953",
+   "tokenOut": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+   "amountOut": "164014035972930612",
+   "amountOutUsd": "63.9297692747086",
+   "gas": "356167",
+   "gasPrice": "50000000",
+   "gasUsd": "0.008304182649396783",
+   "l1FeeUsd": "0",
+   "extraFee": {
+    "feeAmount": "",
+    "chargeFeeBy": "",
+    "isInBps": false,
+    "feeReceiver": ""
+   },
+   "route": [
+    [
+     {
+      "pool": "0xccf577c778d08d91175525ddb5dd9e439dddc5fe50b0b801475b696c93e6d251",
+      "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+      "tokenOut": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+      "swapAmount": "100000000000000000000",
+      "amountOut": "164014035972930612",
+      "exchange": "uniswap-v4",
+      "poolType": "uniswap-v4",
+      "poolExtra": {
+       "blockNumber": 141361495,
+       "router": "0x1906c1d672b88cd1b9ac7593301ca990f94eae07",
+       "permit2Addr": "0x000000000022d473030f116ddee9f6b43ac78ba3",
+       "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+       "tokenOut": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+       "fee": 50095,
+       "tickSpacing": 501,
+       "hookAddress": "0x0000000000000000000000000000000000000000",
+       "hookData": "",
+       "priceLimit": "4359581895749487184261769855018",
+       "manager": "0x28e2ea090877bf75740558f6bfb36a5ffee9e9df",
+       "sB": 141361495
+      },
+      "extra": {
+       "HookSwapInfo": null,
+       "_cs": "14719834062196269078",
+       "_ss": {
+        "pool": "0xe9fd7319331422fa6df2a9884f63f805dd96f9a6",
+        "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+        "tokenOut": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+        "swapAmount": "100000000000000000000",
+        "amountOut": "70225845948683625",
+        "exchange": "dodo-dpp",
+        "poolType": "dodo-dpp",
+        "poolExtra": {
+         "type": "DPP",
+         "baseToken": "0x55d398326f99059ff775485246999027b3197955",
+         "quoteToken": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+         "blockNumber": 141319631
+        },
+        "extra": {
+         "payAmount": "100000000000000000000",
+         "mtFee": "0",
+         "newR": 2,
+         "newTarget": null
+        },
+        "gas": 128000
+       },
+       "_ts": "1798183805",
+       "nSqrtRx96": "2343795124015050731221807052564",
+       "nT": 67747,
+       "rAI": "0",
+       "ri": "a9c728f1umdFz64M"
+      },
+      "gas": 129869
+     }
+    ]
+   ],
+   "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+   "routeID": "a9c728f1umdFz64M",
+   "checksum": "14719834062196269078",
+   "timestamp": 1798183805
+  },
+  "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5"
+ },
+ "requestId": "a9c728f1-ba67-45cf-ae0c-2b84b8b18d8a"
+}

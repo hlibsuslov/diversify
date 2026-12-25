@@ -2,7 +2,21 @@ import { concat, encodeFunctionData, getAddress, parseAbi, toFunctionSelector } 
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { KYBER_EXECUTORS, KYBER_ROUTER, KyberGuardError, assertSafeKyberSwap } from "../../src/chains/evm/kyber-guard.ts";
-import { ATTACKER, buildOf, CASES, type CaseName, intentOf, routesOf, tampered, txOf, WALLET } from "./kyber-fixtures.ts";
+import {
+  ATTACKER,
+  buildOf,
+  CASES,
+  type CaseName,
+  executionOf,
+  intentOf,
+  PAID,
+  RECIPIENT_CASES,
+  recipientCase,
+  routesOf,
+  tampered,
+  txOf,
+  WALLET,
+} from "./kyber-fixtures.ts";
 
 /**
  * The guard against what KyberSwap really answered (recorded 2026-12-18, see kyber-fixtures.ts) and against the same answers with one thing
@@ -331,5 +345,44 @@ describe("the transaction itself", () => {
     expect(() => assertSafeKyberSwap(txOf("eth-usdc-eth"), intentOf("eth-usdc-eth"))).not.toThrow();
     expect(() => assertSafeKyberSwap(txOf("bsc-bnb-usdt"), intentOf("bsc-bnb-usdt"))).not.toThrow();
     refuses(txOf("eth-usdc-eth"), intentOf("eth-usdc-eth", { tokenOut: CASES["eth-usdc-tslaon-10k"].tokenOut }), "wrong_token_out");
+  });
+});
+
+describe.each(RECIPIENT_CASES)("what KyberSwap built for another recipient than the sender (recorded 2026-12-25): %s", (name) => {
+  const { intent, toSender, toRecipient } = recipientCase(name);
+
+  it("is accepted for exactly that recipient, by the pinned router and executor, and for nobody else", () => {
+    const checked = assertSafeKyberSwap(toRecipient, { ...intent, recipient: PAID });
+    expect(checked.recipient).toBe(PAID);
+    expect(KYBER_EXECUTORS[intent.chainId]).toContain(checked.executor);
+    expect(getAddress(toRecipient.to)).toBe(KYBER_ROUTER[intent.chainId]);
+    // Kyber rounds its floor down where ours rounds up: one base unit, which the guard allows.
+    expect(checked.guaranteedOut).toBeGreaterThanOrEqual(intent.minOut - 1n);
+    expect(assertSafeKyberSwap(toSender, intent).recipient).toBe(intent.wallet);
+    for (const [tx, wanted] of [
+      [toRecipient, intent],
+      [toRecipient, { ...intent, recipient: ATTACKER }],
+      [toSender, { ...intent, recipient: PAID }],
+    ] as const)
+      expect(() => assertSafeKyberSwap(tx, wanted)).toThrow(expect.objectContaining({ code: "wrong_recipient" }));
+  });
+
+  it("differs from the build that pays the sender in the receiver alone, beside the build's own signature, deadline and note", () => {
+    const [a, b] = [executionOf(toSender), executionOf(toRecipient)];
+    expect(getAddress(b.desc.dstReceiver)).toBe(PAID);
+    expect({ ...b, targetData: "", clientData: "", desc: { ...b.desc, dstReceiver: "" } }).toEqual({
+      ...a,
+      targetData: "",
+      clientData: "",
+      desc: { ...a.desc, dstReceiver: "" },
+    });
+    // In the executor's data, which the guard does not read and the router's own check of dstReceiver's balance makes harmless: the
+    // receiver, a signature over the build (65 bytes) and its deadline (the two builds were asked seconds apart).
+    const bare = (address: string) => address.slice(2).toLowerCase();
+    const masked = (data: string) => `${data.slice(0, 290)}${data.slice(440, 1120)}${data.slice(1136)}`.toLowerCase();
+    expect(b.targetData).toHaveLength(a.targetData.length);
+    expect(masked(b.targetData)).toBe(masked(a.targetData).replaceAll(bare(intent.wallet), bare(PAID)));
+    expect(masked(b.targetData)).toContain(bare(PAID));
+    expect([toRecipient.value, toRecipient.to]).toEqual([toSender.value, toSender.to]);
   });
 });

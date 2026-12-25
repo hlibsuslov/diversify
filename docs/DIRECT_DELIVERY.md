@@ -166,10 +166,16 @@ destination, amounts, deadline, router and approval, the V3 transfer-rule refusa
 (including on retry), the pre-sign recipient re-check, the declared-recipient check, requote after a preparation tx,
 legacy rows and pending forwards, the monitor ignoring our own deliveries, and the owner-only rules.
 
-KyberSwap to a recipient was verified on recorded builds with `dstReceiver` rewritten (the recordings of 2026-12-18 all pay the
-sender): no live `/route/build` with another recipient was recorded (the API host is not reachable from the build environment), so if
-a real one differs in any other field the guard refuses it and the venue is simply not used for that buy. That the router checks the
-balance at `dstReceiver` is from its verified source as read on 2026-12-18 (`kyber-guard.ts`), not re-read here.
+KyberSwap to a recipient was checked against the live API on 2026-12-25 (read-only, public addresses of others): on BNB Smart Chain
+and Ethereum, a stablecoin to a liquid token and to a stock token, $10 and $100, each built once for the sender and once for another
+recipient (`test/fixtures/kyber/recipient/`, 8 pairs). The guard accepts all 16 as they came, for exactly the address asked for; the
+router and executor are the pinned ones; the two builds of a pair differ in `dstReceiver`, in that address inside the executor's data,
+and in the build's own signature, deadline and client note. Simulated with `eth_simulateV1` (balance and allowance by state override),
+7 pairs: the output arrived at the recipient and none at the sender; the router reverted with "Return amount is not enough" when
+`minReturnAmount` was doubled, and when `dstReceiver` named the sender while the executor still paid the recipient, so the minimum is
+measured at `dstReceiver`. The eighth (a prop AMM's quote, three minutes old) reverted for the sender's build and the recipient's alike.
+Seen on the way: the API refuses some senders ("wallets invalid", an exchange's hot wallet on Ethereum), as any failed build the buy
+then takes the on-chain routes.
 
 Needs a connected environment: real Uniswap/PancakeSwap routers on a public chain or fork (the calldata is decoded, not
 executed against a router here), measured amounts from real receipts, the behaviour of real fee-on-transfer tokens,
