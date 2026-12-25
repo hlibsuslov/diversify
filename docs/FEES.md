@@ -28,6 +28,24 @@ route counts for 6 hours and up to 4 typical swaps in a plan. This only makes a 
 itself, and counts an approval exactly when the buy sends one. Not for shared fee budgets and vaults. Numbers and what is left:
 [design/evm-small-buys.md](design/evm-small-buys.md).
 
+### On EVM chains: a plan counts what a leg sends (2026-12-25)
+
+Two parts of a planned fee are left out for a token whose last quote shows they are not paid (`routeFee`, `Store.lastSwapRoutes`):
+
+- **The send.** With delivery `direct_or_forward` every leg used to be planned with the send it may need. A token whose last buy
+  was paid to the recipient by the swap itself (through the same router, within the last 6 hours, as for its gas) is planned
+  without it. On BNB Smart Chain at 0.05 gwei, $10 into 20 tokens plans 20 legs, 16 with the sends (`evm/ledger.test.ts`). When
+  the route stops paying the recipient, the buy falls back to forwarding and is checked with the send as always; over the limit
+  it is not signed, its money goes back to the pot, and the next plan counts the send again.
+- **The second approval.** While the Uniswap API venue is on, an approval was counted twice for every router (token to Permit2,
+  Permit2 to the router). A token last quoted through a router that takes one approval is planned with one
+  (`ChainDriver.approvalsThrough`); a token never quoted, with two, as before.
+
+The executor counts the approvals of the transactions it built, the clearing of a stale allowance among them (USDT on
+Ethereum): one more than a plan knows of, never fewer than are sent. What is not changed: a pot must still pay for one whole
+buy with its send before a batch is planned at all (`feeFloor`), the coin a batch asks for counts the send, and shared fee
+budgets and vaults plan as before. Design: [design/evm-cheaper-buys.md](design/evm-cheaper-buys.md), 4.3.
+
 ### On Solana: the limit is held to the transaction that is signed (2026-12-25)
 
 The estimate is read on the SOL to USDC route for a typical 100,000 compute units. The swap Jupiter builds is priced for its own route

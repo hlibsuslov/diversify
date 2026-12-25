@@ -19,6 +19,16 @@ describe("buyFee", () => {
     expect(await buyFee(driver(true), "economy", NATIVE, { vault: false })).toBe(100n);
   });
 
+  it("counts the approvals the built transactions hold, in place of the driver's own guess", async () => {
+    // 20 an approval; two while the route isn't known (the Uniswap API's), as the EVM driver counts.
+    const evm = { estimateSwapFee: async () => 100n, estimateApprovalFee: async (_level: unknown, count = 2) => 20n * BigInt(count) } as unknown as ChainDriver;
+    expect(await buyFee(evm, "economy", "0xtoken", { vault: false })).toBe(140n);
+    expect(await buyFee(evm, "economy", "0xtoken", { vault: false, approvals: 1 })).toBe(120n);
+    // A stale allowance cleared first (USDT on Ethereum), then the two of the Uniswap API.
+    expect(await buyFee(evm, "economy", "0xtoken", { vault: false, approvals: 3 })).toBe(160n);
+    expect(await buyFee(evm, "economy", "0xtoken", { vault: false, approvals: 3, approved: true })).toBe(100n);
+  });
+
   it("counts no approval on chains whose swaps need none", async () => {
     expect(await buyFee(driver(false), "economy", "0xtoken", { vault: false })).toBe(100n);
   });

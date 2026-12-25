@@ -369,6 +369,8 @@ export async function checkFee(
     /** What the strategy's swaps were built to pay lately, and this buy's own built swap (buyFee). */
     seen?: readonly SeenFee[];
     swapFee?: bigint;
+    /** Approvals the built transactions hold (buyFee). */
+    approvals?: number;
     /** Network fees earlier tries of this buy already spent, native base units: part of what the limit covers. */
     paid?: bigint;
     maxFeePct: number;
@@ -386,6 +388,7 @@ export async function checkFee(
     ...(i.gas !== undefined ? { gas: i.gas } : {}),
     ...(i.seen !== undefined ? { seen: i.seen } : {}),
     ...(i.swapFee !== undefined ? { swapFee: i.swapFee } : {}),
+    ...(i.approvals !== undefined ? { approvals: i.approvals } : {}),
   }).catch(() => null);
   const fee = next === null ? null : next + (i.paid ?? 0n);
   const feeUsd = fee === null ? null : await deps.prices.valueUsd(i.chain, NATIVE, fee).catch(() => null);

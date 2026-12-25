@@ -16,7 +16,7 @@ import {
 } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
-import type { CreditRow, DepositRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
+import type { CreditRow, DepositRow, Store, StrategyRow, SwapRoute, WalletRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
@@ -1440,9 +1440,34 @@ export class BatchScheduler {
       if (!router || token === CASH) continue;
       // A leg that may buy nothing now, or only when the market opens, sends no approval for the others (nor gets one of theirs).
       const alone = exclude.has(token) || this.sizeFloor(s, bought) !== null || (stocksWait && this.store.getToken(s.chain, bought)?.assetClass === "stock");
-      routes.set(token, { router: alone ? null : router, feeRatio: feeRatios.get(bought) ?? 1 });
+      routes.set(token, { router: alone ? null : router, feeRatio: feeRatios.get(bought) ?? 1, ...this.seenRoute(s, router, last.get(bought)) });
     }
     return (fees) => (fees && routes.size > 0 ? { needs: legNeeds(fees, legFeePct(s), s.minTradeUsd ?? 0, routes) } : {});
+  }
+
+  /** What a token's last quote spares its next leg: the send, when that buy was paid to the recipient, and a second approval. */
+  private seenRoute(s: StrategyRow, router: string, last: SwapRoute | undefined): Pick<PlannedRoute, "direct" | "approvals"> {
+    const approvals = this.chains.get(s.chain).approvalsThrough?.(router);
+    return { ...(last?.delivery === "direct" && last.router === router ? { direct: true } : {}), ...(approvals !== undefined ? { approvals } : {}) };
+  }
+
+  /**
+   * What a buy's fee is made of, for the legs that do without a part of it (legNeeds): the swap, the approval before it (and one
+   * approval, where a route may need two), and the send of the output. Read after the whole fee, from the same reading of the fee
+   * market: no request of their own.
+   */
+  private async feeParts(s: StrategyRow, asset: string, fee: bigint, share: (part: bigint) => number): Promise<Partial<AssetFee>> {
+    const driver = this.chains.get(s.chain);
+    const level = s.feeLevel as FeeLevel;
+    const approves = asset !== NATIVE && driver.estimateApprovalFee !== undefined;
+    const sent =
+      plannedTransfers(s.destination) > 0 ? fee - (await buyFee(driver, level, asset, { vault: false, seen: this.store.seenSwapFees(s.id, s.walletId) })) : 0n;
+    return {
+      swapUsd: share(await driver.estimateSwapFee(level)),
+      approvalUsd: approves ? share(await driver.estimateApprovalFee!(level)) : undefined,
+      oneApprovalUsd: approves ? share(await driver.estimateApprovalFee!(level, 1)) : undefined,
+      deliveryUsd: share(sent > 0n ? sent : 0n),
+    };
   }
 
   /** Why a batch that got no leg waits. */
@@ -1602,11 +1627,7 @@ export class BatchScheduler {
         const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, fee);
         if (feeUsd === null) return `Waiting for a ${CHAINS[s.chain].nativeSymbol} price to check the fee limit`;
         const share = (part: bigint) => (fee === 0n ? 0 : (feeUsd * Number(part)) / Number(fee));
-        const parts = this.sharesApprovals(s);
-        // Read after the whole fee, from the same reading of the fee market: no request of their own.
-        const swapUsd = parts ? share(await driver.estimateSwapFee(level)) : undefined;
-        const approvalUsd = parts && asset !== NATIVE && driver.estimateApprovalFee ? share(await driver.estimateApprovalFee(level)) : undefined;
-        out.push({ asset, usd, feeUsd, swapUsd, approvalUsd });
+        out.push({ asset, usd, feeUsd, ...(this.sharesApprovals(s) ? await this.feeParts(s, asset, fee, share) : {}) });
       }
     } catch (err) {
       this.bus.logThrottled(`fee:${s.chain}`, 600_000, "warn", "scheduler.fee", `Fee estimate failed on ${CHAINS[s.chain].name}: ${errorMessage(err)}`);

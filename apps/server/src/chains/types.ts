@@ -166,8 +166,11 @@ export interface ChainDriver {
   /**
    * Expected network fee (native base units) of the approval a swap paid with a token sends first, at `level`. Absent on
    * chains whose swaps need none (Solana).
+   * `count`: of that many approvals, where the caller knows how many are sent; absent, of what a swap may need on any route.
    */
-  estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
+  estimateApprovalFee?(level: FeeLevel, count?: number): Promise<bigint>;
+  /** How many approvals a first swap through this router sends (EVM: two through the Uniswap API, token to Permit2 and Permit2 to the router). */
+  approvalsThrough?(router: string): number;
   /** The base fee this driver read last and when (ms), without a request; null before any read. Only chains with a base fee have it. */
   lastBaseFee?(): { wei: bigint; at: number } | null;
   /**

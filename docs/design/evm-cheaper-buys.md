@@ -1,6 +1,6 @@
 # Fewer and cheaper transactions for buys on BNB Smart Chain and Ethereum (research and design)
 
-Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap, 4.4 steps 1 and 2 (each built proposal says what was built and
+Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap, 4.3, 4.4 steps 1 and 2 (each built proposal says what was built and
 what was left, under its heading); the rest is not built. It continues
 [evm-small-buys.md](evm-small-buys.md) (A and B built; C, D, E open) and does not repeat it: that document explains the fee floor,
 this one counts the transactions of whole batches, lists what lowers them, and specifies each step for an implementer.
@@ -243,7 +243,23 @@ on-chain routers pay the recipient themselves (`driver.ts:644`).
   the wallet though a recipient was asked); `direct-delivery.test.ts` with the Kyber venue and with a fee-on-transfer token.
 - Money rule 4 holds: one more field is checked, none less. Files: `chains/evm/{driver,kyber-guard,kyber-venue}.ts`.
 
-### 4.3 Plan what is sent (build)
+### 4.3 Plan what is sent (built 2026-12-25)
+
+**Built** (`fees.ts` `routeFee`, `legNeeds`, `legsFeeUsd`; `scheduler.ts` `feeParts`, `seenRoute`; `executor.ts` `noteRoute`,
+`noteForwarded`; `ChainDriver.approvalsThrough`, `estimateApprovalFee(level, count?)`; tests in `shared-approval.test.ts`,
+`direct-delivery.test.ts`, `evm/ledger.test.ts`, `fees.test.ts`). Where it differs from the plan below:
+
+- The delivery is kept with the route of the latest buy that chose one, refused ones too, not of the last confirmed buy: a buy
+  that fell back to forwarding and was refused for its fee must make the next plan count the send, or the same leg would be
+  planned again. So a "direct" can be remembered from a buy that was refused before its swap was built; if the route then
+  cannot pay the recipient, one more leg is refused (unsigned) before the plan corrects itself.
+- The driver takes a count, not a router: the plan asks `approvalsThrough(router)`, and the executor passes the number of
+  approval transactions it built (a cleared allowance among them).
+- Left as it was: the pot's first gate (`feeFloor`, one whole buy with its send), the coin budget of a batch (counts the send),
+  the slice floor of a cut buy, shared fee budgets. All stricter than what is paid, none looser.
+
+The plan as written:
+
 
 - **Delivery by history.** `Store.lastSwapRoutes` gains `delivery: "direct" | "forward"` from the last confirmed buy of the token
   on this wallet (`executor.noteRoute`). A token never bought is planned as today; one whose last buy was delivered directly is

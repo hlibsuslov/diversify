@@ -720,9 +720,16 @@ export class EvmDriver implements ChainDriver {
     return TYPICAL_SWAP_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
   }
 
-  /** One approval's fee; twice while the Uniswap API venue is on, since a swap through it approves the token to Permit2 and Permit2 to the router. */
-  async estimateApprovalFee(level: FeeLevel): Promise<bigint> {
-    const approvals = this.uniswap.active ? 2n : 1n;
+  approvalsThrough(router: string): number {
+    return router === "uniswap-api" ? 2 : 1;
+  }
+
+  /**
+   * One approval's fee; twice while the Uniswap API venue is on, since a swap through it approves the token to Permit2 and Permit2 to the
+   * router. `count`: of exactly that many, for a caller that knows the router (approvalsThrough) or holds the built transactions.
+   */
+  async estimateApprovalFee(level: FeeLevel, count?: number): Promise<bigint> {
+    const approvals = BigInt(count ?? (this.uniswap.active ? 2 : 1));
     return approvals * TYPICAL_APPROVAL_GAS * feesFor(await this.feeSnapshot(FEE_CACHE_MS), level).effectiveGasPrice;
   }
 

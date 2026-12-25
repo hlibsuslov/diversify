@@ -111,10 +111,14 @@ class NotSignedError extends Error {}
 interface BuyOperation {
   transfers?: number;
   swaps?: number;
+  /** Approvals among the built transactions, a cleared allowance included. */
+  approvals?: number;
 }
 /** What one fee check weighs (checkFee). `swapFee`: the built swap's own fee, in place of the planned one. */
 type FeeGuard = BuyOperation & { usdIn: number; maxFeePct: number; approves: boolean; gas: bigint | undefined; swapFee?: bigint };
 const isApproval = (t: { label: string }): boolean => t.label === "approve" || t.label === "permit2-approve";
+/** Every transaction that sets an allowance: an approval, or the clearing of a stale one before it (USDT on Ethereum). */
+const setsAllowance = (t: { label: string }): boolean => isApproval(t) || t.label === "approve-reset";
 /** Its own approval landed (now or in an earlier try): that fee is paid whether its swap follows or not. */
 const approvalLanded = (e: ExecutionRow): boolean => e.txs.some((t) => isApproval(t) && t.state === "confirmed");
 /** A buy may go without an approval of its own. Where every swap is sent with one, only when it landed in an earlier try. */
@@ -1320,7 +1324,7 @@ export class Executor {
     let operation: BuyOperation =
       converting && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : choice.mode === "forward" ? { transfers: 1 } : {};
     // Before the check: a route too dear for this buy is what the next plan has to know.
-    this.noteRoute(e, driver, quote);
+    this.noteRoute(e, driver, quote, choice.mode);
     if (checkFees) await guardFees(operation);
 
     const refresh = async (asked = ask) => {
@@ -1386,7 +1390,7 @@ export class Executor {
     }
     this.assertRecipients(e, wallet, txs, delivery);
     // It turned out to send an approval of its own (one of an earlier try is among the fees paid).
-    if (checkFees && approvalCovered(e, driver) && txs.some(isApproval)) await guardFees(operation, true);
+    if (checkFees && approvalCovered(e, driver) && txs.some(isApproval)) await guardFees({ ...operation, approvals: txs.filter(setsAllowance).length }, true);
     // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
     // the account, so it is not part of the fee share above, but it is spent: it has to fit under the same USD caps as the trade.
     const rentNative = txs.reduce((sum, t) => sum + BigInt(t.costs?.rentNative ?? "0"), 0n);
@@ -1552,6 +1556,7 @@ export class Executor {
         `Direct delivery to ${to} isn't available on this route (${reason}); buying to the wallet and forwarding`,
         { executionId: e.id, strategyId: e.strategyId },
       );
+      this.noteForwarded(e);
       return "forward";
     }
     const why = `direct delivery to ${to} isn't available on this route (${reason}) and this strategy doesn't allow buying first and sending on`;
@@ -1640,6 +1645,7 @@ export class Executor {
         approved: approvalCovered(e, driver) && !vault && !i.approves,
         ...(strategy ? { seen: this.store.seenSwapFees(strategy.id, e.walletId) } : {}),
         ...(i.swapFee !== undefined ? { swapFee: i.swapFee } : {}),
+        ...(i.approves && !vault && i.approvals !== undefined ? { approvals: i.approvals } : {}),
         paid: BigInt(e.feeNative ?? "0"),
         maxFeePct: i.maxFeePct,
         usdIn: i.usdIn,
@@ -1713,10 +1719,23 @@ export class Executor {
   }
 
   /** The route of the quote, for the next plan (Store.lastSwapRoutes). */
-  private noteRoute(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote): void {
+  private noteRoute(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote, mode?: DeliveryMode): void {
     if (!driver.sharesApprovals) return;
-    const route: SwapRoute = { router: venueOf(quote), ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}) };
+    // How it is delivered is kept through a quote asked again, and corrected when a direct buy falls back (noteForwarded).
+    const delivery =
+      mode === "direct" || mode === "forward" ? mode : mode === undefined ? swapRouteOf(this.store.getExecution(e.id)!.params)?.delivery : undefined;
+    const route: SwapRoute = {
+      router: venueOf(quote),
+      ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}),
+      ...(delivery ? { delivery } : {}),
+    };
     this.setParams(e, { swapRoute: route });
+  }
+
+  /** A buy planned to be paid to the recipient is sent on after all: the next plan counts the send (Store.lastSwapRoutes). */
+  private noteForwarded(e: ExecutionRow): void {
+    const route = swapRouteOf(this.store.getExecution(e.id)!.params);
+    if (route) this.setParams(e, { swapRoute: { ...route, delivery: "forward" } });
   }
 
   /**

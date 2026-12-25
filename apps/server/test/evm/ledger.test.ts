@@ -19,14 +19,15 @@ const eth = (gwei: number): Scen => ({ usd: 1562, gwei });
 const usdOf = (gas: number, s: Scen) => gas * s.gwei * 1e-9 * s.usd;
 
 /** Legs a deposit split over `n` equal weights buys now at a 1% limit, every route through one router. */
-function legsBought(n: number, deposit: number, s: Scen, forward: boolean): number {
+function legsBought(n: number, deposit: number, s: Scen, forward: boolean, direct = false): number {
   const swapUsd = usdOf(S, s);
   const approvalUsd = usdOf(A, s);
-  const fees: AssetFee[] = [{ asset: "USDT", usd: deposit, feeUsd: swapUsd + approvalUsd + (forward ? usdOf(F, s) : 0), swapUsd, approvalUsd }];
+  const deliveryUsd = forward ? usdOf(F, s) : 0;
+  const fees: AssetFee[] = [{ asset: "USDT", usd: deposit, feeUsd: swapUsd + approvalUsd + deliveryUsd, swapUsd, approvalUsd, deliveryUsd }];
   const items = Array.from({ length: n }, (_, i) => ({ token: `T${i}`, weightBps: Math.floor(10_000 / n) + (i < 10_000 % n ? 1 : 0) }));
   const floor = feeFloor(fees, 1, n);
   if (!floor) return 0;
-  const routes = new Map<string, PlannedRoute>(items.map((i) => [i.token, { router: "r", feeRatio: 1 }]));
+  const routes = new Map<string, PlannedRoute>(items.map((i) => [i.token, { router: "r", feeRatio: 1, direct }]));
   const needs = legNeeds(fees, 1, 0, routes);
   return splitBatch({ items, catchUpBps: 0, holdingsUsd: null, batchUsd: deposit, maxAssets: "auto", minLegUsd: floor.minLegUsd, needs }).length;
 }
@@ -38,6 +39,10 @@ describe("the ledger of a batch on BNB Smart Chain and Ethereum (2026-12-24)", (
 
   it("a send planned with every leg costs a $10 batch of 20 tokens four of them", () => {
     expect(legsBought(20, 10, BSC, true)).toBe(16);
+  });
+
+  it("a token whose last buy was paid to the recipient is planned without the send: 20 legs again (D3)", () => {
+    expect([legsBought(20, 10, BSC, true, true), legsBought(20, 10, BSC, true, false)]).toEqual([20, 16]);
   });
 
   it("Ethereum: the hour decides. $50 into 20 tokens buys 16 legs at the median fee, 3 at 15:00 UTC, none at the highest sample", () => {
