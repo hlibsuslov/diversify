@@ -121,6 +121,43 @@ export const waitRecord = (code: WaitCode, over: Partial<Omit<WaitRecord, "code"
   ...over,
 });
 
+/** One of the owner's switches that stops money from moving between chains, in the order they are said. */
+export type LaneSwitch = "crossChain" | "autoLanes" | "killSwitch" | "live" | "vault";
+
+/** The wait code each switch is shown under. */
+export const LANE_SWITCH_WAIT: Record<LaneSwitch, WaitCode> = { crossChain: "off", autoLanes: "off", killSwitch: "stopped", live: "paper", vault: "locked" };
+
+interface SwitchSettings {
+  crossChain: { enabled: boolean; autoLanes: boolean };
+  killSwitch: boolean;
+  tradingMode: string;
+}
+
+/** The flags a new move between chains needs: cross-chain execution, and for a lane transfer the automatic transfers. Finishing one needs neither. */
+export function movesOff(cc: SwitchSettings["crossChain"], lane: boolean): "crossChain" | "autoLanes" | null {
+  if (!cc.enabled) return "crossChain";
+  return lane && !cc.autoLanes ? "autoLanes" : null;
+}
+
+/** What every signature needs: the emergency stop off, live trading on (the server's own switch and the owner's) and an unlocked vault. */
+export function signingOff(s: SwitchSettings, now: { allowLive: boolean; vaultUnlocked: boolean }): "killSwitch" | "live" | "vault" | null {
+  if (s.killSwitch) return "killSwitch";
+  if (!(now.allowLive && s.tradingMode === "live")) return "live";
+  return now.vaultUnlocked ? null : "vault";
+}
+
+/**
+ * Which switch stops a lane transfer from starting, or null: the one reading of the owner's switches that the funder (before a quote and
+ * inside the transaction that starts a transfer), the stepper (before every signature), the owner's approval and a transfer's `retry`
+ * all go by. On paper nothing is signed, so only the flags and the emergency stop count.
+ */
+export function laneSwitchOff(s: SwitchSettings, now: { paper: boolean; allowLive: boolean; vaultUnlocked: boolean }): LaneSwitch | null {
+  const flag = movesOff(s.crossChain, true);
+  if (flag) return flag;
+  if (now.paper) return s.killSwitch ? "killSwitch" : null;
+  return signingOff(s, now);
+}
+
 /**
  * The deposit that ends a wait for size: sent in this coin to this address, enough of it stays with the waiting pot after the strategy's
  * share of deposits and the split over its lanes.

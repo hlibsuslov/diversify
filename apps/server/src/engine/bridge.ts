@@ -2,7 +2,9 @@ import { coinText } from "./coin-text.ts";
 import {
   BRIDGE_TRANSITIONS,
   CHAINS,
+  movesOff,
   normalizeAsset,
+  signingOff,
   type BridgeCapabilities,
   type BridgeOpCreate,
   type BridgeOpResolve,
@@ -105,6 +107,8 @@ export class BridgeError extends Error {
     this.nextAction = nextAction;
   }
 }
+
+const SIGNING_OFF = { killSwitch: "the emergency stop is on", live: "live trading is off", vault: "the vault is locked" } as const;
 
 /** A transaction that fails its simulation before anything was signed: nothing was sent, so it ends the operation only before the burn. */
 class SimulationFailed extends Error {}
@@ -1284,8 +1288,8 @@ export class BridgeEngine {
    */
   private startBlocker(op: Pick<BridgeOpRow, "kind" | "strategyId" | "mode" | "sourceWalletId">, signing: boolean): string | null {
     const cc = this.store.getSettings().crossChain;
-    if (!cc.enabled) return "cross-chain execution is off (Settings)";
-    if (op.kind === "lane" && !cc.autoLanes) return "automatic lane transfers are off (Settings)";
+    const flag = movesOff(cc, op.kind === "lane");
+    if (flag) return flag === "crossChain" ? "cross-chain execution is off (Settings)" : "automatic lane transfers are off (Settings)";
     // The funder starts transfers for active strategies only; one closed after that signs nothing more (lifecycle.ts waits for it).
     const strategy = op.kind === "lane" && op.strategyId ? this.store.getStrategy(op.strategyId) : null;
     if (op.kind === "lane" && strategy?.lifecycle !== "active") return "the strategy is not active";
@@ -1328,11 +1332,8 @@ export class BridgeEngine {
   }
 
   private signingBlocker(): string | null {
-    const s = this.store.getSettings();
-    if (s.killSwitch) return "the emergency stop is on";
-    if (!(this.deps.config.allowLive && s.tradingMode === "live")) return "live trading is off";
-    if (!this.deps.vault.unlocked) return "the vault is locked";
-    return null;
+    const off = signingOff(this.store.getSettings(), { allowLive: this.deps.config.allowLive, vaultUnlocked: this.deps.vault.unlocked });
+    return off ? SIGNING_OFF[off] : null;
   }
 
   private operation(id: string): BridgeOpRow {

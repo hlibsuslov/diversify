@@ -1,8 +1,10 @@
 import {
   CASH,
   LANE_RUNNABLE,
+  LANE_SWITCH_WAIT,
   laneCoinAddress,
   laneRoutes,
+  laneSwitchOff,
   movableOwed,
   planOwed,
   StableCoin,
@@ -10,6 +12,7 @@ import {
   type ChainKey,
   type CrossChainSettings,
   type LaneOwed,
+  type LaneSwitch,
   type LaneTransfer,
   type WaitRecord,
 } from "@diversify/shared";
@@ -189,16 +192,18 @@ async function potNeed(
 
 export const shortfallOf = (short: Map<string, PotNeed>, g: Group): PotNeed | null => short.get(g.key) ?? null;
 
+const SWITCH_REASON: Record<LaneSwitch, string> = {
+  crossChain: "cross-chain execution is off",
+  autoLanes: "automatic lane transfers are off",
+  killSwitch: "the emergency stop is on",
+  live: "live trading is off",
+  vault: "the vault is locked",
+};
+
 /** What the owner's switches say right now, or why nothing may start. */
 export function startBlock(store: Store, config: Pick<Config, "allowLive">, vault: Pick<Vault, "unlocked">, paper: boolean): WaitNote | null {
-  const s = store.getSettings();
-  if (!s.crossChain.enabled) return { reason: "cross-chain execution is off", wait: waitRecord("off") };
-  if (!s.crossChain.autoLanes) return { reason: "automatic lane transfers are off", wait: waitRecord("off") };
-  if (s.killSwitch) return { reason: "the emergency stop is on", wait: waitRecord("stopped") };
-  if (paper) return null;
-  if (!(config.allowLive && s.tradingMode === "live")) return { reason: "live trading is off", wait: waitRecord("paper") };
-  if (!vault.unlocked) return { reason: "the vault is locked", wait: waitRecord("locked") };
-  return null;
+  const off = laneSwitchOff(store.getSettings(), { paper, allowLive: config.allowLive, vaultUnlocked: vault.unlocked });
+  return off ? { reason: SWITCH_REASON[off], wait: waitRecord(LANE_SWITCH_WAIT[off]) } : null;
 }
 
 /**

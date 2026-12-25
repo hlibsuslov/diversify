@@ -1,3 +1,4 @@
+import { laneSwitchOff } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { Config } from "../config.ts";
 import { getBridgeOp, insertLaneApproval, lanesHashOf, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
@@ -34,9 +35,12 @@ export interface LaneApprovalDeps {
 function current(store: Store, config: LaneApprovalDeps["config"], strategyId: string) {
   const settings = store.getSettings();
   const cc = settings.crossChain;
-  if (!cc.enabled || !cc.autoLanes) throw new LaneApprovalError(409, "cross_chain_disabled", "Moves between chains are off in Settings › Cross-chain");
-  if (settings.killSwitch) throw new LaneApprovalError(409, "kill_switch", "The emergency stop is on");
-  if (!(config.allowLive && settings.tradingMode === "live")) throw new LaneApprovalError(409, "not_live", "Live trading is off: turn it on first");
+  // An approval needs no key: the vault is the stepper's to check, before the signature.
+  const off = laneSwitchOff(settings, { paper: false, allowLive: config.allowLive, vaultUnlocked: true });
+  if (off === "crossChain" || off === "autoLanes")
+    throw new LaneApprovalError(409, "cross_chain_disabled", "Moves between chains are off in Settings › Cross-chain");
+  if (off === "killSwitch") throw new LaneApprovalError(409, "kill_switch", "The emergency stop is on");
+  if (off === "live") throw new LaneApprovalError(409, "not_live", "Live trading is off: turn it on first");
   const strategy = store.getStrategy(strategyId);
   if (!strategy || strategy.lifecycle !== "active") throw new LaneApprovalError(409, "strategy_inactive", "The strategy is not active");
   if (!strategy.laneTransfers) throw new LaneApprovalError(409, "lane_transfers_off", "Moves between chains are off for this strategy");

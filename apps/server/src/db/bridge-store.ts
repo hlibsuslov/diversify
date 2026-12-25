@@ -8,6 +8,7 @@ import {
   type BridgeState,
   type ChainKey,
   type CrossChainSettings,
+  laneSwitchOff,
   transferErrorCode,
   redactSecrets,
 } from "@diversify/shared";
@@ -506,8 +507,9 @@ export function moveRetry(store: Store, op: BridgeOpRow): "pending" | "done" | n
     .get(...pair, op.id);
   if (next) return "done";
   const s = store.getStrategy(op.strategyId);
-  const { crossChain, killSwitch, tradingMode } = store.getSettings();
-  if (s?.lifecycle !== "active" || !s.laneTransfers || !crossChain.enabled || !crossChain.autoLanes || killSwitch || tradingMode !== "live") return null;
+  // The switches the store knows: the server's own one for live trading and the vault are not its to read.
+  const off = laneSwitchOff(store.getSettings(), { paper: false, allowLive: true, vaultUnlocked: true });
+  if (s?.lifecycle !== "active" || !s.laneTransfers || off) return null;
   const owed = store.db
     .prepare(
       "SELECT 1 FROM credits WHERE strategy_id = ? AND wallet_id = ? AND asset = ? AND reserved_for_lane = ? AND batch_id IS NULL AND simulated = 0 LIMIT 1",
