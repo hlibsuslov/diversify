@@ -92,11 +92,13 @@ flowchart LR
    transaction** (the same guarantee as a batch: a credit is spent once). A part of a deposit below `minDepositUsd` is never moved:
    the funder sets the whole deposit aside first. Money is moved when it is needed (below, "Decide").
 4. **Move.** The transfer runs its state machine on the source wallet's turn (`Executor.exclusive`, as bridges do today), so
-   nonces stay ordered and the executor yields to it.
+   nonces stay ordered and the executor yields to it. Two transfers of one wallet never have a transaction with a nonce in flight at
+   the same time: the second signs once the first one's is mined.
 5. **Arrive.** What the destination wallet measurably received is credited to the same strategy's pot on that chain, once
    (`credits.transferred_from`, unique per transfer). From there the lane's scheduler buys as today.
 6. **Refund or fail.** A Relay intent that isn't filled within its time is refunded to the source wallet; the refund is credited
-   back as owed to the same lane. A transfer that sent nothing gives its credits back. A transfer with money in an unknown place
+   back as owed to the same lane. A transfer that sent nothing gives its credits back. The first retry is immediate; after two
+   transfers of a lane in a row that failed or were refunded, the next waits 1, 2, 4... minutes, up to 30. A transfer with money in an unknown place
    stops for the owner (`RECOVERY_REQUIRED`), never retries blindly.
 
 ### Which coin a lane is paid in
@@ -403,7 +405,8 @@ Found while building, for the owner:
 Phase 4, the lane funder. **Built** (`engine/lane-funder.ts`, `engine/bridge-relay.ts`, `engine/lane-holds.ts`; schema v20). All
 transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana legs are phase 5).
 
-- **Decide.** Every 30 s, per strategy with lanes, the funder sums the open credits owed to another lane per (source wallet, coin,
+- **Decide.** Every 30 s, and at once when money was credited (a deposit, a transfer's arrival or its refund), a deposit is proven
+  never to have landed or the owner answered a proposal, per strategy with lanes, the funder sums the open credits owed to another lane per (source wallet, coin,
   destination lane, real or simulated). It first asks whether the money is needed yet. A strategy that spends deposits as they come
   (`per_deposit`) needs it now, so the sum goes on to the next step at once. A strategy on an interval doesn't: the destination lane
   can't spend before its next buy, so the money waits where it landed, grows with the next deposits, and goes on once that buy is
@@ -415,8 +418,11 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   larger of the schedule's and the strategy's own, `minBatchOf`, the scheduler's formula): the money is needed when the lane's open
   spendable pot (the scheduler's `potUsd`) plus everything owed to the lane, from every wallet and coin of the strategy, reaches it.
   That sum is read once before any transfer of the pass starts, so the groups of one lane move together, and real money and test
-  money are judged apart. On any other schedule the lane's own plan is asked with that same sum, the owed part less the most a move may
-  cost (`shortOnArrival`, ADR 0016): money that would buy nothing on arrival stays where it landed, with the wait code `pot`. Paper does the same; a waiting sum asks nobody for a quote, and the strategy's state says why ("Moves
+  money are judged apart. A group too small to move within the fee limit justifies no move of the others: when the whole sum is enough,
+  it is read again with only the groups that can move now (`movableOwed`), and if those are not enough they wait for the pot (`pot`)
+  while the small ones say their size (`size`, with the amount that ends it). The next deposits make up the sum, and everything goes.
+  Without this a lane was sent the one coin large enough to move, below what it buys from, with the rest left behind. On any other schedule the lane's own plan is asked with that same sum, the owed part less the most a move may
+  cost (`shortOnArrival`, ADR 0016), and again with only what can move: money that would buy nothing on arrival stays where it landed, with the wait code `pot`. Paper does the same; a waiting sum asks nobody for a quote, and the strategy's state says why ("Moves
   shortly before the lane's next buy", "Moves when the lane's pot reaches $X"). Then the
   route model only says whether it is time to ask (below the smallest transfer the limit allows it waits, asking nobody; the next
   deposit changes the sum). Above, it reads a Relay quote of exactly that sum, runs `verifyRelayQuote` on it, and a quote over
@@ -448,7 +454,7 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   it (`POST /api/crosschain/bridges/:id/approve`, owner session only): the switches, live trading, the strategy, both hashes and the
   stored quote are checked again, and one transaction records the approval and approves the transfer (10-minute start deadline). A
   changed policy or lane set ends the proposal (409); a stale quote records nothing, ends the proposal with nothing sent (409
-  `quote_expired`), and the next round proposes afresh. An unanswered proposal ends after 24 hours; open proposals count against
+  `quote_expired`), and the next round proposes afresh. The owner's answer (approved, ended, "Not now") wakes the funder: that round is now. An unanswered proposal ends after 24 hours; open proposals count against
   no cap. A strategy keeps one approval, and a settings change drops those of another policy (no revival). The stepper never makes a
   new signature for a live lane transfer without an approval of the strategy's current lanes and policy, or while the strategy's
   switch is off; the switch is read once more after `sign()` has read the nonce and the gas, right before the key signs. A signed
@@ -461,8 +467,17 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   both wallets being lanes of the operation's strategy, the pinned depository and programs, an exact approval, the output floor and the
   cost within the limit as it is now. A quote that no longer passes, or is older than 10 minutes, ends the operation before anything
   is signed: FAILED, and its credits are open again in the same write. A deposit proven never to have landed wakes the funder at once (any
-  other end waits for its tick), and a transfer whose deposit is proven never to have landed, up to the second failure in a row, carries `retry` (`pending`, `done`).
-  Every other failure, and the third in a row, is an error at once; after two in a row the next transfer waits 1, 2, 4... minutes, up to 30.
+  other failure waits for its tick), and a transfer whose deposit is proven never to have landed, up to the second failure in a row, carries `retry` (`pending`, `done`).
+  Every other failure, and the third in a row, is an error at once; after two in a row the next transfer waits 1, 2, 4... minutes, up to 30
+  (`failurePause`, wait code `provider`). A transfer Relay refunded counts in that row like a failed one (its credit is on its source
+  wallet): its money is owed again, and each try pays the origin's fees again. One that arrived ends the row; so does one the owner
+  cancelled or settled by hand, or a switch stopped.
+  The approval is followed by the deposit in the step that sees it mined, after the same checks as any signature.
+  **One transaction with a nonce per wallet:** a source transaction is signed only when no other bridge operation under way has one
+  signed or sent and not mined on that wallet (`nonceHolder`, read from the stored transactions, so a restart sees the same). The
+  wallet's turn alone did not give that: the executor's "in flight" knows its own executions, and a node that doesn't hold the first
+  transaction reports the same nonce for the second. The waiting transfer says what it waits for and looks again every 3 s; a
+  transaction without a nonce (Solana) holds nothing.
   With `retry`
   the panel, Telegram and agent tools say it didn't go through and is tried again, not that it failed. Signed transactions are stored before they are sent and re-sent,
   never re-signed. A transaction (the approval too) that was signed and held back (a switch was off) is not sent for the first time within a minute of its
@@ -476,9 +491,14 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   holds the wallet's nonce, its money and the deposits that land meanwhile. Nothing replaces it: a replacement is a second signature of
   the same step, which money rule 1 forbids. After 30 minutes the transfer says so, is listed among the stuck operations and names the
   way out: a transaction of the owner's own from that wallet with the same nonce and a higher fee, after which the stored one can never
-  land and the transfer ends with its money free. **Open, the owner's decision:** whether the engine may do that itself.
+  land and the transfer ends with its money free. Another transfer of that wallet waits behind it unsigned and ends at its start
+  deadline (its quote is stale by then, its money owed again); so that it is not started over and over, the funder starts nothing
+  from a wallet whose nonce has been held for more than a minute (`NONCE_HELD_AFTER_MS`), and the strategy's state says why. **Open, the owner's decision:** whether the engine may do that itself.
 - **Arrive.** Relay's status says what happened; it is believed when the monitor has recorded the money: a fill on the destination
   wallet (at least the order's floor) is credited there, a refund on the source wallet is credited back as owed to the same lane.
+  A payment the monitor stores as held makes the transfers waiting on that wallet due at once (`arrivalSeen`), not at the stepper's
+  next look (2 s in the first minute, 15 s after it, 60 s after five). A refund short of what was sent by more than the transfer was
+  quoted to cost is credited as it came and told to the owner (`lanes.refund_short`).
   One credit per transfer (`credits.transferred_from` is unique), written in the write that settles it. The order Relay builds also
   names a refund on the destination chain (to the destination wallet, in its coin: every recorded quote has it, so quotes with it are
   not refused); money that lands there is credited as an arrival, without the fill's floor. A payout is never more than the transfer

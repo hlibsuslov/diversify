@@ -1,8 +1,12 @@
 # Lanes: faster, cheaper, simpler
 
 2026-12-24. A review of the engine that moves money between a strategy's lanes after a deposit (`docs/CHAIN_LANES.md`, ADR 0005,
-0011, 0016): where the time goes, what could cost less, what could be removed, and three defects. Nothing here is built. Each
-proposal says whether it needs the owner's decision.
+0011, 0016): where the time goes, what could cost less, what could be removed, and three defects. Each proposal says whether it needs
+the owner's decision.
+
+**Built** (2026-12-25, branch `wave2/lanes`): F1, F2, F3, A1, A2, C1 and C3; each has a "Built" note below saying what was done
+and where it differs from the proposal. Everything else is still a proposal. The sections that describe "today" describe the code
+before those changes.
 
 Labels: **MEASURED** (a test or script run for this review), **DOCUMENTED** (a source page), **ESTIMATED** (worked out from the
 code's constants and block times), **NOT VERIFIED**.
@@ -87,16 +91,16 @@ Order: by value for effort. "Build": no rule or ADR changes. "OWNER": a rule or 
 
 | # | Proposal | Gain | Risk to money | Size | Decision |
 |---|----------|------|---------------|------|----------|
-| F1 | Pause after refunds (bug 5.1) | stops an unbounded loop of paid transfers | lowers it | S | Build |
-| F2 | One lane's groups pass the size gate together (bug 5.2) | no transfer that leaves a lane below its minimum | lowers it | S | Build |
-| A1 | Wake instead of tick, three places | up to 30 s after refund, release or approval; up to 15 s per arrival on Ethereum | none | S | Build |
+| F1 | Pause after refunds (bug 5.1) | stops an unbounded loop of paid transfers | lowers it | S | **Built** |
+| F2 | One lane's groups pass the size gate together (bug 5.2) | no transfer that leaves a lane below its minimum | lowers it | S | **Built** |
+| A1 | Wake instead of tick, three places | up to 30 s after refund, release or approval; up to 15 s per arrival on Ethereum | none | S | **Built** |
 | A3 | Relay API key | 18.7 s off every second quote | none | none (setting) | Owner obtains a key |
-| A2 | Drop the 1 s wait after the approval | 1 s per EVM transfer | none | S | Build |
+| A2 | Drop the 1 s wait after the approval | 1 s per EVM transfer | none | S | **Built** |
 | B1 | Net positions over all lanes, not pairs | 3 lanes, $5 to $50 deposits: 7 to 22% fewer transfers, cost down 5 to 19%, waiting money down 40 to 46% | none: no signature involved | M | Build, with an ADR 0011 note |
 | B2 | Net USDT against USDC inside a peg band | mixed-coin deposits of $5 to $10: cost down 31 to 59%; split-deposit rounds: all of it | a lane holds the other coin; bounded by the band | M | OWNER |
 | A4 | Quote a strategy's groups together, start in order | 3 lanes: second transfer 1 to 2 s sooner (after A3) | needs F3 first | M | Build |
-| F3 | One in-flight source transaction per EVM wallet across lane transfers | removes a class of failed transfers (NOT VERIFIED on a node) | lowers it | S | Build |
-| C1-C5 | Simplifications (section 6) | less code, fewer codes to explain | none | S each | Build |
+| F3 | One in-flight source transaction per EVM wallet across lane transfers | removes a class of failed transfers (NOT VERIFIED on a node) | lowers it | S | **Built** |
+| C1-C5 | Simplifications (section 6) | less code, fewer codes to explain | none | S each | C1, C3 **built**; the rest: Build |
 | B3 | A settle window before the first quote | $100 deposits, 3 lanes: cost 0.123% to 0.103% (k=2), with B1+B2 to 0.074% | none | S | OWNER (slower) |
 | A6 | Fewer confirmations for a Relay fill on Ethereum | up to 2 minutes per transfer to Ethereum | a reorged fill credited | S | OWNER; not recommended |
 | B4 | EIP-3009 permit for USDC from Ethereum | one Ethereum block (12 s) and one approval's gas, about $0.02 | a new signature type to verify | L | OWNER; not recommended now |
@@ -118,6 +122,21 @@ Change:
 Test: `refund-loop.test.ts` in the scratch directory becomes `test/lanes/bridge-lane.test.ts` "a lane whose transfers Relay keeps
 refunding"; it must show at most two starts, then a wait.
 
+**Built.** Measured by that test: starts after 0, 0, 0, 0, 0 minutes before; 0, 0, 1, 2, 4 after (then 8, 16, 30, 30...).
+- No new column: a refunded transfer is one whose credit (`credits.transferred_from`) is on its source wallet, which the stepper
+  writes in the write that settles it. `failedMovesInARow` counts it and says how many of the row were refunds.
+- One refund, then a transfer that arrived, is no row. A transfer the owner cancelled or settled by hand (`resolve`), or a switch
+  stopped, ends the row as it did for failures.
+- A mixed row counts as one: a refund, then a deposit that never landed, is two in a row, and the next try waits a minute. The first
+  retry of either kind alone is immediate.
+- The short refund is told as `lanes.refund_short` (level error) when it is short by more than the quote's `costUsd` (the whole
+  quoted cost of the transfer, not only the route's fee: the nearest figure the operation stores). It is still credited as it came;
+  the 90% floor is unchanged.
+- The panel words a `provider` wait as "The transfer service didn't answer. Next try {time}". For a row of refunds that is not quite
+  it; the server's `reason` says "Relay returned the last N transfers". Panel copy was not changed.
+- Not changed: the cap of 30 minutes. A lane Relay refunds for a whole day is still tried about 50 times; each costs the origin's fees.
+  A longer cap for refunds is a number for the owner.
+
 ### F2. One lane's groups pass the size gate together
 
 Today: `potShortfalls` sums every group owed to a lane (`lane-waits.ts:113-119`), the size gate judges each group alone
@@ -132,6 +151,17 @@ Both threshold lanes (minimum batch) and ADR 0016 lanes (one token) use the same
 
 Test: `partial-arrival.test.ts` moves to `test/lanes/lane-timing.test.ts`; expected: both groups wait with code `pot`.
 
+**Built**, with one difference. The whole sum is still read first (short of it, every group waits with `pot`, as before). When it is
+enough, the need is read again with only the groups `movableOwed` keeps. If those are not enough, they wait with `pot` (have: the pot
+plus what can move), and the groups too small to move say `size` with the amount that ends it, not `pot`: an existing test holds a
+single group below the smallest transfer to its `size` reason once the pot is there, and "the pot must reach $25" would be untrue for
+money the pot is not short of. In the measured case: $14 USDC waits with `pot` (14 of 25), $12 USDT with `size` (12 of 16.07); a
+deposit that brings the USDT to $16.40 moves both.
+- Not covered: a group the model lets through and Relay's quote then refuses (over the limit) while its sibling has already started.
+  Only quoting a lane's groups before starting any (A4) closes that.
+- Tests: `lane-timing.test.ts` (threshold, four cases, real and test money apart), `thin-pot.test.ts` (ADR 0016), `planner.test.ts`
+  (`movableOwed`).
+
 ### A1. Wake instead of tick
 
 1. `app.ts:150`: `onCredited: () => { scheduler.wake(); laneFunder.wake(); }`. A refund leaves owed credits; an arrival releases
@@ -143,11 +173,28 @@ Test: `partial-arrival.test.ts` moves to `test/lanes/lane-timing.test.ts`; expec
 
 Tests: one per hook with fake timers, in `test/lanes/bridge-lane.test.ts` (the `makeEngine(hooks)` harness takes hooks already).
 
+**Built.**
+1. As written; the monitor and the stepper share one callback in `app.ts`.
+2. In the route (`api/routes-crosschain.ts`), not in `lane-approval.ts`: the funder is woken after every answer to a lane proposal
+   (approved, any refusal, and the cancel that is "Not now"). After "Not now" the pass only settles the books; nothing is proposed
+   for 6 hours.
+3. `onHeld(walletId)`, not `(chain)`, wired to `BridgeEngine.arrivalSeen`: `bridge.tick()` alone steps only what is due, and a
+   transfer waiting for its fill is not. `arrivalSeen` makes the lane transfers waiting on that wallet due (`hastenAwaited`) and
+   wakes the loop. Measured on the simulated clock: a fill recorded when Relay is asked once a minute is credited within 0.5 s.
+- No circle: a funder pass and a step wake nothing by themselves; a step never makes the monitor store a deposit; a transfer Relay
+  still calls pending is looked at once and returns to its pace (tested); a refund wakes the funder, which starts the first retry at
+  once and pauses after the second (F1).
+
 ### A2. Drop the 1 s wait
 
 `engine/bridge.ts:713`: `return this.wait(fresh, "Approval confirmed", 1_000)`. Call `signNextSource(fresh)` in the same step, as
 line 758 already does for the other branch. The checks before a signature (`startBlocker`, gas, simulation) run inside
 `signNextSource`, so nothing is skipped.
+
+**Built**, through the idle branch rather than `signNextSource` directly: the branch that finds nothing in flight became
+`sourceIdle`, and a mined approval goes into it in the same step. So the checks of that branch (a switch off waits 30 s, an order
+about to expire ends the transfer) run as they did one second later. Eight tests that put something between "approval seen" and
+"deposit signed" now set it before the one step; their assertions are unchanged.
 
 ### A3. Relay API key
 
@@ -173,6 +220,19 @@ re-signed); the cost is a failed transfer and a retry pause. NOT VERIFIED agains
 Change: in `signNextSource`, also wait when another bridge operation of this source wallet has a source transaction in state
 `signed` or `submitted` (a query in `db/bridge-store.ts`), or pass `minNonce` = that transaction's nonce + 1 (the driver takes it,
 `driver.ts:773`). The first is simpler and costs one block.
+
+**Built**, the first way, over every bridge operation (a manual bridge shares the nonce too). `nonceHolder`: another operation in
+`SOURCE_SUBMITTED` or `BRIDGE_PENDING` with a transaction of this wallet signed or sent, not mined, that carries a nonce.
+- Solana is not serialised: its transactions carry no nonce, so they are never a holder.
+- A restart behaves the same: the answer is read from the stored transactions.
+- No deadlock: a transfer that waits has nothing in flight itself, so two can't wait for each other. An operation that waits for
+  the owner (`RECOVERY_REQUIRED`) holds nothing, as for the executor (`bridgeHeldWallets`).
+- A stuck transaction (fees above its ceiling, 30 minutes and more) holds the wallet. A transfer already started waits behind it
+  with its reason and ends at its 10-minute start deadline, nothing signed. Added to the proposal: the funder starts nothing from a
+  wallet whose nonce has been held for over a minute (wait code `other`, with the reason), or it would start, wait 10 minutes and
+  fail in a row for as long as the first is stuck. Inside the first minute it still starts, and the stepper orders the two.
+- Not done: the same check before the mint a CCTP bridge signs on its destination wallet.
+- Still NOT VERIFIED against a node; the tests hold the ordering on the fake chain.
 
 ### B1. Net positions over all lanes
 
@@ -282,7 +342,7 @@ returns 99% each time; the engine accepts a refund down to 90%). Result: **6 tra
 $1,600.00 > 1,584.00 > 1,568.16 > 1,552.48 > 1,536.95 > 1,521.58. Nothing but `dailyTransferUsd` stops it. The repository's own
 test asserts the restart (`test/lanes/bridge-lane.test.ts:309-310`), so the first retry is intended; the missing part is the
 pause after the second. In production the loss per loop is the origin's fees plus what the refund is short of, not the test's 1%.
-Fix: F1.
+Fix: F1. **Fixed.**
 
 ### 5.2 A lane is sent a part that it cannot spend (MEASURED)
 
@@ -290,12 +350,13 @@ Fix: F1.
 $12 USDT are owed to BNB Smart Chain. The need is judged on $26 ("move"); the size gate lets $14 go (smallest transfer $13.20) and
 holds $12 (smallest $16.07). Funder output: `started`, and `Waits until $16.07: moving $12.00 costs 0.65%`. The lane receives
 about $14, buys nothing, and the transfer was paid for. The same holds for ADR 0016's one-token rule, which uses the same sum.
-Fix: F2.
+Fix: F2. **Fixed.**
 
 ### 5.3 Two lane transfers of one EVM wallet sign side by side (trace, NOT VERIFIED on a node)
 
 Trace in F3. Reachable today on a strategy with three lanes: a deposit on Ethereum makes two groups, the funder starts both in
-one round, the stepper signs the first approval, and the second operation passes the same check.
+one round, the stepper signs the first approval, and the second operation passes the same check. Also with two lanes and a deposit
+in each coin (the case the tests use). **Fixed** (F3).
 
 ### 5.4 Smaller
 
@@ -308,9 +369,9 @@ one round, the stepper signs the first approval, and the second operation passes
 
 | # | What | Where | Change |
 |---|------|-------|--------|
-| C1 | The start conditions are written three times | `startBlock` (`lane-funder.ts:169`, from `lane-waits.ts`), `startBlocker` (`bridge.ts:1250`), `moveRetry` (`db/bridge-store.ts:471-472`) | one pure `laneSwitches(settings, strategy, vault, mode)` returning a wait code; all three call it |
+| C1 | The start conditions are written three times | `startBlock` (`lane-funder.ts:169`, from `lane-waits.ts`), `startBlocker` (`bridge.ts:1250`), `moveRetry` (`db/bridge-store.ts:471-472`) | one pure `laneSwitches(settings, strategy, vault, mode)` returning a wait code; all three call it. **Built** as `laneSwitchOff`, `movesOff` and `signingOff` in `packages/shared/src/lanes.ts`; the owner's approval (`lane-approval.ts`) was a fourth copy and calls it too. The strategy's own state stays with each caller: their order of checks differs, and it was kept |
 | C2 | `cap` and `inTransitCap` | `WaitCode` (`packages/shared/src/lanes.ts:74-95`) | one code `cap` with a field saying which limit; the panel shows the reason text either way. A contract change: `pnpm contracts:update` |
-| C3 | `other` is used for the failure pause | `lane-waits.ts:212` | use `provider` (F1 does this); `other` then has no producer left in the funder and can go once the panel does not match on it |
+| C3 | `other` is used for the failure pause | `lane-waits.ts:212` | use `provider` (F1 does this); `other` then has no producer left in the funder and can go once the panel does not match on it. **Built** for the pause. `other` still has producers in the funder (no gas, money not free, a refusal inside the start transaction, a thrown error, a held nonce), so it stays |
 | C4 | Gas and balance are read by the funder, then again by the stepper before each signature | `lane-gas.ts`, `bridge.ts:653`, `bridge-relay.ts` `verify` | keep the stepper's (it guards the signature); the funder's `hasMoveGas` stays only as the reason for a wait, read from the same cached snapshot within one round |
 | C5 | Two global switches for one thing | `crossChain.enabled` and `crossChain.autoLanes` (`db/bridge-store.ts:472`) | OWNER: one switch "moves between chains", if no screen needs them apart; otherwise leave |
 | C6 | Pair netting | `lane-netting.ts` | replaced by B1's one rule; no second code path |
