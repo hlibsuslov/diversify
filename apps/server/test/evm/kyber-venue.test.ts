@@ -1,4 +1,4 @@
-import { decodeFunctionData } from "viem";
+import { decodeFunctionData, getAddress } from "viem";
 import type { Abi, Address } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyFailure } from "../../src/engine/failure.ts";
@@ -19,6 +19,7 @@ const lower = (s: string) => s.toLowerCase() as Address;
 const asset = (t: Address | null) => (t === null ? "native" : lower(t));
 const ON = { enabled: true, minAdvantageBps: 50 };
 const OFF = { enabled: false, minAdvantageBps: 50 };
+const RECIPIENT = getAddress("0x00000000000000000000000000000000000000cc");
 
 const realFetch = globalThis.fetch;
 interface ApiCall {
@@ -132,6 +133,12 @@ const kyberQuote = async (name: CaseName, pinned: bigint | Error = 1n, driver?: 
   return { driver: d, quote: await d.quote(request(name)) };
 };
 
+/** The recorded swap's calldata as Kyber answers when asked to pay `to`. */
+const payingTo = (name: CaseName, to: Address) =>
+  tampered(name, (e) => {
+    e.desc.dstReceiver = to;
+  }).data;
+
 describe("choosing the KyberSwap route", () => {
   const name: CaseName = "eth-usdc-tslaon-10k";
 
@@ -146,6 +153,47 @@ describe("choosing the KyberSwap route", () => {
     onChain(driver, name, 1n);
     for (const over of [{ dexes: ["uniswap-v3" as const] }, { directDelivery: true }]) expect((await driver.quote(request(name, over))).venue).toBeUndefined();
     expect(calls).toEqual([]);
+  });
+
+  describe("a buy delivered directly to a saved address", () => {
+    const direct = { directDelivery: true, recipient: lower(RECIPIENT) };
+    /** The recorded build as Kyber answers when asked to pay `to`. */
+    const built = (to: Address) => ({ ...buildOf(name), data: { ...buildOf(name).data, data: payingTo(name, to) } });
+
+    it("asks Kyber to pay the recipient, and takes the route only when the transaction pays exactly that address", async () => {
+      serve(name);
+      answers[`POST /${slug(name)}/api/v1/route/build`] = reply(built(RECIPIENT));
+      const driver = await driverWith(name);
+      onChain(driver, name, 1n);
+      const quote = await driver.quote(request(name, direct));
+      expect(quote.venue).toBe("kyberswap");
+      expect(calls.at(-1)!.body).toMatchObject({ sender: lower(WALLET), recipient: lower(RECIPIENT) });
+    });
+
+    it("keeps the pinned route when the transaction pays the wallet, or anyone else, though the recipient was asked for", async () => {
+      for (const to of [WALLET, ATTACKER]) {
+        serve(name);
+        answers[`POST /${slug(name)}/api/v1/route/build`] = reply(built(to));
+        const log: { code: string; message: string }[] = [];
+        const driver = await driverWith(name, { log });
+        onChain(driver, name, 1n);
+        expect((await driver.quote(request(name, direct))).venue).toBeUndefined();
+        expect(log).toMatchObject([{ code: "venue.swap_unsafe", message: expect.stringContaining("pays someone other than") }]);
+      }
+    });
+
+    it("is not offered without the recipient's address, or for the native coin (measured at a recipient only as a token)", async () => {
+      serve(name);
+      const driver = await driverWith(name);
+      onChain(driver, name, 1n);
+      expect((await driver.quote(request(name, { directDelivery: true }))).venue).toBeUndefined();
+      const nativeOut: CaseName = "eth-usdc-eth";
+      serve(nativeOut);
+      const other = await driverWith(nativeOut);
+      onChain(other, nativeOut, 1n);
+      expect((await other.quote(request(nativeOut, direct))).venue).toBeUndefined();
+      expect(calls).toEqual([]);
+    });
   });
 
   it("uses Kyber's route when it pays more than the pinned route by the margin: the floor is computed here, the transaction built for the wallet", async () => {
@@ -478,6 +526,46 @@ describe("building the swap from a Kyber quote", () => {
     // A payload that was altered after the quote.
     const swapped = { ...q, payload: { ...(q.payload as object), tx: { ...(q.payload as { tx: object }).tx, to: ATTACKER } } };
     await expect(driver.buildSwap(swapped, lower(WALLET), lower(WALLET))).rejects.toThrow(/fails the safety check.*not the KyberSwap router/);
+  });
+
+  describe("for a recipient", () => {
+    const direct = { directDelivery: true, recipient: lower(RECIPIENT) };
+    const builtFor = (to: Address) => ({ ...buildOf(name), data: { ...buildOf(name).data, data: payingTo(name, to) } });
+    const quotedFor = async (driver: EvmDriver) => {
+      serve(name);
+      answers[`POST /${slug(name)}/api/v1/route/build`] = reply(builtFor(RECIPIENT));
+      onChain(driver, name, 1n);
+      return driver.quote(request(name, direct));
+    };
+
+    it("builds the swap that pays the recipient, states it, and approves as for any buy", async () => {
+      const driver = await driverWith(name, {}, chain(0n));
+      const q = await quotedFor(driver);
+      const txs = await driver.buildSwap(q, lower(WALLET), lower(RECIPIENT));
+      expect(txs.map((t) => t.label)).toEqual(["approve", "swap"]);
+      expect(txs[1]!.recipient).toBe(lower(RECIPIENT));
+      expect(decoded(txs[1]!)).toMatchObject({ to: router, data: builtFor(RECIPIENT).data.data });
+    });
+
+    it("refuses that quote for any other recipient and for the wallet itself: a transaction pays only whom it was asked to pay", async () => {
+      const driver = await driverWith(name, {}, chain(0n));
+      const q = await quotedFor(driver);
+      await expect(driver.buildSwap(q, lower(WALLET), lower(ATTACKER))).rejects.toThrow(/fails the safety check.*someone other than/);
+      await expect(driver.buildSwap(q, lower(WALLET), lower(WALLET))).rejects.toThrow(/fails the safety check.*someone other than/);
+    });
+
+    it("the signature itself reads whom the calldata pays: a swap of the router that pays anyone but the stated recipient is not signed", async () => {
+      const driver = await driverWith(name, {}, { ...chain(0n), eth_estimateGas: () => "0x30d40", eth_getTransactionCount: () => "0x0" });
+      const key = driver.parseSecret(`0x${"0".repeat(63)}1`); // the key of WALLET
+      const [swap] = (await driver.buildSwap(await quotedFor(driver), lower(WALLET), lower(RECIPIENT), { allowance: 0n })).slice(-1);
+      const payload = (data: string) => ({ ...(swap!.payload as object), data });
+      await expect(driver.sign(swap!, key)).resolves.toMatchObject({ hash: expect.stringMatching(/^0x/) });
+      // The same bytes said to pay the wallet, and bytes that pay someone else under the recipient's name.
+      await expect(driver.sign({ ...swap!, recipient: lower(WALLET) }, key)).rejects.toThrow(/pays .* not the recipient it was built for/);
+      await expect(driver.sign({ ...swap!, recipient: undefined }, key)).rejects.toThrow(/not the recipient it was built for/);
+      await expect(driver.sign({ ...swap!, payload: payload(builtFor(ATTACKER).data.data) }, key)).rejects.toThrow(/not the recipient it was built for/);
+      await expect(driver.sign({ ...swap!, payload: payload("0xdeadbeef") }, key)).rejects.toThrow(/not a KyberSwap router swap/);
+    });
   });
 
   it("does not hide a guard failure that is not its own", async () => {

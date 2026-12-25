@@ -15574,6 +15574,46 @@
           },
           "type": "array"
          },
+         "gasAdvice": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "baseFeeGwei": {
+             "type": "number"
+            },
+            "chain": {
+             "enum": [
+              "ethereum",
+              "bsc",
+              "solana",
+              "sepolia",
+              "bsc-testnet",
+              "solana-devnet",
+              "mock"
+             ],
+             "type": "string"
+            },
+            "medianGwei": {
+             "type": "number"
+            },
+            "message": {
+             "type": "string"
+            },
+            "nextAction": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "chain",
+            "baseFeeGwei",
+            "medianGwei",
+            "message",
+            "nextAction"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
          "groups": {
           "items": {
            "additionalProperties": false,
@@ -16840,6 +16880,46 @@
            "asset",
            "available",
            "reserved"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "gasAdvice": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "baseFeeGwei": {
+            "type": "number"
+           },
+           "chain": {
+            "enum": [
+             "ethereum",
+             "bsc",
+             "solana",
+             "sepolia",
+             "bsc-testnet",
+             "solana-devnet",
+             "mock"
+            ],
+            "type": "string"
+           },
+           "medianGwei": {
+            "type": "number"
+           },
+           "message": {
+            "type": "string"
+           },
+           "nextAction": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "chain",
+           "baseFeeGwei",
+           "medianGwei",
+           "message",
+           "nextAction"
           ],
           "type": "object"
          },
@@ -21662,6 +21742,46 @@
        },
        "type": "array"
       },
+      "gasAdvice": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "baseFeeGwei": {
+          "type": "number"
+         },
+         "chain": {
+          "enum": [
+           "ethereum",
+           "bsc",
+           "solana",
+           "sepolia",
+           "bsc-testnet",
+           "solana-devnet",
+           "mock"
+          ],
+          "type": "string"
+         },
+         "medianGwei": {
+          "type": "number"
+         },
+         "message": {
+          "type": "string"
+         },
+         "nextAction": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "chain",
+         "baseFeeGwei",
+         "medianGwei",
+         "message",
+         "nextAction"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
       "groups": {
        "items": {
         "additionalProperties": false,
@@ -22262,6 +22382,46 @@
        "asset",
        "available",
        "reserved"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "gasAdvice": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "baseFeeGwei": {
+        "type": "number"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "medianGwei": {
+        "type": "number"
+       },
+       "message": {
+        "type": "string"
+       },
+       "nextAction": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "chain",
+       "baseFeeGwei",
+       "medianGwei",
+       "message",
+       "nextAction"
       ],
       "type": "object"
      },

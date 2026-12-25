@@ -2,7 +2,7 @@ import { concat, encodeFunctionData, getAddress, parseAbi, toFunctionSelector } 
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { KYBER_EXECUTORS, KYBER_ROUTER, KyberGuardError, assertSafeKyberSwap } from "../../src/chains/evm/kyber-guard.ts";
-import { ATTACKER, buildOf, CASES, type CaseName, intentOf, routesOf, tampered, txOf } from "./kyber-fixtures.ts";
+import { ATTACKER, buildOf, CASES, type CaseName, intentOf, routesOf, tampered, txOf, WALLET } from "./kyber-fixtures.ts";
 
 /**
  * The guard against what KyberSwap really answered (recorded 2026-12-18, see kyber-fixtures.ts) and against the same answers with one thing
@@ -110,6 +110,37 @@ describe("the transaction itself", () => {
       "wrong_recipient",
     );
     refuses(txOf(name), intentOf(name, { wallet: ATTACKER }), "wrong_recipient");
+  });
+
+  it("pays the recipient chosen for the buy when one was asked for, exactly that one, and says who it pays", () => {
+    const RECIPIENT = getAddress("0x00000000000000000000000000000000000000cc");
+    const toRecipient = tampered(name, (e) => {
+      e.desc.dstReceiver = RECIPIENT;
+    });
+    expect(assertSafeKyberSwap(toRecipient, intentOf(name, { recipient: RECIPIENT })).recipient).toBe(RECIPIENT);
+    expect(assertSafeKyberSwap(txOf(name), intentOf(name)).recipient).toBe(WALLET);
+    // Any other address, the wallet included: the build has to name the one that was asked for.
+    refuses(toRecipient, intentOf(name, { recipient: ATTACKER }), "wrong_recipient");
+    refuses(toRecipient, intentOf(name), "wrong_recipient");
+    refuses(txOf(name), intentOf(name, { recipient: RECIPIENT }), "wrong_recipient");
+    // Everything else is still held to the wallet's swap: a recipient changes one field.
+    refuses(
+      tampered(name, (e) => {
+        e.desc.dstReceiver = RECIPIENT;
+        e.desc.feeReceivers = [ATTACKER];
+        e.desc.feeAmounts = [1n];
+      }),
+      intentOf(name, { recipient: RECIPIENT }),
+      "fee",
+    );
+    refuses(
+      tampered(name, (e) => {
+        e.desc.dstReceiver = RECIPIENT;
+        e.desc.minReturnAmount -= 2n;
+      }),
+      intentOf(name, { recipient: RECIPIENT }),
+      "floor",
+    );
   });
 
   it("refuses a floor below the one asked for, but allows the one unit Kyber's own rounding takes", () => {

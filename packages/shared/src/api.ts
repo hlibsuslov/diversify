@@ -1688,9 +1688,10 @@ export const Settings = z.object({
   /**
    * Keep wallets fuelled: when a token batch that buys something runs and the native balance is below the gas reserve,
    * swap enough of the batch to refill back to the reserve plus the fees of the swaps it plans (the refill's own
-   * included), never past reserve × refillMultiple nor 15% of the token, and never so much that a buy drops below the fee
-   * limit. Vault wallets get none: their operator pays the gas. Needs some native coin to start — no transaction can pay
-   * its own first fee.
+   * included); at or above the reserve, only what those swaps spend beyond what the wallet holds for them. Never past
+   * reserve × refillMultiple nor 15% of the token, and never so much that a buy drops below the fee limit. A batch plans
+   * no more buys than its coin (with the refill) pays for. Vault wallets get none: their operator pays the gas. Needs some
+   * native coin to start — no transaction can pay its own first fee.
    */
   gasTopUp: z.object({ enabled: z.boolean(), refillMultiple: z.number().min(1).max(10) }),
   /**

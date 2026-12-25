@@ -246,6 +246,24 @@ describe("a direct buy", () => {
     expect(await balance(w.address, mBTC)).toBe(BigInt(kept.actualOut!));
   });
 
+  it("names the recipient in the quote it asks for, so a venue that builds with the quote builds for that address; never for a forward or a hold", async () => {
+    const w = await setupWallet();
+    await toBook(COLD);
+    const asked: { directDelivery?: boolean; recipient?: string }[] = [];
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    vi.spyOn(app.chains.mock, "quote").mockImplementation((req) => (asked.push(req), quote(req)));
+    await strategy(w.id, { destination: direct() });
+    for (const l of await deposit(w.id, NATIVE, E18)) await app.executor.drive(l.id);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((r) => r.directDelivery === true && r.recipient === COLD)).toBe(true);
+    asked.length = 0;
+    const other = await setupWallet("Forwarding");
+    await strategy(other.id, { destination: direct(COLD, "forward") });
+    for (const l of await deposit(other.id, NATIVE, E18)) await app.executor.drive(l.id);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((r) => r.directDelivery !== true && r.recipient === undefined)).toBe(true);
+  });
+
   it("A = B: the buy stays on the wallet and no transfer is made", async () => {
     const w = await setupWallet();
     await toBook(w.address, "Same wallet");
@@ -361,6 +379,85 @@ describe("a route that can't deliver directly follows the owner's policy", () =>
     expect(child).toMatchObject({ kind: "forward", toAddress: COLD, amountIn: done.actualOut });
     expect(await app.executor.drive(child!.id)).toMatchObject({ status: "confirmed" });
     expect(await balance(COLD, mBTC)).toBe(BigInt(done.actualOut!));
+  });
+
+  it("the quote asked again for the fallback names no recipient: a transaction built for the recipient is not what a buy to the wallet signs", async () => {
+    const w = await setupWallet();
+    await toBook(COLD);
+    await strategy(w.id, { destination: direct(COLD, "direct_or_forward") });
+    app.chains.mock.directUnsupported.add(mBTC);
+    const [e] = await deposit(w.id, NATIVE, 2n * E18);
+    const asked: { directDelivery?: boolean; recipient?: string }[] = [];
+    const quote = app.chains.mock.quote.bind(app.chains.mock);
+    // Every quote is already six seconds old, so each step asks again.
+    vi.spyOn(app.chains.mock, "quote").mockImplementation(async (req) => (asked.push(req), { ...(await quote(req)), quotedAt: Date.now() - 6_000 }));
+    expect(await app.executor.drive(e!.id)).toMatchObject({ status: "confirmed", delivery: "forward" });
+    expect(asked.length).toBeGreaterThanOrEqual(3);
+    expect(asked.slice(0, 2).every((r) => r.recipient === COLD)).toBe(true);
+    expect(asked.at(-1)).toMatchObject({ directDelivery: true });
+    expect(asked.at(-1)!.recipient).toBeUndefined();
+  });
+
+  describe("the plan remembers how a token's last buy was delivered (evm-cheaper-buys.md, D3)", () => {
+    // 10% of a buy for fees. A swap costs 3.8c, so do its approval and the send of the output: a $1 leg pays for two of the three.
+    const items = [mBTC, mETH].map((token) => ({ token, weightBps: 5_000 }));
+    const drive = async (legs: Execution[]) => Promise.all(legs.map((e) => app.executor.drive(e.id)));
+    const start = async (unsupported: boolean) => {
+      const w = await setupWallet();
+      await toBook(COLD);
+      app.chains.mock.sharesApprovals = true;
+      if (unsupported) for (const t of [mBTC, mETH]) app.chains.mock.directUnsupported.add(t);
+      const s = await strategy(w.id, { destination: direct(COLD, "direct_or_forward"), maxFeePct: 10, triggerAssets: [mUSD], items });
+      const first = await deposit(w.id, mUSD, 10_000_000n);
+      expect(first).toHaveLength(2);
+      for (const e of await drive(first)) expect(e).toMatchObject({ status: "confirmed", delivery: unsupported ? "forward" : "direct" });
+      return { w, s, delivered: () => [mBTC, mETH].map((t) => app.store.lastSwapRoutes(s.id, w.id).get(t)?.delivery) };
+    };
+
+    it("paid to the recipient: $2 buys both tokens, planned without their sends", async () => {
+      const { w, delivered } = await start(false);
+      expect(delivered()).toEqual(["direct", "direct"]);
+      const legs = await deposit(w.id, mUSD, 2_000_000n);
+      expect(legs).toHaveLength(2);
+      const approval = vi.spyOn(app.chains.mock, "estimateApprovalFee");
+      for (const e of await drive(legs)) expect(e).toMatchObject({ status: "confirmed", delivery: "direct" });
+      expect(forwards().total).toBe(0);
+      // The leg that sent the approval was checked with the one approval its built transactions held.
+      expect(approval.mock.calls.some(([, count]) => count === 1)).toBe(true);
+    });
+
+    it("sent on from the wallet: the $2 wait, planned with the sends, as before", async () => {
+      const { w, s, delivered } = await start(true);
+      expect(delivered()).toEqual(["forward", "forward"]);
+      expect(await deposit(w.id, mUSD, 2_000_000n)).toEqual([]);
+      expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/Accumulating/);
+    });
+
+    it("a route that stopped paying the recipient: no leg is signed over the limit, and the next plan counts the sends", async () => {
+      const { w, s, delivered } = await start(false);
+      for (const t of [mBTC, mETH]) app.chains.mock.directUnsupported.add(t);
+      const legs = await deposit(w.id, mUSD, 2_000_000n);
+      expect(legs).toHaveLength(2);
+      const signed = sign();
+      // A swap, an approval and the send are 11c of a $1 leg: the first leg goes back to the pot, and so does the one that waited for its approval.
+      for (const e of await drive(legs)) {
+        expect(e).toMatchObject({ status: "skipped" });
+        expect(e.error).toMatch(/fee .* is too high/);
+        expect(app.store.hasReturnedCredit(e.id)).toBe(true);
+      }
+      expect(signed).not.toHaveBeenCalled();
+      expect(delivered()).toEqual(["forward", "forward"]);
+      await app.scheduler.tick();
+      expect(open()).toEqual([]);
+      expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/Accumulating|pause|Paused|round/i);
+    });
+
+    it("is believed for six hours, like the gas of the route", async () => {
+      const { w, delivered } = await start(false);
+      app.store.db.prepare("UPDATE executions SET updated_at = ?").run(new Date(Date.now() - 7 * 3_600_000).toISOString());
+      expect(delivered()).toEqual([undefined, undefined]);
+      expect(await deposit(w.id, mUSD, 2_000_000n)).toEqual([]);
+    });
   });
 
   it("the fallback's forward counts against the strategy's fee limit: too dear, the money goes back to the pot unsigned", async () => {

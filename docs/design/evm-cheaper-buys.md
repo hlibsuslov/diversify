@@ -1,6 +1,7 @@
 # Fewer and cheaper transactions for buys on BNB Smart Chain and Ethereum (research and design)
 
-Status: research of 2026-12-24, written against `da12c769`. Nothing here is built. It continues
+Status: research of 2026-12-24, written against `da12c769`. Built on 2026-12-25: 4.1, 4.2 for KyberSwap, 4.3, 4.4 steps 1 and 2 (each built proposal says what was built and
+what was left, under its heading); the rest is not built. It continues
 [evm-small-buys.md](evm-small-buys.md) (A and B built; C, D, E open) and does not repeat it: that document explains the fee floor,
 this one counts the transactions of whole batches, lists what lowers them, and specifies each step for an implementer.
 Proposals marked **owner** change a rule or an ADR and need the owner's decision before any code.
@@ -162,7 +163,31 @@ estimates (approval 50k against 46.5k to 56.4k: USDC's approve is 6k over, insid
 
 Looked at and left out: 4.8.
 
-### 4.1 Coin for the whole batch (build)
+### 4.1 Coin for the whole batch (built 2026-12-25)
+
+**Built** (`scheduler.coinFor`, `fitCoin`; `fee-coin.ts` `legsCoinPaysFor`, `coinInFlight`; `ChainDriver.signingRoom`; tests
+`batch-coin.test.ts`, `evm/ledger.test.ts`). Where it differs from the plan below:
+
+- A wallet below its reserve is refilled as before (back to the reserve plus what the batch spends). At or above it the refill is
+  only `need − coin`, so it never brings more than the batch's own buys spend; it is sized a second time when fewer legs fit.
+- The leg limit is the executor's own rule, not one leg stricter: a buy starts with a quarter of the reserve left and pays from it,
+  so `legs = min((coin − reserve / 4) / fee + 1, (coin − room) / fee)`. A wallet at exactly the floor still buys one token.
+- `signingRoom` is also 20% of the fee where the gas price is fixed (BNB Smart Chain): `sign()` gives every transaction 1.2 times
+  its gas.
+- Shared wallets (not in the plan): refills not yet over count as coin coming and the fees of open buys as spent, so two
+  strategies on one wallet never plan the same refill. A refill row carries what it was sized to bring (`params.coinOut`, a
+  new key of the database contract).
+- A wallet below the floor for a buy keeps today's path (readiness and the warning say how much to send); the warning is left out
+  when the pot can refill itself.
+- D2 is not removed, only made visible: above about 4 gwei no refill within 3 reserves lets a swap be signed. The pot then waits
+  and says how much a buy must find; raising the ceiling or the reserve is the owner's setting.
+- Before and after, on the simulator (reserve of 40 transaction fees, a wallet holding exactly that, 20 tokens, $1,000): before,
+  16 buys confirmed, 4 refused, no refill, a 10-minute pause and the warning; after, 20 confirmed, one refill of 12 fees, no
+  warning. With refills off or capped at the reserve: 16 planned and bought, none refused.
+- Not built: the property test on the whole simulator (the rule is tested as a pure function against the executor's rule, 2,000
+  random cases); the reserve stated in buys (the owner's question below).
+
+The plan as written:
 
 Rule: a batch never plans more legs than the wallet's coin can pay for, and asks for the refill that lets it plan them all.
 
@@ -184,7 +209,22 @@ Rule: a batch never plans more legs than the wallet's coin can pay for, and asks
 - A question for the owner, outside the build: the reserve is a fixed amount of coin, worth 25 swaps at the median fee and 1 at
   2.6 gwei. A reserve stated in buys ("coin for 20 buys at today's gas") would follow gas, and changes what the setting means.
 
-### 4.2 The aggregator venues pay the recipient (build)
+### 4.2 The aggregator venues pay the recipient (KyberSwap built 2026-12-25; the Uniswap API not)
+
+**Built for KyberSwap** (`kyber-venue.ts`, `kyber-guard.ts`, `driver.buildKyberSwap` and `sign`, `SwapQuoteRequest.recipient`;
+tests in `evm/kyber-guard.test.ts`, `evm/kyber-venue.test.ts`, `direct-delivery.test.ts`). Where it differs from the plan below:
+
+- The transaction is built with the quote, so the quote request names the recipient; the venue is offered to a direct delivery
+  only then, and only for a token output (the coin's arrival at a recipient is not read from such a receipt).
+- It applies to strategies whose delivery is `direct_or_forward` or `direct_or_defer`. Policy `forward` is the owner's choice and
+  still buys to the wallet: the saving comes when the owner picks a direct policy.
+- `dstReceiver` is checked at the quote, at the build and on the signed bytes; the engine's own address-book check before the
+  signature compares the decoded address. A buy falling back to forwarding asks again without the recipient.
+- Not verified: a live build with another recipient (recorded builds with the field rewritten were used; the API is not
+  reachable from here). The guard refuses anything else that differs, and the buy then takes the on-chain routes.
+- The Uniswap Trading API is unchanged (not offered for direct delivery).
+
+The plan as written:
 
 A buy through KyberSwap or the Uniswap Trading API always lands on the wallet and is sent on (`driver.ts:562`, `:607`), while the
 on-chain routers pay the recipient themselves (`driver.ts:644`).
@@ -203,7 +243,23 @@ on-chain routers pay the recipient themselves (`driver.ts:644`).
   the wallet though a recipient was asked); `direct-delivery.test.ts` with the Kyber venue and with a fee-on-transfer token.
 - Money rule 4 holds: one more field is checked, none less. Files: `chains/evm/{driver,kyber-guard,kyber-venue}.ts`.
 
-### 4.3 Plan what is sent (build)
+### 4.3 Plan what is sent (built 2026-12-25)
+
+**Built** (`fees.ts` `routeFee`, `legNeeds`, `legsFeeUsd`; `scheduler.ts` `feeParts`, `seenRoute`; `executor.ts` `noteRoute`,
+`noteForwarded`; `ChainDriver.approvalsThrough`, `estimateApprovalFee(level, count?)`; tests in `shared-approval.test.ts`,
+`direct-delivery.test.ts`, `evm/ledger.test.ts`, `fees.test.ts`). Where it differs from the plan below:
+
+- The delivery is kept with the route of the latest buy that chose one, refused ones too, not of the last confirmed buy: a buy
+  that fell back to forwarding and was refused for its fee must make the next plan count the send, or the same leg would be
+  planned again. So a "direct" can be remembered from a buy that was refused before its swap was built; if the route then
+  cannot pay the recipient, one more leg is refused (unsigned) before the plan corrects itself.
+- The driver takes a count, not a router: the plan asks `approvalsThrough(router)`, and the executor passes the number of
+  approval transactions it built (a cleared allowance among them).
+- Left as it was: the pot's first gate (`feeFloor`, one whole buy with its send), the coin budget of a batch (counts the send),
+  the slice floor of a cut buy, shared fee budgets. All stricter than what is paid, none looser.
+
+The plan as written:
+
 
 - **Delivery by history.** `Store.lastSwapRoutes` gains `delivery: "direct" | "forward"` from the last confirmed buy of the token
   on this wallet (`executor.noteRoute`). A token never bought is planned as today; one whose last buy was delivered directly is
@@ -232,6 +288,12 @@ the wait whose base fee is at or under a line drawn from the 7 days before, else
 
 The median line with 12 hours takes nearly all there is; the lower quartile needs 24. A buy due in the cheap hours waits for
 nothing. For a small pot this is more than a price: $50 into 20 tokens buys 16 legs at 0.10 gwei and 3 at 0.46.
+
+**Steps 1 and 2 built 2026-12-25** (`engine/gas-history.ts`, `ChainDriver.lastBaseFee`, readiness `gasAdvice`; tests in
+`gas-history.test.ts` on the 14-day sample as a fixture). Where they differ from the plan: Ethereum only; 7 days kept, not 14 (the
+advice reads 7, and the list is rewritten whole in the settings table: step 3 can widen it); no request of its own, so an idle
+server has gaps; the advice does not count the tokens the batch would buy, and the hours are named only when the samples show
+them (1.5 times or more). Shown by the API and the agent tool; the panel does not show it yet. Step 3 is not built.
 
 1. **Record (build).** The scheduler stores one base-fee sample per chain with a floating fee every 10 minutes, 14 days kept, in
    one small table (the driver reads the fee market every 30 s anyway). `engine/gas-history.ts`, pure: quartiles of a window.

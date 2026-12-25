@@ -1,0 +1,121 @@
+/**
+ * What the base fee of a chain has been lately, and what that says about buying now (evm-cheaper-buys.md, 4.4, steps 1 and 2).
+ * Nothing here holds a batch back: a pot is spent when its schedule says so. The samples only word an advice in readiness.
+ *
+ * Why it is worth saying: on Ethereum the base fee of 13:00 to 18:00 UTC was three times that of the other hours (median 0.24
+ * against 0.08 gwei over 7 days, 0.28 against 0.08 over 14; block headers to 2026-12-24, publicnode RPC, 1008 samples), and a
+ * small batch buys fewer tokens at the higher fee.
+ */
+import type { ChainKey, StrategyReadiness } from "@diversify/shared";
+import type { ChainRegistry } from "../chains/registry.ts";
+import type { Store } from "../db/store.ts";
+
+/** [unix seconds, base fee in gwei]. */
+export type GasSample = [number, number];
+type GasAdvice = NonNullable<StrategyReadiness["gasAdvice"]>[number];
+
+/** The chains whose base fee is recorded: where a fee is a visible part of a small buy. */
+export const GAS_HISTORY_CHAINS: readonly ChainKey[] = ["ethereum"];
+const SAMPLE_EVERY_S = 600;
+const WINDOW_S = 7 * 86_400;
+/** One per 10 minutes over the window the advice reads: the stored list never grows past this. */
+export const MAX_GAS_SAMPLES = WINDOW_S / SAMPLE_EVERY_S;
+/** Less than a day of samples says nothing about what is dear. */
+const MIN_SPAN_S = 86_400;
+/** A reading older than this is not "now". */
+const FRESH_S = 1800;
+const DEAR_HOURS = { from: 13, to: 18 };
+/** The hours are called dear when their median is this many times that of the others, with enough samples of both. */
+const DEAR_RATIO = 1.5;
+const MIN_HOUR_SAMPLES = 12;
+
+const historyKey = (chain: ChainKey) => `gasHistory:${chain}`;
+
+/** The list with a reading added, at most one per 10 minutes, the oldest dropped. The same list when nothing is added. */
+export function withSample(samples: GasSample[], atS: number, gwei: number): GasSample[] {
+  const last = samples.at(-1);
+  if (!(gwei > 0) || (last && atS - last[0] < SAMPLE_EVERY_S)) return samples;
+  return [...samples.filter(([t]) => t > atS - WINDOW_S), [atS, gwei] as GasSample].slice(-MAX_GAS_SAMPLES);
+}
+
+const quantile = (sorted: number[], q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0;
+const median = (values: number[]): number =>
+  quantile(
+    [...values].sort((a, b) => a - b),
+    0.5,
+  );
+
+export interface GasStanding {
+  gwei: number;
+  medianGwei: number;
+  /** The last reading is in the dearest quarter of the window. */
+  dear: boolean;
+  /** How many times dearer 13:00 to 18:00 UTC has been than the other hours, when the samples show it; else null. */
+  dearHoursRatio: number | null;
+}
+
+/** Where the last reading stands in the last 7 days; null without a day of samples or a fresh reading. */
+export function gasStanding(samples: GasSample[], nowS: number): GasStanding | null {
+  const window = samples.filter(([t]) => t > nowS - WINDOW_S && t <= nowS);
+  const first = window[0];
+  const last = window.at(-1);
+  if (!first || !last || last[0] - first[0] < MIN_SPAN_S || nowS - last[0] > FRESH_S) return null;
+  const sorted = window.map(([, g]) => g).sort((a, b) => a - b);
+  const inDear = ([t]: GasSample) => {
+    const hour = new Date(t * 1000).getUTCHours();
+    return hour >= DEAR_HOURS.from && hour < DEAR_HOURS.to;
+  };
+  const dearHours = window.filter(inDear).map(([, g]) => g);
+  const others = window.filter((s) => !inDear(s)).map(([, g]) => g);
+  const ratio = dearHours.length >= MIN_HOUR_SAMPLES && others.length >= MIN_HOUR_SAMPLES ? median(dearHours) / median(others) : 0;
+  return {
+    gwei: last[1],
+    medianGwei: quantile(sorted, 0.5),
+    dear: last[1] > quantile(sorted, 0.75),
+    dearHoursRatio: ratio >= DEAR_RATIO ? ratio : null,
+  };
+}
+
+const gweiText = (g: number): string => (g >= 10 ? g.toFixed(0) : g >= 1 ? g.toFixed(1) : g.toFixed(2));
+
+/** The advice for one chain, or null when the fee is not in the dearest quarter. `onClock`: the strategy buys by a calendar already. */
+export function gasAdviceFor(chain: ChainKey, samples: GasSample[], nowS: number, onClock: boolean): GasAdvice | null {
+  const standing = gasStanding(samples, nowS);
+  if (!standing?.dear) return null;
+  const hours = `${DEAR_HOURS.from}:00 to ${DEAR_HOURS.to}:00 UTC`;
+  const nextAction =
+    standing.dearHoursRatio === null
+      ? "Nothing has to be done: a batch buys within the strategy's fee limit, and a later one may fit more tokens"
+      : onClock
+        ? `Over these 7 days the fee of ${hours} was ${standing.dearHoursRatio.toFixed(1)} times that of the other hours: run times outside them buy more tokens with a small batch`
+        : `Over these 7 days the fee of ${hours} was ${standing.dearHoursRatio.toFixed(1)} times that of the other hours: a calendar schedule with run times outside them buys more tokens with a small batch`;
+  return {
+    chain,
+    baseFeeGwei: standing.gwei,
+    medianGwei: standing.medianGwei,
+    message: `The network fee on ${chain} is in the dearest quarter of the last 7 days: ${gweiText(standing.gwei)} gwei now, ${gweiText(standing.medianGwei)} as a rule. A small batch buys fewer tokens at it`,
+    nextAction,
+  };
+}
+
+export const gasSamples = (store: Store, chain: ChainKey): GasSample[] => store.getKv<GasSample[]>(historyKey(chain)) ?? [];
+
+/**
+ * Keeps the base fee each driver read last, when it is newer than the last sample by 10 minutes. No request is made for it: a
+ * driver nobody asked for a fee has nothing new, and that stretch stays without samples.
+ */
+export function recordBaseFees(store: Store, chains: ChainRegistry): void {
+  for (const chain of GAS_HISTORY_CHAINS) {
+    if (!chains.enabled(chain)) continue;
+    const read = chains.get(chain).lastBaseFee?.();
+    if (!read) continue;
+    const before = gasSamples(store, chain);
+    const after = withSample(before, Math.floor(read.at / 1000), Number(read.wei) / 1e9);
+    if (after !== before) store.setKv(historyKey(chain), after);
+  }
+}
+
+/** The advice of the chains a strategy buys on. */
+export function gasAdvice(store: Store, chains: readonly ChainKey[], onClock: boolean, now = Date.now()): GasAdvice[] {
+  return GAS_HISTORY_CHAINS.filter((c) => chains.includes(c)).flatMap((c) => gasAdviceFor(c, gasSamples(store, c), Math.floor(now / 1000), onClock) ?? []);
+}

@@ -1192,20 +1192,24 @@ export class Store {
   }
   /**
    * The route the last quote of each token showed (SwapRoute), among the latest buys the strategy planned on this wallet, refused ones too.
-   * Its gas is left out once it is older than GAS_SEEN_FOR_MS: a pot it holds back asks for no quote that would correct it.
+   * Its gas and how it was delivered are left out once older than GAS_SEEN_FOR_MS: a pot it holds back asks for no quote that would correct it.
    */
   lastSwapRoutes(strategyId: string, walletId: string): Map<string, SwapRoute> {
     const rows = this.db
       .prepare(
-        `SELECT asset_out AS token, json_extract(params, '$.swapRoute.router') AS router, json_extract(params, '$.swapRoute.gas') AS gas, updated_at
+        `SELECT asset_out AS token, json_extract(params, '$.swapRoute.router') AS router, json_extract(params, '$.swapRoute.gas') AS gas,
+                json_extract(params, '$.swapRoute.delivery') AS delivery, updated_at
          FROM (SELECT rowid AS n, asset_out, params, wallet_id, created_at, updated_at FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' ORDER BY created_at DESC, n DESC LIMIT 200)
          WHERE wallet_id = ? AND router IS NOT NULL ORDER BY created_at DESC, n DESC`,
       )
-      .all(strategyId, walletId) as { token: string; router: string; gas: number | null; updated_at: string }[];
+      .all(strategyId, walletId) as { token: string; router: string; gas: number | null; delivery: SwapRoute["delivery"] | null; updated_at: string }[];
     const since = new Date(Date.now() - GAS_SEEN_FOR_MS).toISOString();
     const out = new Map<string, SwapRoute>();
-    for (const { token, router, gas, updated_at } of rows)
-      if (!out.has(token)) out.set(token, { router, ...(gas !== null && updated_at >= since ? { gas } : {}) });
+    for (const { token, router, gas, delivery, updated_at } of rows) {
+      if (out.has(token)) continue;
+      const fresh = updated_at >= since;
+      out.set(token, { router, ...(gas !== null && fresh ? { gas } : {}), ...(delivery && fresh ? { delivery } : {}) });
+    }
     return out;
   }
   /**
@@ -1984,6 +1988,8 @@ export function publicExecution(e: ExecutionRow): Execution {
 export interface SwapRoute {
   router: string;
   gas?: number;
+  /** How the buy that took this quote handed its output over: paid to the recipient by the swap, or sent on from the wallet. */
+  delivery?: "direct" | "forward";
 }
 /** How long a plan believes the gas a route was seen to use: routes change by the hour, and a fresh quote corrects it. */
 export const GAS_SEEN_FOR_MS = 6 * 3_600_000;

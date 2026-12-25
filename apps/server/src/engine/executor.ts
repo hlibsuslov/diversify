@@ -40,6 +40,7 @@ import { conversionFor, creditConversion } from "./conversion.ts";
 import { beatsBy, venueOf } from "../chains/venue.ts";
 import { SwapSimulationError, type ProgramFailure } from "../chains/solana/program-error.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
+import { refillsItself } from "./fee-coin.ts";
 import { legFeePct } from "./execution-mode.ts";
 import { AssetHealth } from "./asset-health.ts";
 import { checkFee, checkQuote, OFF_CHAIN_EVM_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
@@ -110,10 +111,14 @@ class NotSignedError extends Error {}
 interface BuyOperation {
   transfers?: number;
   swaps?: number;
+  /** Approvals among the built transactions, a cleared allowance included. */
+  approvals?: number;
 }
 /** What one fee check weighs (checkFee). `swapFee`: the built swap's own fee, in place of the planned one. */
 type FeeGuard = BuyOperation & { usdIn: number; maxFeePct: number; approves: boolean; gas: bigint | undefined; swapFee?: bigint };
 const isApproval = (t: { label: string }): boolean => t.label === "approve" || t.label === "permit2-approve";
+/** Every transaction that sets an allowance: an approval, or the clearing of a stale one before it (USDT on Ethereum). */
+const setsAllowance = (t: { label: string }): boolean => isApproval(t) || t.label === "approve-reset";
 /** Its own approval landed (now or in an earlier try): that fee is paid whether its swap follows or not. */
 const approvalLanded = (e: ExecutionRow): boolean => e.txs.some((t) => isApproval(t) && t.state === "confirmed");
 /** A buy may go without an approval of its own. Where every swap is sent with one, only when it landed in an earlier try. */
@@ -211,6 +216,16 @@ interface Prepared {
   txs: PreparedTx[];
   patch: Partial<ExecutionPatch>;
 }
+
+/**
+ * What a quote is asked about a buy's delivery. A venue that builds its transaction with the quote (KyberSwap) builds it for the
+ * recipient named here, and the built swap is held to that address before it is signed.
+ */
+const directAsk = (mode: DeliveryMode, toAddress: string | null): Pick<SwapQuoteRequest, "directDelivery" | "recipient"> =>
+  mode === "direct" && toAddress ? { directDelivery: true, recipient: toAddress } : { directDelivery: mode === "direct" };
+
+/** The same request for a buy that falls back to the wallet: no venue builds a transaction for the recipient it will not pay. */
+const forWallet = ({ recipient: _recipient, ...ask }: SwapQuoteRequest): SwapQuoteRequest => ask;
 
 /**
  * Advances executions through: pending → (quote, limits, price impact, simulate) → signed → submitted →
@@ -1099,7 +1114,7 @@ export class Executor {
     let ask: SwapQuoteRequest = {
       ...base,
       // A venue whose transactions can't be proven to pay a third party is not offered to a buy that is to be delivered directly.
-      directDelivery: choice.mode === "direct",
+      ...directAsk(choice.mode, e.toAddress),
       // Vaults only accept V3 routes: every hop is checked against its pool's TWAP on-chain.
       dexes: vault ? V3_DEXES.filter((d) => dex === "auto" || d === dex) : dex === "auto" ? undefined : [dex as SwapQuote["dex"]],
     };
@@ -1309,13 +1324,13 @@ export class Executor {
     let operation: BuyOperation =
       converting && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : choice.mode === "forward" ? { transfers: 1 } : {};
     // Before the check: a route too dear for this buy is what the next plan has to know.
-    this.noteRoute(e, driver, quote);
+    this.noteRoute(e, driver, quote, choice.mode);
     if (checkFees) await guardFees(operation);
 
-    const refresh = async () => {
+    const refresh = async (asked = ask) => {
       if (!realFunds || Date.now() - quote.quotedAt <= FRESH_QUOTE_MS) return;
       // No answer now: the quote in hand is still inside the driver's own age limit, or refused by it.
-      const again = await fairQuote(ask).catch(() => null);
+      const again = await fairQuote(asked).catch(() => null);
       if (again) {
         const fresh = again.quote;
         ask = again.ask;
@@ -1364,8 +1379,8 @@ export class Executor {
         } catch (err) {
           if (!(err instanceof DirectUnsupportedError)) throw err;
           delivery = this.directFallback(e, strategy, choice.policy, err.reason);
-          // The refused direct build took its own requests: the quote is older by them.
-          await refresh();
+          // The refused direct build took its own requests: the quote is older by them. Asked again for the wallet, it names no recipient.
+          await refresh(forWallet(ask));
           txs = await driver.buildSwap(quote, wallet.address, wallet.address, build);
           // The fallback adds a transfer the direct route would not have had: the strategy's fee limit covers the whole operation.
           operation = { transfers: 1 };
@@ -1375,7 +1390,7 @@ export class Executor {
     }
     this.assertRecipients(e, wallet, txs, delivery);
     // It turned out to send an approval of its own (one of an earlier try is among the fees paid).
-    if (checkFees && approvalCovered(e, driver) && txs.some(isApproval)) await guardFees(operation, true);
+    if (checkFees && approvalCovered(e, driver) && txs.some(isApproval)) await guardFees({ ...operation, approvals: txs.filter(setsAllowance).length }, true);
     // Preparation steps (a token account opened for the recipient) are part of the operation too. Their rent is a deposit that stays on
     // the account, so it is not part of the fee share above, but it is spent: it has to fit under the same USD caps as the trade.
     const rentNative = txs.reduce((sum, t) => sum + BigInt(t.costs?.rentNative ?? "0"), 0n);
@@ -1541,6 +1556,7 @@ export class Executor {
         `Direct delivery to ${to} isn't available on this route (${reason}); buying to the wallet and forwarding`,
         { executionId: e.id, strategyId: e.strategyId },
       );
+      this.noteForwarded(e);
       return "forward";
     }
     const why = `direct delivery to ${to} isn't available on this route (${reason}) and this strategy doesn't allow buying first and sending on`;
@@ -1629,6 +1645,7 @@ export class Executor {
         approved: approvalCovered(e, driver) && !vault && !i.approves,
         ...(strategy ? { seen: this.store.seenSwapFees(strategy.id, e.walletId) } : {}),
         ...(i.swapFee !== undefined ? { swapFee: i.swapFee } : {}),
+        ...(i.approves && !vault && i.approvals !== undefined ? { approvals: i.approvals } : {}),
         paid: BigInt(e.feeNative ?? "0"),
         maxFeePct: i.maxFeePct,
         usdIn: i.usdIn,
@@ -1702,10 +1719,23 @@ export class Executor {
   }
 
   /** The route of the quote, for the next plan (Store.lastSwapRoutes). */
-  private noteRoute(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote): void {
+  private noteRoute(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote, mode?: DeliveryMode): void {
     if (!driver.sharesApprovals) return;
-    const route: SwapRoute = { router: venueOf(quote), ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}) };
+    // How it is delivered is kept through a quote asked again, and corrected when a direct buy falls back (noteForwarded).
+    const delivery =
+      mode === "direct" || mode === "forward" ? mode : mode === undefined ? swapRouteOf(this.store.getExecution(e.id)!.params)?.delivery : undefined;
+    const route: SwapRoute = {
+      router: venueOf(quote),
+      ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}),
+      ...(delivery ? { delivery } : {}),
+    };
     this.setParams(e, { swapRoute: route });
+  }
+
+  /** A buy planned to be paid to the recipient is sent on after all: the next plan counts the send (Store.lastSwapRoutes). */
+  private noteForwarded(e: ExecutionRow): void {
+    const route = swapRouteOf(this.store.getExecution(e.id)!.params);
+    if (route) this.setParams(e, { swapRoute: { ...route, delivery: "forward" } });
   }
 
   /**
@@ -1896,7 +1926,7 @@ export class Executor {
     if (native < reserve / 4n && !(e.kind === "gas_topup" && (await this.paysForTopUp(e, wallet, driver, native)))) {
       const reason = `Not enough ${CHAINS[e.chain].nativeSymbol} for network fees`;
       // Pot money stays in the pot and is retried once the wallet has gas; nothing silently drops out of it.
-      if (e.strategyId) warnNoGas(this.store, this.bus, e.strategyId, e.chain, reason);
+      await this.warnOfCoin(e, wallet, driver, native, reason);
       if (isPotFunded(e)) this.deferToPot(e, reason, { scope: "strategy", cooldownMs: 10 * 60_000 });
       throw new SkipError(reason);
     }
@@ -1906,6 +1936,13 @@ export class Executor {
     if (amount > balance) amount = balance;
     claim(amount);
     return { amount, balance };
+  }
+
+  /** Tells the owner to send coin, unless the next batch of this pot can refill it by itself: then the buy only waits for that. */
+  private async warnOfCoin(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, native: bigint, reason: string): Promise<void> {
+    if (!e.strategyId) return;
+    const refills = isPotFunded(e) && (await refillsItself(this.store, driver, { token: e.assetIn, feeLevel: this.feeLevel(e) }, wallet, native));
+    if (!refills) warnNoGas(this.store, this.bus, e.strategyId, e.chain, reason);
   }
 
   /** The chain's coin a buy that shares its wallet may take: its network fee, and the rent of the accounts that receive what it buys. */

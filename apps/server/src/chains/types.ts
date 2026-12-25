@@ -166,8 +166,18 @@ export interface ChainDriver {
   /**
    * Expected network fee (native base units) of the approval a swap paid with a token sends first, at `level`. Absent on
    * chains whose swaps need none (Solana).
+   * `count`: of that many approvals, where the caller knows how many are sent; absent, of what a swap may need on any route.
    */
-  estimateApprovalFee?(level: FeeLevel): Promise<bigint>;
+  estimateApprovalFee?(level: FeeLevel, count?: number): Promise<bigint>;
+  /** How many approvals a first swap through this router sends (EVM: two through the Uniswap API, token to Permit2 and Permit2 to the router). */
+  approvalsThrough?(router: string): number;
+  /** The base fee this driver read last and when (ms), without a request; null before any read. Only chains with a base fee have it. */
+  lastBaseFee?(): { wei: bigint; at: number } | null;
+  /**
+   * What a transaction expected to pay `fee` at `level` must find on the wallet beyond that fee when it is signed (EVM: the gas limit at
+   * the ceiling price). Absent: nothing beyond the fee.
+   */
+  signingRoom?(fee: bigint, level: FeeLevel): Promise<bigint>;
   /**
    * buildSwap leaves the approval out while the allowance covers the buy (SwapBuildOptions.allowance), so the first buy of a batch through
    * a router can pay for all of them.
@@ -462,10 +472,15 @@ export interface SwapQuoteRequest {
   wallet: string;
   /**
    * The output is meant to be paid to someone else by the swap itself (direct delivery). Venues whose transactions can't be proven to
-   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap) are not offered then, so the owner's delivery policy keeps its
+   * pay a third party (Jupiter's /order, the Uniswap Trading API, KyberSwap without a `recipient`) are not offered then, so the owner's delivery policy keeps its
    * meaning: the buy goes through a route that can be delivered directly, or follows the policy's fallback.
    */
   directDelivery?: boolean;
+  /**
+   * With `directDelivery`: who the swap is to pay. A venue that builds its transaction with the quote (KyberSwap) builds it for this
+   * address, and is offered only when it is given; the transaction is held to it when the swap is built and when it is signed.
+   */
+  recipient?: string;
   /**
    * How much more a venue must pay than the pinned route to be chosen, instead of the owner's `minAdvantageBps`: 0 when the pinned
    * route's quote was refused by a check, so any better quote of the venue will do (the alternative is no buy at all).

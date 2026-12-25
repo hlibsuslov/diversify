@@ -13,6 +13,9 @@ executor lets through unless fees rose since.
 | approval | EVM only, for a token-paid swap (exact-amount approvals; two while the Uniswap API venue is on: Permit2 and the router). Solana has none. Once per router in a batch, see below. |
 | delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units); a whole signature also when `DIVERSIFY_SWEEP` then shares one between several sends, because how many is only known when they go. EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
 
+On Ethereum and BNB Smart Chain a buy through KyberSwap pays the recipient of a direct delivery itself (2026-12-25,
+[DIRECT_DELIVERY.md](DIRECT_DELIVERY.md)): no send follows, 65k of about 215k gas and one of two transactions less.
+
 `plannedTransfers(destination)`: a forward pays one send; a direct buy whose policy may fall back to forwarding is counted with it;
 direct-or-defer never sends; hold never sends.
 
@@ -24,6 +27,24 @@ The plan also leaves room for the fee to rise by 25% (`PLAN_FEE_ROOM`) before a 
 route counts for 6 hours and up to 4 typical swaps in a plan. This only makes a plan stricter: the executor holds each buy to `maxFeePct`
 itself, and counts an approval exactly when the buy sends one. Not for shared fee budgets and vaults. Numbers and what is left:
 [design/evm-small-buys.md](design/evm-small-buys.md).
+
+### On EVM chains: a plan counts what a leg sends (2026-12-25)
+
+Two parts of a planned fee are left out for a token whose last quote shows they are not paid (`routeFee`, `Store.lastSwapRoutes`):
+
+- **The send.** With delivery `direct_or_forward` every leg used to be planned with the send it may need. A token whose last buy
+  was paid to the recipient by the swap itself (through the same router, within the last 6 hours, as for its gas) is planned
+  without it. On BNB Smart Chain at 0.05 gwei, $10 into 20 tokens plans 20 legs, 16 with the sends (`evm/ledger.test.ts`). When
+  the route stops paying the recipient, the buy falls back to forwarding and is checked with the send as always; over the limit
+  it is not signed, its money goes back to the pot, and the next plan counts the send again.
+- **The second approval.** While the Uniswap API venue is on, an approval was counted twice for every router (token to Permit2,
+  Permit2 to the router). A token last quoted through a router that takes one approval is planned with one
+  (`ChainDriver.approvalsThrough`); a token never quoted, with two, as before.
+
+The executor counts the approvals of the transactions it built, the clearing of a stale allowance among them (USDT on
+Ethereum): one more than a plan knows of, never fewer than are sent. What is not changed: a pot must still pay for one whole
+buy with its send before a batch is planned at all (`feeFloor`), the coin a batch asks for counts the send, and shared fee
+budgets and vaults plan as before. Design: [design/evm-cheaper-buys.md](design/evm-cheaper-buys.md), 4.3.
 
 ### On Solana: the limit is held to the transaction that is signed (2026-12-25)
 
@@ -56,6 +77,27 @@ economy, 265,000 at standard, 1,265,000 at fast. Measurements and the design: [d
 What a batch really paid is in its trace (`fees`: approvals, failed tries, the gas refill and forwards included, against what was bought), once
 its buys confirmed; nothing is shown while a fee that was paid has no known value.
 
+### The coin a batch pays its fees with (2026-12-25)
+
+A buy starts only while the wallet holds a quarter of its gas reserve (`executor.clampToBalance`), and on Ethereum a transaction must
+find 1.2 times its gas at twice the base fee plus the tip when it is signed, about 2.4 times what it pays (`ChainDriver.signingRoom`).
+So a batch counts its coin before it plans (`scheduler.coinFor`, `fitCoin`, `fee-coin.ts`):
+
+- **The refill** (a swap of part of the batch's largest coin, `gasTopUp`) is planned when the wallet is below its reserve, as before, and
+  now also when it holds less than `reserve / 4 + the fees of the batch's buys + the signing room`: then only for that difference. Its
+  limits are unchanged and never raised: at most `reserve × refillMultiple`, at most 15% of that coin, its own fee inside the batch's
+  fee limit, never for a batch that buys nothing. It is sized again when fewer legs fit than it was asked for.
+- **No more legs than the coin pays for.** Where the refill is capped, off, or not affordable, the batch buys the legs the coin (with
+  the refill) pays for; the others stay owed or kept like any leg over the fee budget. Nothing is refused half way, the strategy is
+  not paused and the owner is not told to send coin. A wallet below the floor for a buy that cannot refill itself is still told so.
+- **Shared wallets.** Refills planned and not yet over count as coin coming, and the fees of buys not yet over as coin spent
+  (`coinInFlight`), so two strategies on one wallet never both plan the same refill.
+- When one buy cannot be signed with what the refill's ceiling allows (a base fee above about 4 gwei at the default reserve of
+  0.0005 ETH and a ceiling of 3 reserves), the pot waits and says how much coin a buy must find. The reserve is the owner's setting.
+
+Before: a wallet at its reserve got no refill, and a batch of 20 to 50 legs ran dry (in the test, 16 of 20 bought, 4 refused, a
+10-minute pause and a warning to send coin). Numbers: [design/evm-cheaper-buys.md](design/evm-cheaper-buys.md), D1 and D2.
+
 Not fees, and kept apart:
 
 - **Account deposits** (Solana token-account rent): refundable, paid in SOL, sized against the wallet's coin and the trade's USD caps
@@ -64,6 +106,17 @@ Not fees, and kept apart:
   recipient's: the legs that fit the wallet's coin and the gas refill count both. Beyond its fee a swap may take the rent of two accounts and 100,000 lamports, no more (`spendProof`). Rent paid for a recipient's account belongs to that account's owner: it is not promised back.
 - **Price impact, spread, slippage**: in the quote's `amountOut` and checked by `maxPriceImpactBps` and the route's minimum; never added
   to the fee again.
+
+### When Ethereum's fee is high: an advice, not a wait (2026-12-25)
+
+The engine keeps the base fee of Ethereum that its driver read last, one sample per 10 minutes, 7 days of them at most (1008;
+`engine/gas-history.ts`, setting `gasHistory:ethereum`). No request is made for it: a stretch in which nothing asked the driver
+for a fee has no samples. With a day of samples or more, readiness (`gasAdvice`, and the agent tool's `gas_advice` line) says when
+the fee is in the dearest quarter of its last 7 days, with the fee now and the median, and, when the samples show that 13:00 to
+18:00 UTC was at least 1.5 times as dear as the other hours, suggests a calendar schedule with run times outside them. Measured:
+median 0.24 gwei in those hours against 0.08 in the others over 7 days (block headers to 2026-12-24,
+`test/fixtures/gas/ethereum-base-fee-2026-12-24.json`). No batch waits for a fee: that is the owner's decision
+([design/evm-cheaper-buys.md](design/evm-cheaper-buys.md), 4.4 step 3).
 
 ## Fee limit: per buy or per batch
 

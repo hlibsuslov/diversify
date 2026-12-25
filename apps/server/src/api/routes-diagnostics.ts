@@ -14,6 +14,7 @@ import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { strategyReadiness, waitingGroups, withoutFeeCoin } from "../engine/asset-readiness.ts";
 import { missingFeeCoin } from "../engine/fee-coin.ts";
+import { gasAdvice } from "../engine/gas-history.ts";
 import { laneViews } from "../engine/lanes.ts";
 import type { BatchPlan } from "../engine/scheduler.ts";
 import { redactSecrets } from "../lib/redact.ts";
@@ -28,6 +29,13 @@ import { HttpError, requireOwner, type ZodApi } from "./request.ts";
  * `primaryPlan` is the plan of the strategy's own chain's lane, when the caller has it already.
  */
 export async function readinessOf(app: App, s: StrategyRow, primaryPlan?: BatchPlan | string): Promise<StrategyReadiness> {
+  const read = await lanesReadiness(app, s, primaryPlan);
+  const views = laneViews(app.store, s);
+  const advice = gasAdvice(app.store, views.length ? views.map((v) => v.chain) : [s.chain], s.schedule.mode === "calendar");
+  return advice.length ? { ...read, gasAdvice: advice } : read;
+}
+
+async function lanesReadiness(app: App, s: StrategyRow, primaryPlan?: BatchPlan | string): Promise<StrategyReadiness> {
   const coverage = app.catalog.references.coverage();
   const one = async (v: StrategyRow, plan?: BatchPlan | string) => {
     const read = strategyReadiness(

@@ -5,6 +5,8 @@ import { KYBER_NATIVE } from "./kyber-api.ts";
 /**
  * The guard for the swap transaction KyberSwap's /route/build returns. Its calldata is not trusted: before anything is signed it is decoded and
  * has to be exactly the router's `swap` of the wallet's own input into the wallet's own output, with no fee, no permit and no other receiver.
+ * The one receiver is the wallet, or, for a buy delivered directly, the recipient chosen for that buy (`intent.recipient`): exactly that
+ * address, which the engine holds against the address book before it signs (2026-12-25).
  *
  * Pinned (read 2026-12-18):
  *  - the router, MetaAggregationRouterV2, the same address on Ethereum and BNB Chain. It is the `routerAddress` that
@@ -16,8 +18,8 @@ import { KYBER_NATIVE } from "./kyber-api.ts";
  *    it (`swap`, unlike `swapGeneric`, does not read that list), so the pin rests on what the API answered, not on a published source. A new
  *    executor from Kyber is refused until it is looked at and added here.
  *
- * What the router itself enforces for `swap` (same source): the wallet's balance of the output token rises by at least `minReturnAmount` (the
- * check is at `dstReceiver`), the input sent to `srcReceivers` is at most `amount`, `msg.value` is `amount` for the native coin and 0 otherwise
+ * What the router itself enforces for `swap` (same source): the balance of the output token at `dstReceiver` rises by at least
+ * `minReturnAmount` (so a token that takes a fee on transfer cannot deliver less unseen, at the wallet or at a recipient), the input sent to `srcReceivers` is at most `amount`, `msg.value` is `amount` for the native coin and 0 otherwise
  * unless the REQUIRES_EXTRA_ETH flag is set. The guard repeats those and adds what the router does not: whom the input goes to and that the
  * floor is the one our own quote asks for.
  *
@@ -72,6 +74,8 @@ export interface KyberSwapIntent {
   amountIn: bigint;
   /** The least the wallet must receive: our own floor, from the quote and the strategy's slippage. */
   minOut: bigint;
+  /** Who the swap pays, for a buy delivered directly: the address chosen for it. Absent: the wallet. */
+  recipient?: Address;
 }
 
 export interface KyberSwapTx {
@@ -82,6 +86,11 @@ export interface KyberSwapTx {
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** The swap's one receiver is the wallet, or exactly the recipient chosen for the buy. */
+function assertPayee(dstReceiver: string, intent: KyberSwapIntent): void {
+  if (same(dstReceiver, intent.recipient ?? intent.wallet)) return;
+  throw new KyberGuardError("wrong_recipient", `The swap pays someone other than the ${intent.recipient ? "recipient chosen for this buy" : "wallet"}`);
+}
 
 function decodeSwap(data: Hex) {
   try {
@@ -97,10 +106,10 @@ function decodeSwap(data: Hex) {
 }
 
 /**
- * Throws KyberGuardError unless `tx` is the router's swap of exactly `intent.amountIn` that leaves at least `intent.minOut` with the wallet and
- * nothing with anyone else. Returns the least the transaction guarantees the wallet.
+ * Throws KyberGuardError unless `tx` is the router's swap of exactly `intent.amountIn` that leaves at least `intent.minOut` with the wallet
+ * (or the buy's recipient) and nothing with anyone else. Returns the least the transaction guarantees, and whom it pays, read from its bytes.
  */
-export function assertSafeKyberSwap(tx: KyberSwapTx, intent: KyberSwapIntent): { guaranteedOut: bigint; executor: Address } {
+export function assertSafeKyberSwap(tx: KyberSwapTx, intent: KyberSwapIntent): { guaranteedOut: bigint; executor: Address; recipient: Address } {
   const router = KYBER_ROUTER[intent.chainId];
   const executors = KYBER_EXECUTORS[intent.chainId];
   if (!router || !executors) throw new KyberGuardError("no_router", `No KyberSwap router is pinned for chain ${intent.chainId}`);
@@ -137,10 +146,30 @@ export function assertSafeKyberSwap(tx: KyberSwapTx, intent: KyberSwapIntent): {
     throw new KyberGuardError("src_receivers", "The input is not sent, all of it, to the executor alone");
   }
   if (desc.feeReceivers.length !== 0 || desc.feeAmounts.length !== 0) throw new KyberGuardError("fee", "The swap takes a fee");
-  if (!same(desc.dstReceiver, intent.wallet)) throw new KyberGuardError("wrong_recipient", "The swap pays someone other than the wallet");
+  assertPayee(desc.dstReceiver, intent);
   if (desc.permit !== "0x") throw new KyberGuardError("permit", "The swap carries a permit");
   if (!ALLOWED_FLAGS.includes(desc.flags)) throw new KyberGuardError("flags", `The swap sets flags ${desc.flags}, which the guard does not allow`);
   if (desc.minReturnAmount <= 0n || desc.minReturnAmount + FLOOR_ROUNDING < intent.minOut)
     throw new KyberGuardError("floor", `The swap guarantees ${desc.minReturnAmount}, below the approved minimum ${intent.minOut}`);
-  return { guaranteedOut: desc.minReturnAmount, executor: getAddress(callTarget) };
+  return { guaranteedOut: desc.minReturnAmount, executor: getAddress(callTarget), recipient: getAddress(desc.dstReceiver) };
+}
+
+/** Whether the swap in `tx` pays `wallet` itself (false also for bytes that are no swap: the guard says why). */
+export function kyberPaysWallet(tx: KyberSwapTx, wallet: string): boolean {
+  try {
+    return same(decodeSwap(tx.data as Hex).desc.dstReceiver, wallet);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The last look, on the bytes that are about to be signed: a call of the pinned router is a `swap` that pays `payee` (the recipient the
+ * transaction was built for, or the signer) and nobody else. The whole guard ran when it was built; this ties the signature to it.
+ */
+export function assertKyberPays(chainId: number, to: string, data: Hex, payee: string): void {
+  const router = KYBER_ROUTER[chainId];
+  if (!router || !same(to, router)) return;
+  const paid = decodeSwap(data).desc.dstReceiver;
+  if (!same(paid, payee)) throw new KyberGuardError("wrong_recipient", `The swap pays ${paid}, not the recipient it was built for`);
 }
