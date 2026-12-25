@@ -150,7 +150,7 @@ export interface WorldOptions extends BasketShape {
   start?: string;
 }
 
-/** The basket's items, at most `cap` of them when the API has to take it (the rest is written below the validation). */
+/** The basket's items, dealt to the chains by the mix; every basket is saved through the API, as an owner's is. */
 export function basketItems(shape: BasketShape): (BasketItem & { chain: Chain3 })[] {
   const mix = shape.mix ?? { solana: 5, bsc: 3, ethereum: 2 };
   // Dealt in turns of ten, so every chain has light and heavy tokens of a skewed basket alike.
@@ -262,18 +262,13 @@ export async function world(o: WorldOptions): Promise<World> {
   await withSeed(rig);
   const home = await deriveWallet(rig, "solana");
   const input = items.map((i) => (i.chain === "solana" ? { token: i.token, weightBps: i.weightBps } : i));
-  // The API takes 20 items (packages/shared/src/api.ts, BasketInput). A larger basket is saved through it with one token per chain,
-  // so the lanes and their wallets are made as for any basket, and then written below the validation.
-  const viaApi = items.length <= 20;
-  const seedItems = CHAINS3.map((c) => input[items.findIndex((i) => i.chain === c)]!).map((i, n) => ({ ...i, weightBps: n === 0 ? 3_334 : 3_333 }));
-  const basket = await makeBasket(rig, "solana", viaApi ? input : seedItems);
+  const basket = await makeBasket(rig, "solana", input);
   const strategy = await makeStrategy(rig, home.id, basket.id, {
     maxAssetsPerBuy: "auto",
     schedule: o.schedule,
     laneTransfers: o.moves,
     ...o.over,
   });
-  if (!viaApi) store.saveBasket(basket.id, { name: "Wide", chain: "solana", description: "", sector: "", items: input });
 
   const impactBps: Record<Chain3, number> = { solana: 5, bsc: 5, ethereum: 5 };
   const down = new Set<Chain3>();

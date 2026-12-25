@@ -161,7 +161,7 @@ describe("5. a basket of up to 60 tokens (MAX_BASKET_ITEMS)", () => {
     expect((await save(MAX_BASKET_ITEMS)).status).toBe(200);
   });
 
-  it("60 tokens over three chains, stored below the API: $200 buys all 60 in 62 transactions, and the planner's work stays small", async () => {
+  it("60 tokens over three chains, saved through the API: $200 buys all 60 in 62 transactions, and the planner's work stays small", async () => {
     w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
     w.deposit("solana", "USDC", 200);
     await w.settle();
