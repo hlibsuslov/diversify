@@ -513,6 +513,11 @@ export interface SwapQuote {
   gasEstimate: bigint | null;
   /** EVM: the gas behind it, where the quote tells it. */
   swapGas?: bigint;
+  /**
+   * What the wallet pays in network fees for this swap, native base units, where the quote knows it for certain: 0 for a fill its market
+   * maker pays for (Solana: a Jupiter order). Absent: a swap the wallet pays for, priced like any other.
+   */
+  networkFee?: bigint;
   /** Driver-specific data needed by buildSwap (path, fee tiers, Jupiter quoteResponse...). JSON-serialisable. */
   payload: unknown;
   /** Unix ms; buildSwap must refuse quotes older than the driver's limit. */
@@ -618,6 +623,11 @@ export interface SimulationResult {
   fee: bigint | null;
   /** EVM: the gas behind it. */
   gas?: bigint;
+  /**
+   * Solana: what this very transaction pays when it lands, from its own message (signatures and compute budget); 0 where another signer
+   * pays. Never an estimate: the fee limit is held to it before the signature.
+   */
+  exactFee?: bigint;
   /** Amount of the output asset received, if the simulation can tell. */
   amountOut: bigint | null;
   logs?: string[];

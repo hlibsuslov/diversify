@@ -47,7 +47,7 @@ describe("simulating an order", () => {
     clock();
     const { tx } = await prepared();
     const net = mockNetwork({ rpc: { simulateTransaction: () => balances() } });
-    expect(await driver().simulate(tx, A)).toEqual({ ok: true, error: null, fee: 0n, amountOut: 2_811_025n, logs: ["Program log: ok"] });
+    expect(await driver().simulate(tx, A)).toEqual({ ok: true, error: null, fee: 0n, exactFee: 0n, amountOut: 2_811_025n, logs: ["Program log: ok"] });
     expect(net.calls("simulateTransaction")[0]!.params[1]).toMatchObject({ sigVerify: false, replaceRecentBlockhash: true, encoding: "base64" });
   });
 

@@ -1,6 +1,6 @@
 # Solana: fewer and cheaper transactions per buy (research and design, 2026-12-24)
 
-Status: research and proposals. Nothing here is built and no source was changed. Nothing was signed or sent. Live figures were read
+Status: research and proposals; what was built since is marked **Built** under its proposal. Nothing was signed or sent. Live figures were read
 on 2026-12-24 between 23:41 and 23:50 UTC from `api.mainnet-beta.solana.com` (Agave 4.5.1, epoch 1124), `lite-api.jup.ag` and
 CoinGecko, for a public exchange address as the payer; they are single readings of one calm evening. Scripts, raw answers and the two
 tests: `/tmp/claude-0/s/593130167853/scratchpad/solana-fees/` (session scratch: copy what is worth keeping).
@@ -208,6 +208,25 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
   $25); a property test that no signed swap's fee, with what earlier tries paid, exceeds the buy's allowance.
 - Files: `engine/executor.ts`, `engine/buy-checks.ts`, `engine/fees.ts`, `chains/solana/driver.ts`, `chains/types.ts`, `docs/FEES.md`.
 
+**Built (2026-12-25)**, with these differences:
+
+- The exact fee is its own field, `SimulationResult.exactFee`: the larger of the message's own figure and the node's
+  (`getFeeForMessage`), so it is never unknown and never zero for a transaction the wallet pays. EVM is untouched.
+- A swap over the limit is **built once more** after 15 s before the buy is given up: Jupiter's reading swings between two calls.
+- **A refused fee reaches the next plan.** It is kept on the buy (`params.builtFee`, `refused`), and for an hour every plan and check
+  of the strategy counts at least that fee × 1.25. Without it the plan, still on the estimate, would make the same buy again every
+  five minutes.
+- The remembered fees are **per strategy and fee level, not per output token** (`Store.seenSwapFees`, `engine/seen-fees.ts`). The
+  planner has one smallest buy for a batch; a figure per token needs the per-token planning that only EVM chains have (`legNeeds`).
+  A basket with one coin on a busy pool is therefore planned at that coin's fee, or at the estimate.
+- The dearest fee of the 6 hours counts whether it was paid or refused; three **paid** ones are needed before the plan goes below
+  the estimate. Order fills (fee 0) are not remembered.
+- The wallet's SOL budget (`fitRent`, the gas refill), previews of costs and placement still count the estimate.
+- Not done: holding the fee of direct delivery's account-opening transaction to the limit before it is signed. Its 5,000 lamports are
+  in no plan for `direct_or_defer`, so a check there would refuse the smallest buys every time; today the buy that follows is checked
+  with that fee as paid.
+- Tests: `test/solana/built-fee.test.ts` (the scratch test turned round), `test/built-fee-guard.test.ts`, `test/seen-fees.test.ts`.
+
 ### P2. A forward costs its share of the sweep
 
 - `estimateDeliveryFee(asset, level, { shared })`: Solana returns `ceil(fee of a sweep of `shared` tokens / shared)`, the sweep's own
@@ -217,6 +236,20 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
 - A token the simulation then sends alone pays 5,000 where 834 was planned: at most 4,166 lamports ($0.00025) over. Say so in
   `FEES.md`; with `feePolicy` portfolio the batch's allowance already covers it.
 - Files: `engine/fees.ts`, `engine/scheduler.ts`, `engine/executor.ts`, `chains/solana/driver.ts`, `docs/FEES.md`.
+
+**Not built (2026-12-25): the premise does not hold, and the fee limit would not either.**
+
+- A sweep's size is not known when a buy is planned or checked. Forwards are swept as they become ready: a forward waits 5 s for
+  company while buys of the batch still run (`SWEEP_WAIT_MS`, `wallet-work.ts:117`), then goes with what is there. With four buys in
+  flight a sweep of six is the exception; two or three is the rule, and one happens. "Planned at 834, paid 5,000" is then not the
+  rare case this proposal names it.
+- The forward is its own execution and is not held to the buy's limit: once the buy is made the token has to be sent, whatever the
+  send costs. A buy checked with a send of 834 lamports whose send then costs 2,500 or 5,000 paid more than `maxFeePct` of itself: for
+  the smallest buy this proposal lets through (5,839 lamports of fees planned) up to 10,005, 71% over its allowance. No other check
+  of the engine is optimistic in that way; `FEES.md` says a buy pays at most `maxFeePct` of itself.
+- What would make it sound, each an owner's decision: sweeps that wait for all forwards of a batch (later delivery, a known share);
+  or a forward that waits for company while sending alone would put its buy over the limit (tokens stay on the strategy's wallet
+  longer). With `feePolicy` portfolio the same holds for the batch as a whole.
 
 ### P3. The recipient's rent is planned, and its accounts are opened together
 
@@ -232,6 +265,17 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
 - Files: `engine/scheduler.ts`, `engine/costs.ts`, `engine/wallet-work.ts`, `engine/executor.ts`, `chains/solana/driver.ts`,
   `chains/solana/swap-guard.ts`.
 
+**Built (2026-12-25): the first bullet, in the plan.** `accountRent` and `fitRent` ask about the wallet's own account and, for a
+strategy that sends what it buys on, the recipient's (`Scheduler.rentPayees`); a token's rent is the sum, so the legs that fit and
+the gas refill count both. A first batch no longer buys tokens whose forwards then wait for SOL: the tokens the coin can't open
+both accounts for stay owed, as before for the wallet's own.
+
+- Not built: the preview showing the two sums apart (the plan's `rent` is one figure; the split is a contract change of the batch
+  plan and the panel).
+- **Not built: the second bullet** (the recipient's accounts opened in one transaction). It needs a new guard that decodes a list
+  of account creations field by field, a preparation step shared by the legs of a batch (ADR 0015's claims and retries for a group)
+  and a measured count of creations a transaction holds. It is a change of its own with its own review, not the tail of this one.
+
 ### P4. A maker-paid fill is counted at no fee
 
 - `SwapQuote.networkFee?: bigint`: the order venue sets `0n` (`order-venue.ts:199`); Metis leaves it unset.
@@ -240,6 +284,18 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
 - `guardFees` uses a quote's `networkFee` as the swap part. The planner plans a paid swap, except for a token whose last three buys
   were fills: the forward's fee only.
 - Files: `chains/types.ts`, `chains/solana/order-venue.ts`, `chains/solana/driver.ts`, `engine/executor.ts`, `engine/fees.ts`.
+
+**Built (2026-12-25)**, except the planner's part:
+
+- `SwapQuote.networkFee` is `0n` on an order's quote. The check before the build counts it as the swap's fee; the check before the
+  signature counts the transaction's own (`exactFee: 0n`, P1). The send that follows and what earlier tries paid still count.
+- Choosing between the pinned route and the order (`chooseNetOfFees`, `driver.ts`): with the caller's `outPerNative`, the pinned
+  route is counted less its 5,000-lamport signature and the order less nothing; the venue's margin is then asked of what is left.
+  The pinned route's priority fee is not counted (it is only known once the swap is built), so Metis is never made to look dearer
+  than it is. Without that price: by output alone, as before.
+- **Not built: planning a token "whose last three buys were fills" at no swap fee.** The plan has one fee for a batch, not one a
+  token (see P1), and a plan of no fee for a token that the next quote routes through Metis would make a buy the check then refuses.
+  A plan stays a paid swap; the fill only makes the check pass where the fee rose since.
 
 ### P5. The rent comes back
 
@@ -272,6 +328,20 @@ One setting, `DIVERSIFY_RECLAIM_RENT`, off by default like ADR 0015's.
 deposit, about 0.00075 SOL in December 2026". `chains.ts:78`: 0.01 SOL covers 13 new accounts. ADR 0015 and `DIRECT_DELIVERY.md` get
 a dated note. The web mock's constants follow. `accountSetupCost` should size a Token-2022 account from the mint's extensions once
 an xStock account has been read (NOT VERIFIED above).
+
+**Built (2026-12-25).** The rent figures were read again by the owner's coordinator on 2026-12-24 from `api.mainnet-beta.solana.com`:
+754,475 / 767,350 / 790,525 lamports for 165 / 170 / 179 bytes.
+
+- The allowance is `2 × rentOf(179) + 100,000` (1,681,050 lamports today), asked of the node only when more than the fee leaves the
+  wallet in the simulation (`SolanaDriver.spendProof`). A node that can't name the rent proves nothing: the simulation throws and
+  nothing is signed. The fee it counts is the message's own where the node gives none.
+- Texts: the error note `DVF-FND-002` and its Ukrainian text, the panel's reclaim dialog (en, uk), the MCP tool description,
+  `ARCHITECTURE.md`, a dated note in ADR 0015 and in `DIRECT_DELIVERY.md`, `chains.ts`, the driver's comments. The web mock's new
+  recipient account costs 754,475; the accounts its reclaim dialog lists keep 2,039,280, as accounts opened before September do.
+- Left as it is: `ORDER_RENT_ALLOWANCE_PER_ACCOUNT` (3,000,000 lamports for each account an order fill opens, `order-guard.ts`), a
+  ceiling whose comment now says so; making it follow the node is the same change again in `simulateOrder`. Sizing a Token-2022
+  account from the mint's extensions: not before an xStock account has been read. Test fixtures with 2,039,280 are recorded data.
+- Contracts: the MCP tool description and the error note changed (`pnpm contracts:update`).
 
 ### P7. Fixed low priority on busy routes (owner decides; measure first)
 

@@ -120,7 +120,7 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
     explorerAddress: "https://solscan.io/account/{}",
     explorerToken: "https://solscan.io/token/{}",
     defaultConfirmations: 1,
-    defaultGasReserve: "10000000", // 0.01 SOL: fees plus rent for a few new token accounts
+    defaultGasReserve: "10000000", // 0.01 SOL: fees plus rent for 13 new token accounts (754,475 lamports each, read 2026-12-24)
     slugs: { dexscreener: "solana", defillama: "solana", trustwallet: "solana", coingeckoPlatform: "solana", coingeckoCoin: "solana" },
   },
   sepolia: {

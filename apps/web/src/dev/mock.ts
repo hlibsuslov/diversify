@@ -962,7 +962,7 @@ function convertPlan(body: Json): ConvertPreview {
     return leg;
   });
   const fees = legs.reduce((sum, l) => sum + (l.feeUsd ?? 0), 0);
-  const rent = CHAINS[chain].kind === "solana" && target !== NATIVE && !same ? 2_039_280n : 0n;
+  const rent = CHAINS[chain].kind === "solana" && target !== NATIVE && !same ? 754_475n : 0n; // a 165-byte account, mainnet 2026-12-24
   const rentUsd = Math.round(toFloat(rent, CHAINS[chain].nativeDecimals) * (seed.NATIVE_PRICE[chain] ?? 0) * 100) / 100;
   const mode = db.settings.tradingMode;
   const expiresAt = new Date(Date.now() + MOCK_PLAN_TTL_MS).toISOString();
@@ -1129,6 +1129,7 @@ interface MockTokenAccount {
   /** Why the account itself can't be closed, whatever the strategies do. */
   block?: "withheld_fees";
 }
+// What accounts opened before 2026-09-03 hold; one opened since 2026-12-10 holds 754,475 (767,350 on Token-2022).
 const TOKEN_ACCOUNT_RENT = 2_039_280n;
 const TOKEN_ACCOUNT_RENT_2022 = 2_074_080n;
 /** The accounts per close transaction and what one costs, like the Solana driver. */

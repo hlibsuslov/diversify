@@ -287,7 +287,9 @@ SPL token, 10 USDC in, same quote on both sides.
 | Rent deposit on B's account (165 bytes) | 0 | 0 | 2,039,280 | 2,039,280 |
 | Rent on A's own output account, if A has none yet (kept by A, refundable) | 2,039,280 | 2,039,280 | 2,039,280 | 2,039,280 |
 
-A Token-2022 account for B is 170 bytes: 2,074,080. On mainnet the rent per byte was lowered: on 2026-12-10 the
+The deposit rows are the rent of before 2026-09-03. Read on 2026-12-24 (`getMinimumBalanceForRentExemption`, api.mainnet-beta.solana.com):
+754,475 lamports for 165 bytes, 767,350 for 170, 790,525 for 179.
+A Token-2022 account for B is 170 bytes: 2,074,080 then. On mainnet the rent per byte was lowered: on 2026-12-10 the
 rent sysvar read 2,575 lamports per byte, so a 165-byte token account cost 754,475 lamports and an empty system account
 329,600. The fee lines above do not change; only the deposit rows shrink. The engine always asks the RPC
 (`getMinimumBalanceForRentExemption`) for the size it is about to create. Direct delivery removes the second transaction only when B's account

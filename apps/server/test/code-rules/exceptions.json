@@ -90,7 +90,7 @@
     "apps/server/src/chains/solana/driver.ts readonly transport = (async (config: Parameters<RpcTransport>[0]) => {": 55,
     "apps/server/src/chains/solana/driver.ts return this.endpoints.map((e, i) => {": 30,
     "apps/server/src/chains/solana/driver.ts scan": 40,
-    "apps/server/src/chains/solana/driver.ts simulate": 34,
+    "apps/server/src/chains/solana/driver.ts simulate": 31,
     "apps/server/src/chains/solana/order-guard.ts assertSafeOrderTransaction": 131,
     "apps/server/src/chains/solana/order-venue.ts quote": 30,
     "apps/server/src/chains/solana/swap-guard.ts assertSafeCloseAccountsTx": 29,

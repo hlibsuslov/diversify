@@ -9,9 +9,9 @@ executor lets through unless fees rose since.
 
 | Part | Where it comes from |
 |---|---|
-| swap | `estimateSwapFee(level)`. Solana: a real Jupiter `/swap` build at the level's priority (base fee per signature plus priority), cached 30 s, a stale value for up to 30 min when Jupiter is slow, never a guess. EVM: typical swap gas × the current gas price; more when the quote, or the simulation of the built swap, says the swap uses more. Less never lowers it. |
+| swap | `estimateSwapFee(level)`. Solana: a real Jupiter `/swap` build at the level's priority (base fee per signature plus priority), cached 30 s, a stale value for up to 30 min when Jupiter is slow, never a guess; less where the strategy's own swaps paid less, see below. EVM: typical swap gas × the current gas price; more when the quote, or the simulation of the built swap, says the swap uses more. Less never lowers it. |
 | approval | EVM only, for a token-paid swap (exact-amount approvals; two while the Uniswap API venue is on: Permit2 and the router). Solana has none. Once per router in a batch, see below. |
-| delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units). EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
+| delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units); a whole signature also when `DIVERSIFY_SWEEP` then shares one between several sends, because how many is only known when they go. EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
 
 `plannedTransfers(destination)`: a forward pays one send; a direct buy whose policy may fall back to forwarding is counted with it;
 direct-or-defer never sends; hold never sends.
@@ -25,13 +25,43 @@ route counts for 6 hours and up to 4 typical swaps in a plan. This only makes a 
 itself, and counts an approval exactly when the buy sends one. Not for shared fee budgets and vaults. Numbers and what is left:
 [design/evm-small-buys.md](design/evm-small-buys.md).
 
+### On Solana: the limit is held to the transaction that is signed (2026-12-25)
+
+The estimate is read on the SOL to USDC route for a typical 100,000 compute units. The swap Jupiter builds is priced for its own route
+and its own limit, up to the level's cap, so the two differ: on 2026-12-24 the estimate was 6,347 lamports where stock swaps paid 5,005
+and 5,023, and a long route on a busy market may pay 215,000 at `standard` where the estimate says 7,000.
+
+- **The check before the signature.** A Solana transaction names its whole fee (signatures and compute budget). After the simulation
+  and before the key is used, a buy's swap is checked again with that fee in place of the estimate (`Executor.guardBuiltFee`,
+  `SimulationResult.exactFee`), with the sends it still plans and what its earlier tries paid, against `maxFeePct` or its share of a
+  shared budget. A fill its market maker pays for counts 0. Over the limit, the swap is built once more 15 s later (Jupiter's reading
+  swings between two calls); over it again, nothing is signed and the buy goes back to the pot (`fee_limit`).
+- **What a refusal teaches.** The fee that refused a buy is kept on it. For an hour the strategy's plans and checks count at least
+  that fee and a quarter more, so the same buy is not planned again at once. After the hour the plan is back at the estimate, and one
+  build tells whether the route is still that dear.
+- **A plan made of fees that were paid.** Once three buys of the strategy confirmed within 6 hours, the plan and the check before a
+  build count the dearest swap fee the strategy saw in those 6 hours and a quarter more, where that is below the estimate
+  (`plannedSwapFee`, `engine/seen-fees.ts`). One dear swap among them brings the estimate back. The estimate is still asked for every
+  time: no estimate, no plan.
+- **A fill its market maker pays for costs the wallet no network fee** (a Jupiter order, `SwapQuote.networkFee` 0): both checks count
+  the swap at 0, the send that follows and earlier tries still count. Where the caller prices the coin in the output, the order and
+  the pinned route are compared by what they leave after fees: the pinned route less its 5,000-lamport signature. Plans still count
+  a paid swap for every token.
+- The plan is one number for a strategy, not one per token: a basket with one coin on a busy pool is planned at that coin's fee. The
+  wallet's SOL budget (account rent, the gas refill) still counts the estimate, which is the higher of the two.
+
+Before, the limit was checked against the estimate only. Bounds of what a buy could pay over its limit then: 27,500 lamports at
+economy, 265,000 at standard, 1,265,000 at fast. Measurements and the design: [design/solana-cheaper-buys.md](design/solana-cheaper-buys.md).
+
 What a batch really paid is in its trace (`fees`: approvals, failed tries, the gas refill and forwards included, against what was bought), once
 its buys confirmed; nothing is shown while a fee that was paid has no known value.
 
 Not fees, and kept apart:
 
 - **Account deposits** (Solana token-account rent): refundable, paid in SOL, sized against the wallet's coin and the trade's USD caps
-  (`accountSetupCost`, `rentNative`). Rent paid for a recipient's account belongs to that account's owner: it is not promised back.
+  (`accountSetupCost`, `rentNative`). Always asked of the node: 754,475 lamports for a 165-byte account on 2026-12-24 (2,039,280 until
+  2026-09-03). A strategy that sends what it buys on is planned with two deposits a new token, its wallet's account and the
+  recipient's: the legs that fit the wallet's coin and the gas refill count both. Beyond its fee a swap may take the rent of two accounts and 100,000 lamports, no more (`spendProof`). Rent paid for a recipient's account belongs to that account's owner: it is not promised back.
 - **Price impact, spread, slippage**: in the quote's `amountOut` and checked by `maxPriceImpactBps` and the route's minimum; never added
   to the fee again.
 

@@ -2906,7 +2906,7 @@ export const en = {
     reclaim: {
       menu: "Reclaim account deposits",
       title: "Reclaim account deposits from {label}",
-      desc: "Each token account holds a deposit of about 0.002 SOL. Closing the empty ones returns the deposit to this wallet, and only to this wallet.",
+      desc: "Each token account holds a deposit of 0.00075 SOL or more. Closing the empty ones returns the deposit to this wallet, and only to this wallet.",
       loading: "Reading the token accounts",
       unavailable: "Token accounts unavailable",
       none: "No empty token account can be closed right now.",
