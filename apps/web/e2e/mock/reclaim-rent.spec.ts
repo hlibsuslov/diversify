@@ -31,3 +31,15 @@ test("automatic reclaim of Solana account deposits: off by default, on only afte
     await expect(toggle).not.toBeChecked();
   });
 });
+
+test("the settings search finds the automatic reclaim by other words and opens it on Mode & limits", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: t("settings.shell.search.placeholder") }).click();
+  const search = page.getByRole("dialog", { name: t("settings.shell.search.placeholder") });
+  await search.getByRole("combobox").fill("rent");
+  await expect(search.getByRole("option")).toHaveCount(1);
+  await expect(search.getByRole("option")).toContainText(t("settings.rent.title"));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/settings\/trading#rent$/);
+  await expect(page.getByRole("region", { name: t("settings.rent.title") }).getByRole("switch", { name: t("settings.rent.label") })).toBeVisible();
+});
