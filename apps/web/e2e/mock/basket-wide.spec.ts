@@ -4,14 +4,15 @@ import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
 // A full basket (?mock=baskets,wide: 60 tokens over Solana, BNB Smart Chain and Ethereum) in the editor: the list is long, the
-// total stays in sight, nothing more can be added, and a row taken out leaves a basket that still adds up and saves.
+// total and the toolbar stay in sight, nothing more can be added, and a row taken out leaves a basket that still adds up and saves.
 
 test("a full basket is edited: 60 rows, the total at 100%, no room, and one fewer saves", async ({ page }) => {
   await page.goto("/strategies/baskets?mock=baskets,wide");
   const name = `Wide · ${MAX_BASKET_ITEMS}`;
   await page.getByRole("button", { name: t("baskets.card.edit", { name }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  const total = dialog.getByText(t("baskets.dialog.total", { pct: "100.00%" }));
+  const rail = dialog.getByRole("complementary", { name: t("baskets.editor.summaryLabel") });
+  const total = rail.getByText(`${t("baskets.editor.total")} 100%`);
   const add = dialog.getByRole("button", { name: t("baskets.dialog.addToken") });
 
   await test.step("every row is listed and the basket says it is full", async () => {
@@ -24,9 +25,13 @@ test("a full basket is edited: 60 rows, the total at 100%, no room, and one fewe
     await expect(dialog.getByText(t("baskets.dialog.keylessSlow", { count: MAX_BASKET_ITEMS / 2, seconds: 53 }))).toBeVisible();
   });
 
-  await test.step("the total stays in sight at the end of the list", async () => {
-    await add.scrollIntoViewIfNeeded();
+  await test.step("the total and the ways to add stay in sight at the end of the list", async () => {
+    const last = dialog.getByLabel(t("baskets.dialog.rowWeightPercent", { n: MAX_BASKET_ITEMS }), { exact: true });
+    await expect(last).not.toBeInViewport();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
     await expect(total).toBeInViewport();
+    await expect(add).toBeInViewport();
   });
 
   await test.step("a row taken out makes room, and the rest still add up", async () => {

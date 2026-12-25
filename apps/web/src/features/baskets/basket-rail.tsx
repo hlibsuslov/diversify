@@ -24,7 +24,7 @@ function RailTotal({ editor }: { editor: BasketEditor }) {
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <p className="flex items-center gap-2" aria-live="polite" data-testid="basket-total">
-          <span className="text-xs text-muted-foreground">{t("baskets.editor.total")}</span>
+          <span className="text-xs text-muted-foreground">{t("baskets.editor.total")}</span>{" "}
           <b className={cn("text-2xl leading-8 font-semibold tracking-tight tabular-nums", rows.length === 0 && "text-muted-foreground")}>
             {shareText(summary.total)}
           </b>
@@ -109,7 +109,7 @@ function RailBatch({ editor, costs }: { editor: BasketEditor; costs: ChainCosts 
   );
 }
 
-/** The description's field, opened in place: the caret goes where the typing is; leaving it or Escape folds it again. */
+/** The description's field, opened in place: the caret goes where the typing is; leaving it folds it again. */
 function DescriptionField({ editor, onDone }: { editor: BasketEditor; onDone: () => void }) {
   const t = useT();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -127,12 +127,6 @@ function DescriptionField({ editor, onDone }: { editor: BasketEditor; onDone: ()
         maxLength={300}
         onChange={(e) => editor.patch({ description: e.target.value })}
         onBlur={onDone}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          // The first Escape folds the field; the window's own comes second.
-          e.stopPropagation();
-          onDone();
-        }}
         placeholder={t("baskets.dialog.optional")}
         className="max-h-40 min-h-16 bg-popover"
       />
