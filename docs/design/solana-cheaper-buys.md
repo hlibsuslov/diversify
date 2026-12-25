@@ -265,6 +265,17 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
 - Files: `engine/scheduler.ts`, `engine/costs.ts`, `engine/wallet-work.ts`, `engine/executor.ts`, `chains/solana/driver.ts`,
   `chains/solana/swap-guard.ts`.
 
+**Built (2026-12-25): the first bullet, in the plan.** `accountRent` and `fitRent` ask about the wallet's own account and, for a
+strategy that sends what it buys on, the recipient's (`Scheduler.rentPayees`); a token's rent is the sum, so the legs that fit and
+the gas refill count both. A first batch no longer buys tokens whose forwards then wait for SOL: the tokens the coin can't open
+both accounts for stay owed, as before for the wallet's own.
+
+- Not built: the preview showing the two sums apart (the plan's `rent` is one figure; the split is a contract change of the batch
+  plan and the panel).
+- **Not built: the second bullet** (the recipient's accounts opened in one transaction). It needs a new guard that decodes a list
+  of account creations field by field, a preparation step shared by the legs of a batch (ADR 0015's claims and retries for a group)
+  and a measured count of creations a transaction holds. It is a change of its own with its own review, not the tail of this one.
+
 ### P4. A maker-paid fill is counted at no fee
 
 - `SwapQuote.networkFee?: bigint`: the order venue sets `0n` (`order-venue.ts:199`); Metis leaves it unset.

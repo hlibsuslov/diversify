@@ -16,7 +16,7 @@ import {
 } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { FeeLevel } from "../chains/types.ts";
-import type { CreditRow, DepositRow, Store, StrategyRow } from "../db/store.ts";
+import type { CreditRow, DepositRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
@@ -45,7 +45,7 @@ import {
   type PlannedRoute,
 } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
-import { plannedTransfers } from "./delivery.ts";
+import { plannedTransfers, sameAddress } from "./delivery.ts";
 import { stockLegWaits, utcMinute } from "./market-hours.ts";
 import { stockWindow } from "./pricing-policy.ts";
 import { stockWaits } from "./stock-waits.ts";
@@ -1460,12 +1460,27 @@ export class BatchScheduler {
     const boughtFor = (l: Leg) => substitutes.get(l.token) ?? l.token;
     const buys = legs.filter((l) => l.token !== CASH);
     try {
-      const known = await driver.accountSetupCosts?.(wallet.address, buys.map(boughtFor));
-      for (const l of buys) out.set(l.token, known?.get(boughtFor(l)) ?? (await driver.accountSetupCost(wallet.address, boughtFor(l))));
+      for (const owner of this.rentPayees(s, wallet)) {
+        const known = await driver.accountSetupCosts?.(owner, buys.map(boughtFor));
+        for (const l of buys) {
+          const cost = known?.get(boughtFor(l)) ?? (await driver.accountSetupCost(owner, boughtFor(l)));
+          out.set(l.token, (out.get(l.token) ?? 0n) + cost);
+        }
+      }
     } catch (err) {
       return `Waiting for the RPC to tell which token accounts exist: ${errorMessage(err)}`;
     }
     return out;
+  }
+
+  /**
+   * Whose token accounts the wallet's coin opens for a bought token: its own, and the recipient's where the strategy sends what it buys
+   * on (a forward creates the account, direct delivery opens it before the swap). The recipient's deposit is spent like the wallet's
+   * own, so the legs that fit and the refill count both; it is the recipient's, and not promised back.
+   */
+  private rentPayees(s: StrategyRow, wallet: WalletRow): string[] {
+    const to = s.destination.mode === "forward" ? s.destination.address : null;
+    return to && !sameAddress(s.chain, to, wallet.address) ? [wallet.address, to] : [wallet.address];
   }
 
   /**
@@ -1502,7 +1517,9 @@ export class BatchScheduler {
       const buying = legs.filter((l) => !l.small);
       for (const l of buying) {
         if (l.token !== CASH && !rent.has(l.token)) {
-          rent.set(l.token, await driver.accountSetupCost!(wallet.address, substitutes.get(l.token) ?? l.token).catch(() => 0n));
+          let cost = 0n;
+          for (const owner of this.rentPayees(s, wallet)) cost += await driver.accountSetupCost!(owner, substitutes.get(l.token) ?? l.token).catch(() => 0n);
+          rent.set(l.token, cost);
         }
       }
       const budget = native + refillNative - reserve / 4n - BigInt(buying.length) * feePerLeg;

@@ -335,3 +335,40 @@ describe("a plan made of what swaps really paid", () => {
     expect(seen.builds.length).toBeGreaterThan(confirmed);
   });
 });
+
+describe("the rent of the recipient's token accounts (P3)", () => {
+  const TWO = [
+    { token: mBTC, weightBps: 5_000 },
+    { token: mETH, weightBps: 5_000 },
+  ];
+  // 0.4 coin an account; a wallet holds one coin, less a quarter of its reserve and the buys' fees.
+  const RENT = (E18 * 4n) / 10n;
+  afterEach(() => {
+    app.chains.mock.accountRent = 0n;
+  });
+
+  async function planned(w: Wallet, moreCoin: bigint, forward: boolean): Promise<ExecutionRow[]> {
+    fees(0.001, () => 0.001);
+    app.chains.mock.accountRent = RENT;
+    if (moreCoin > 0n) app.chains.mock.injectDeposit(w.address, NATIVE, moreCoin);
+    const to = `0x${"cd".repeat(19)}${String(++seq).padStart(2, "0")}`;
+    if (forward) expect((await call("POST", "/api/address-book", { chain: "mock", label: `Hold ${seq}`, address: to, password: PASSWORD })).status).toBe(200);
+    app.store.updateSettings({ gasTopUp: { ...app.store.getSettings().gasTopUp, enabled: false } });
+    await strategy(w, TWO, { maxAssetsPerBuy: 2, ...(forward ? { destination: { mode: "forward", address: to, delivery: "forward" } } : {}) });
+    return (await deposit(w, usd(20))).filter((e) => e.kind === "auto_buy");
+  }
+
+  it("a strategy that keeps what it buys opens one account a token: one coin opens both", async () => {
+    const w = await wallet();
+    expect(await planned(w, 0n, false)).toHaveLength(2);
+  });
+
+  it("a strategy that forwards opens two a token, its own and the recipient's: one coin opens them for one token, the other waits", async () => {
+    const w = await wallet();
+    const legs = await planned(w, 0n, true);
+    expect(new Set(legs.map((e) => e.assetOut)).size).toBe(1);
+    // With the coin for all four accounts both are bought.
+    const rich = await wallet();
+    expect(new Set((await planned(rich, E18, true)).map((e) => e.assetOut))).toEqual(new Set([mBTC, mETH]));
+  });
+});
