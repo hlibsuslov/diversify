@@ -128,7 +128,7 @@ export async function potShortfalls(
     const lane = lanes.find((l) => l.chain === o.toChain);
     const view = lane ? laneView(s, lane) : null;
     if (!view) continue;
-    const short = await potNeed(store, scheduler, view, o.simulated, o.usd, limitPct);
+    const short = await potNeed(scheduler, view, o.simulated, o.usd, limitPct);
     if (short) {
       for (const key of o.keys) out.set(key, short);
       continue;
@@ -136,7 +136,6 @@ export async function potShortfalls(
     const movable = movableOwed(o.parts, routes, limitPct);
     if (movable.length === o.keys.length) continue;
     const alone = await potNeed(
-      store,
       scheduler,
       view,
       o.simulated,
@@ -176,7 +175,6 @@ function owedByLane(store: Store, groups: Group[]): Map<string, LaneDebt> {
 
 /** What a lane's pot is short of with `owedUsd` more on its way, or null when it has what it needs. */
 async function potNeed(
-  store: Store,
   scheduler: Pick<BatchScheduler, "potUsd" | "shortOnArrival">,
   view: StrategyRow,
   simulated: boolean,
