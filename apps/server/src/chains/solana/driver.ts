@@ -375,6 +375,7 @@ const ParsedTokenAccount = z.object({
           isNative: z.boolean().optional(),
           tokenAmount: z.object({ amount: z.string() }),
           closeAuthority: z.string().nullish(),
+          delegate: z.string().nullish(),
           extensions: z.array(z.looseObject({ extension: z.string(), state: z.unknown().optional() })).optional(),
         }),
       }),
@@ -2399,6 +2400,7 @@ function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program
   const amount = BigInt(tokenAmount.amount);
   const isNative = entry.account.data.parsed.info.isNative === true;
   const closeAuthority = entry.account.data.parsed.info.closeAuthority ?? null;
+  const delegate = entry.account.data.parsed.info.delegate ?? null;
   // A withheld amount that can't be read counts as one: closing an account that holds transfer fees fails on chain.
   const fees = extensions.find((e) => e.extension === "transferFeeAmount");
   const withheld = fees === undefined ? null : WithheldFees.safeParse(fees.state);
@@ -2415,7 +2417,19 @@ function describeTokenAccount(entry: z.infer<typeof ParsedTokenAccount>, program
             ? "extension"
             : null;
   const rent = isNative ? lamports - amount : lamports;
-  return { account: entry.pubkey, mint, program, owner, amount, isNative, closeAuthority, rentLamports: rent > 0n ? rent : 0n, hasWithheldFees, block };
+  return {
+    account: entry.pubkey,
+    mint,
+    program,
+    owner,
+    amount,
+    isNative,
+    closeAuthority,
+    ...(delegate ? { delegate } : {}),
+    rentLamports: rent > 0n ? rent : 0n,
+    hasWithheldFees,
+    block,
+  };
 }
 
 function directIntent(direct: DirectPayload): DirectSwapIntent {

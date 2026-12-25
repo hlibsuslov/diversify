@@ -22,7 +22,8 @@ import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
 import { followRouteGas } from "./engine/lane-route-gas.ts";
 import { signedFreeOf } from "./engine/residuals.ts";
-import { Executor } from "./engine/executor.ts";
+import { DEFAULT_FEE_LEVEL, Executor } from "./engine/executor.ts";
+import { RentReclaimer } from "./engine/rent-reclaim.ts";
 import { DepositWatch } from "./engine/deposit-watch.ts";
 import type { Pulse } from "./engine/loop.ts";
 import { DepositMonitor } from "./engine/monitor.ts";
@@ -55,6 +56,8 @@ export interface App {
   /** Moves a strategy's money between its own chains by Relay under the owner's policy (engine/lane-funder.ts). */
   books: BooksWatch;
   laneFunder: LaneFunder;
+  /** Closes the wallets' own empty Solana token accounts while the owner's setting is on (ADR 0026). */
+  reclaimer: RentReclaimer;
   /** The Relay client the adapter and the funder share; a key saved in the panel is handed to it at once (engine/key-providers.ts). */
   relay: RelayClient;
   readiness: Readiness;
@@ -181,6 +184,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
   });
 
   const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
+  const reclaimer = new RentReclaimer({ store, chains, vault, bus, config, feeLevel: DEFAULT_FEE_LEVEL, onQueued: () => executor.wake() });
 
   const books = new BooksWatch({ store, chains, executor, bridge, bus, vault, cantSign, scans: () => monitor.scanHealth() });
 
@@ -200,6 +204,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bridge,
     bridgeAdapter,
     laneFunder,
+    reclaimer,
     books,
     relay,
     readiness,
@@ -283,6 +288,8 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
           bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
         }
       };
+      // Every wallet is read at most once a day (engine/rent-reclaim.ts); the hourly look only finds which one is due.
+      timers.push(setInterval(() => void reclaimer.tick(), 3600_000));
       maintain();
       timers.push(setInterval(maintain, 3600_000));
       // Check-on-view measures in any mode. The baskets' refresh is background work: an on-demand run (started now and then to

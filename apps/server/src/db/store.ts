@@ -6,6 +6,7 @@ import {
   CHAINS,
   DEFAULT_CROSS_CHAIN,
   DEFAULT_KEY_BUYS,
+  DEFAULT_RECLAIM_RENT,
   DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
   eventCategory,
@@ -103,6 +104,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     crossChain: { ...DEFAULT_CROSS_CHAIN },
     keySends: { ...DEFAULT_KEY_SENDS },
     keyBuys: { ...DEFAULT_KEY_BUYS },
+    reclaimRent: { ...DEFAULT_RECLAIM_RENT },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },

@@ -91,6 +91,8 @@ export async function closableNow(
   wallet: WalletRow,
   requested: readonly string[],
   exceptExecutionId: string,
+  /** A further reason to leave an account alone, in words (the engine's own close asks more than the owner's: engine/rent-reclaim.ts). */
+  keep?: (info: TokenAccountInfo) => string | null,
 ): Promise<ClosableNow> {
   const assessed = new Map(
     assessTokenAccounts(store, wallet, await driver.listTokenAccounts(wallet.address), exceptExecutionId).map((a) => [a.info.account, a]),
@@ -100,7 +102,11 @@ export async function closableNow(
     const a = assessed.get(account);
     if (!a) result.dropped.push({ account, why: "it is not one of this wallet's token accounts (any more)" });
     else if (!a.closable) result.dropped.push({ account, why: TOKEN_ACCOUNT_BLOCK_TEXT[a.reason] });
-    else result.closable.push(a.info);
+    else {
+      const why = keep?.(a.info) ?? null;
+      if (why === null) result.closable.push(a.info);
+      else result.dropped.push({ account, why });
+    }
   }
   return result;
 }
