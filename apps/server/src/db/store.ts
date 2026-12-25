@@ -918,12 +918,16 @@ export class Store {
   /**
    * Frees the open credits of a strategy that are owed to a lane outside `keep` (a chain it no longer buys on): the lane they sit on
    * spends them (the column keeps a RELEASED_LANE marker). Credits already in a transfer (or spent) are not touched. Returns how many changed.
+   * A deposit may have had its part for that lane freed before (the lane left and came back, or debts were netted, ADR 0028): the
+   * marker then carries the credit's own id, so the guard against crediting a part twice never stops a release.
    */
   releaseLaneReservations(strategyId: string, keep: ChainKey[]): number {
     const marks = keep.map(() => "?").join(", ");
     const res = this.db
       .prepare(
-        `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane
+        `UPDATE credits SET reserved_for_lane = '${RELEASED_LANE}' || reserved_for_lane || CASE WHEN EXISTS (
+           SELECT 1 FROM credits o WHERE o.deposit_id = credits.deposit_id AND o.strategy_id = credits.strategy_id
+             AND o.reserved_for_lane = '${RELEASED_LANE}' || credits.reserved_for_lane) THEN ':' || credits.id ELSE '' END
          WHERE strategy_id = ? AND batch_id IS NULL AND reserved_for_lane IS NOT NULL AND reserved_for_lane NOT LIKE '${RELEASED_LANE}%'
            AND reserved_for_lane != '${CASH}' AND reserved_for_lane NOT IN (${marks})`,
       )

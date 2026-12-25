@@ -489,8 +489,9 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   (Solana owes BNB Smart Chain, which owes Ethereum) the lane in the middle keeps its money and Solana's debt points at Ethereum.
   Every lane ends with the same total, no debt grows and two debts never become three. Nothing moves on a chain and nothing is
   signed, so it runs with the switches for moves off too (the strategy's own must be on, the emergency stop off); it is no approval
-  of a first transfer. The same coin first; USDT against USDC at face value only while both believed prices (ADR 0017) are at most
-  15 minutes old, within 0.25% of $1 and of each other, else not at all. Each lane keeps the coin it holds. Real and test money
+  of a first transfer. The same coin first; USDT against USDC at face value only while, for each coin, two sources (the believed pools' price
+  and DefiLlama) are at most 15 minutes old and within 0.25% of $1, no source of the last day says otherwise, and the coins are
+  within 0.25% of each other; else not at all. A debt is never cut in two, and only chains the baskets still have are netted. Each lane keeps the coin it holds. Real and test money
   apart, in whole millionths of a dollar with the rest still owed. A credit is split in two where the sums meet; one the books find
   by its origin (a refund, a withdrawal's change, a conversion's output, a key's funding) is freed whole or not at all and never
   pointed at another lane.

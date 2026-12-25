@@ -1,4 +1,15 @@
-import { nextNetting, pegHolds, PEG_BAND_PCT, PEG_MAX_AGE_MS, stepKey, type ChainKey, type LaneDebt, type PegPrice } from "@diversify/shared";
+import {
+  nextNetting,
+  pegHolds,
+  pegOf,
+  PEG_BAND_PCT,
+  PEG_MAX_AGE_MS,
+  PEG_VETO_AGE_MS,
+  stepKey,
+  type ChainKey,
+  type LaneDebt,
+  type PegPrice,
+} from "@diversify/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { netDebts, type PegReader } from "../../src/engine/lane-netting.ts";
 import { booksOf, directWorld, type DirectWorld } from "./direct-rig.ts";
@@ -54,7 +65,7 @@ describe("which debts cancel (pure)", () => {
     expect(nextNetting([debt("a", "solana", "solana", 5), debt("b", "solana", "bsc", 5)])).toBeNull();
   });
 
-  it("random books netted to the end: balances kept, no debt grows, never more debts, and none left that meet", () => {
+  it("random books netted to the end: balances kept, no debt grows, never more debts, none cut in two, no pair left", () => {
     const chains: ChainKey[] = ["solana", "bsc", "ethereum", "sepolia"];
     const r = rng(7);
     for (let run = 0; run < 400; run++) {
@@ -93,12 +104,16 @@ describe("which debts cancel (pure)", () => {
         expect(owes(debts, lane)).toBeLessThanOrEqual(owes(before, lane));
         expect(owed(debts, lane)).toBeLessThanOrEqual(owed(before, lane));
         if (!across) for (const coin of ["USDT", "USDC"]) expect(balance(debts, lane, coin)).toBe(balance(before, lane, coin));
-        // Netted to the end: across coins no lane both owes and is owed; in one coin, none does in that coin.
-        for (const coin of across ? [undefined] : ["USDT", "USDC"]) {
-          const mine = debts.filter((d) => !coin || d.coin === coin);
-          expect(owes(mine, lane) === 0n || owed(mine, lane) === 0n).toBe(true);
-        }
       }
+      // Netted to the end: no two lanes owe each other (in one coin, or in any while both coins are worth the same), and where a
+      // lane still owes and is owed, the debt owed to it is larger than what it owes on and has no debt to join.
+      for (const d of debts)
+        for (const e of debts) {
+          if (d === e || e.from !== d.to || (!across && d.coin !== e.coin)) continue;
+          expect(e.to).not.toBe(d.from);
+          expect(d.micros).toBeGreaterThan(e.micros);
+          expect(debts.some((x) => x.from === d.from && x.to === e.to && x.coin === d.coin)).toBe(false);
+        }
     }
   });
 });
@@ -122,6 +137,27 @@ describe("the peg band (pure)", () => {
     expect(pegHolds(p(1), undefined, now)).toBe(false);
     expect(pegHolds(p(Number.NaN), p(1), now)).toBe(false);
     expect(pegHolds(p(0), p(0), now)).toBe(false);
+  });
+});
+
+describe("a coin's peg by its sources (pure)", () => {
+  const now = 1_800_000_000_000;
+  const r = (source: string, usd: number, ageMs = 1_000) => ({ source, usd, readAt: now - ageMs });
+
+  it("needs two sources fresh and inside the band, and none of the last day outside it", () => {
+    expect(pegOf([r("pools", 0.9996), r("defillama", 1.0002)], now)).toEqual({ usd: 0.9996, readAt: now - 1_000 });
+    expect(pegOf([r("pools", 1), r("defillama", 0.999, 60_000)], now)).toEqual({ usd: 0.999, readAt: now - 60_000 });
+    expect(pegOf([], now)).toBeNull();
+    expect(pegOf([r("pools", 1)], now)).toBeNull();
+    // Twice the same source is one source; its newest reading speaks.
+    expect(pegOf([r("pools", 1), r("pools", 1, 5_000)], now)).toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", 1, PEG_MAX_AGE_MS + 1)], now)).toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", 0.997)], now)).toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", 1), r("coingecko", 0.95, 3_600_000)], now)).toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", 1), r("coingecko", 0.95, PEG_VETO_AGE_MS + 1)], now)).not.toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", 1), r("defillama", 0.95, 3_600_000)], now)).not.toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", Number.NaN)], now)).toBeNull();
+    expect(pegOf([r("pools", 1), r("defillama", 1, -1)], now)).toBeNull();
   });
 });
 

@@ -25,10 +25,16 @@ USDT against USDC was refused because it "would move value between lanes at a ra
    keeps its own, up to the smaller sum, and the third lane's debt is pointed at the second. Two lanes that owe each other are the
    same rule with the third lane being the second; a circle of three closes in two such steps. Each lane's balance of what it owes
    and is owed stays what it was, to the unit.
-2. **USDT cancels USDC at face value, only inside a band of 0.25%.** Both coins' believed market prices (ADR 0017), each on the chain
-   it sits on and read at most 15 minutes ago, must be within 0.25% of $1 and within 0.25% of each other. A price that is missing,
-   older or not believed means no netting across coins; the same coin is netted as before, without a price. Face value is what every
-   other sum of the books uses: a deposit is split by it.
+2. **USDT cancels USDC at face value, only inside a band of 0.25%, and only by two sources.** For each coin, on the chain it sits
+   on: at least two sources each read at most 15 minutes ago and each within 0.25% of $1 (the believed pools' price of ADR 0017, and
+   DefiLlama's price asked for the netting, by its own time and confidence), and no source heard in the last day outside the band
+   (CoinGecko's price of the asset and executable quotes, where stored, speak here too). The two coins' worst readings must also be
+   within 0.25% of each other. A believed price alone is not enough: it may rest on one pool (Ethereum's USDT on 2026-12-25: a pool
+   of $1,232, DexScreener `tokens/v1`), and "believed" means within 25% of a witness, which is no peg. A source that is missing, old
+   or unsure means no netting across coins; the same coin is netted as before, without a price. The sources' own noise can switch
+   it off for a round; a false "pegged" is what must not happen. Face value is what every other sum of the books uses: a deposit is
+   split by it. NOT VERIFIED: DefiLlama could not be reached from the build machine; its answer is parsed by the code that already
+   reads it for ADR 0017.
 3. **Why 0.25%.** It is just above what the price source itself wanders on a quiet day: six readings of the two coins on the three
    chains on 2026-12-25 (DexScreener, `tokens/v1`) lay between $0.9985 and $1.0004, 0.19% apart at most. It is half the default
    bridge fee limit (0.5%), so the netting never shifts more value between two lanes than one transfer of the same money may cost.
@@ -43,14 +49,21 @@ USDT against USDC was refused because it "would move value between lanes at a ra
    - It signs nothing and moves nothing. It needs none of the switches for moves and is no approval: a strategy's first live
      transfer still waits for the owner's approval of its exact quote (ADR 0005), whatever was netted before.
    - It never adds a debt: no lane owes more or is owed more than before, the debts are never more in number, and a debt that is
-     pointed at another lane stands for two that existed.
+     pointed at another lane stands for two that existed. A debt is pointed on whole, or into a debt its lane already has to the
+     same lane: never cut in two, since each half could be below the smallest sum a transfer carries and money that would have
+     moved would wait. Measured, the rule costs nothing (the tables of `docs/design/lanes-faster-cheaper.md` did not change).
+   - It nets only between chains the strategy's baskets have at that moment, read in the same transaction: what is owed to a chain
+     that left is freed where it sits by the funder, not pointed anywhere.
    - It leaves alone what is in a transfer or a proposal, in a batch, kept for a token or set aside as dust. Real and test money
      never meet. A strategy whose "Moves between chains" is off, or the emergency stop, means no netting.
    - A credit the books find by its origin (a refund, a withdrawal's change, a conversion's output, a key's funding) is given back
      whole or not at all, and is never pointed at another lane.
 7. **One database transaction per strategy**, read and written inside it. A restart in the middle leaves the books as they were; a
    second engine on the same database waits for the first and finds nothing left to net.
-8. **The owner is told.** Each netting is one line in the activity log, in the panel's languages: who kept what, and which debt
+8. **Freeing never fails on what netting left.** A deposit may come to have a part owed to a lane it once had freed; freeing it
+   again marks it with the credit's own id, so the owner's switch "Moves between chains" always turns off, and the funder frees
+   each strategy by itself.
+9. **The owner is told.** Each netting is one line in the activity log, in the panel's languages: who kept what, and which debt
    now goes where. A deposit's split shows the kept part as waiting to be bought where it landed and the rest as owed to the lane
    it is now meant for.
 

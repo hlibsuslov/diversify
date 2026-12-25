@@ -389,27 +389,28 @@ export class LaneFunder {
     } catch (err) {
       this.deps.bus.logThrottled("lanes.release", 60_000, "warn", "lanes.funder", `Releasing held deposits failed: ${errorMessage(err)}`);
     }
-    try {
-      // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
-      // the lane it sits on spends it. Like held deposits, whatever the switches say. So is what a strategy with its moves between chains
-      // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011).
-      for (const strategy of this.store.listStrategies()) {
-        if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
+    // Money owed to a chain a strategy no longer buys on (a refund that came back after its basket changed) is nobody's to move:
+    // the lane it sits on spends it. Like held deposits, whatever the switches say. So is what a strategy with its moves between chains
+    // off still owes (set aside by an older version, or given back by a withdrawal), a paused one's too (ADR 0011). Each strategy by
+    // itself: one whose books can't be freed doesn't keep the others' money set aside.
+    for (const strategy of this.store.listStrategies()) {
+      if (strategy.lifecycle !== "active" && (strategy.laneTransfers || strategy.lifecycle !== "paused")) continue;
+      try {
         const freed = strategy.laneTransfers ? releaseStrandedReservations(this.store, strategy) : endMoves(this.store, strategy.id);
         if (freed > 0)
           this.deps.bus.log("info", "lanes.freed", `${strategy.name}: money set aside for another chain is spent where it is`, {
             strategyId: strategy.id,
             credits: freed,
           });
+      } catch (err) {
+        this.deps.bus.logThrottled(
+          `lanes.stranded:${strategy.id}`,
+          60_000,
+          "warn",
+          "lanes.funder",
+          `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
+        );
       }
-    } catch (err) {
-      this.deps.bus.logThrottled(
-        "lanes.stranded",
-        60_000,
-        "warn",
-        "lanes.funder",
-        `Releasing money owed to a chain that left the basket failed: ${errorMessage(err)}`,
-      );
     }
     for (const { id } of this.store.listStrategies()) await this.steps.take(id, () => this.fundStrategy(id, out));
     return out;
