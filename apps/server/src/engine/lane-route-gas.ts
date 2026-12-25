@@ -5,19 +5,24 @@ import { originGas, type OriginGasDeps } from "./lane-gas.ts";
  * The network fees the lane route model is priced at (packages/shared/src/lane-routes.ts): the engine's own estimate of a send, an
  * approval and a deposit on each chain, as the funder reads it for a quote's check (lane-gas.ts, through the driver's fee cache).
  *
- * Nothing runs on a timer. A chain is read when routes are asked for and its last reading is older than GAS_READ_EVERY_MS, so a
- * strategy with nothing owed reads nothing. The model then counts the highest reading of the last GAS_HELD_MS:
+ * Nothing runs on a timer. A chain is read when routes are asked for and its last reading is older than GAS_READ_EVERY_MS (after a
+ * read that failed, its last try older than GAS_RETRY_MS), so a strategy with nothing owed reads nothing. Callers that ask while a read
+ * runs share it. A caller waits GAS_READ_WAIT_MS at most; an answer that comes later is kept for the next one.
+ *
+ * The model counts the highest reading of the last GAS_HELD_MS:
  * - a fall counts only once it has lasted that long, so a dip of a few blocks makes no sum "big enough" and asks nobody for a quote
  *   that the fee, back up, would refuse;
- * - a rise counts at once (the quote would be refused anyway) and is forgotten that long after it ends, read again or not: a sum that
- *   was told a figure is never held to a stale spike.
- * With no reading (the fee or the coin's price can't be read) the model falls back to its measured day, and the funder, which reads
- * the fee itself before it asks, waits without a quote.
+ * - a rise counts at once (the quote would be refused anyway) and is forgotten that long after it ends.
+ * When the chain can't be read, its last reading stands for GAS_LAST_USED_MS: an hour-old fee is a better guess than the measured
+ * day's. Past that, or with no reading at all, the model falls back to its measured day; the funder, which reads the fee itself before
+ * it asks, waits without a quote either way.
  */
 export const GAS_READ_EVERY_MS = 5 * 60_000;
+export const GAS_RETRY_MS = 30_000;
 export const GAS_HELD_MS = 15 * 60_000;
-/** A node that doesn't answer in this time is not waited for: the model keeps what it has. */
-const GAS_READ_WAIT_MS = 3_000;
+export const GAS_LAST_USED_MS = 60 * 60_000;
+/** A node that doesn't answer in this time is not waited for: the model keeps what it has, and takes the answer when it comes. */
+export const GAS_READ_WAIT_MS = 3_000;
 
 interface Reading {
   at: number;
@@ -28,8 +33,10 @@ interface Reading {
 interface Book {
   deps: OriginGasDeps;
   readings: Map<ChainKey, Reading[]>;
-  triedAt: Map<ChainKey, number>;
-  reading: Map<ChainKey, Promise<void>>;
+  /** When a chain may be read again: GAS_READ_EVERY_MS after a reading, GAS_RETRY_MS after a try without one. */
+  nextAt: Map<ChainKey, number>;
+  /** The read that runs now, and when it started. */
+  reading: Map<ChainKey, { since: number; done: Promise<void> }>;
 }
 
 /** Per chain registry (one per application): what was read through it. */
@@ -42,51 +49,70 @@ type Chains = { enabled(chain: ChainKey): boolean };
  * model stays at its measured day. Called again, it forgets what was read.
  */
 export function followRouteGas<P extends OriginGasDeps["prices"]>(chains: OriginGasDeps["chains"] & Chains, prices: P): P {
-  books.set(chains, { deps: { chains, prices }, readings: new Map(), triedAt: new Map(), reading: new Map() });
+  books.set(chains, { deps: { chains, prices }, readings: new Map(), nextAt: new Map(), reading: new Map() });
   return prices;
 }
 
+/** One read, however long the node takes: its reading is kept whenever it comes. */
 async function read(book: Book, chain: ChainKey, now: number): Promise<void> {
   const asset = laneCoinAddress(chain, "USDC") ?? laneCoinAddress(chain, "USDT");
   if (!asset) return;
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), GAS_READ_WAIT_MS);
-    timer.unref?.();
-  });
-  const gas = await Promise.race([originGas(book.deps, chain, asset), late]);
-  clearTimeout(timer);
+  const gas = await originGas(book.deps, chain, asset);
   if (!gas || !(gas.depositUsd > 0)) return;
-  const kept = (book.readings.get(chain) ?? []).filter((r) => now - r.at < GAS_HELD_MS);
-  book.readings.set(chain, [...kept, { at: now, sendUsd: gas.depositUsd, originUsd: gas.approvalUsd + gas.depositUsd }]);
+  // The last reading stays whatever its age: heldRouteGas decides how long it is used.
+  const kept = (book.readings.get(chain) ?? []).filter((r) => now - r.at < GAS_HELD_MS).slice(-50);
+  const last = (book.readings.get(chain) ?? []).at(-1);
+  book.readings.set(chain, [...(kept.length === 0 && last ? [last] : kept), { at: now, sendUsd: gas.depositUsd, originUsd: gas.approvalUsd + gas.depositUsd }]);
+  book.nextAt.set(chain, now + GAS_READ_EVERY_MS);
 }
 
-/** Reads the fee of each of these chains whose last reading (or try) is older than GAS_READ_EVERY_MS. Never throws. */
+/** The read of this chain to wait for: the one that runs, or a new one when it is due. A read that has run too long is not waited for. */
+function readOf(book: Book, chain: ChainKey, now: number): Promise<void> | null {
+  const running = book.reading.get(chain);
+  if (running && now - running.since < GAS_READ_WAIT_MS) return running.done;
+  if (now < (book.nextAt.get(chain) ?? Number.NEGATIVE_INFINITY)) return null;
+  book.nextAt.set(chain, now + GAS_RETRY_MS);
+  const entry = {
+    since: now,
+    done: read(book, chain, now)
+      .catch(() => undefined)
+      .finally(() => {
+        if (book.reading.get(chain) === entry) book.reading.delete(chain);
+      }),
+  };
+  book.reading.set(chain, entry);
+  return entry.done;
+}
+
+/**
+ * Reads the fee of each of these chains that is due, and waits for the reads that run, GAS_READ_WAIT_MS at most. Never throws.
+ */
 export async function readRouteGas(chains: Chains, of: readonly ChainKey[], now = Date.now()): Promise<void> {
   const book = books.get(chains);
   if (!book) return;
-  const due = [...new Set(of)].filter((chain) => chains.enabled(chain) && now - (book.triedAt.get(chain) ?? Number.NEGATIVE_INFINITY) >= GAS_READ_EVERY_MS);
-  await Promise.all(
-    due.map((chain) => {
-      const running = book.reading.get(chain);
-      if (running) return running;
-      book.triedAt.set(chain, now);
-      const p = read(book, chain, now)
-        .catch(() => undefined)
-        .finally(() => book.reading.delete(chain));
-      book.reading.set(chain, p);
-      return p;
-    }),
-  );
+  const reads = [...new Set(of)].filter((chain) => chains.enabled(chain)).flatMap((chain) => readOf(book, chain, now) ?? []);
+  if (reads.length === 0) return;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, GAS_READ_WAIT_MS);
+    timer.unref?.();
+  });
+  await Promise.race([Promise.all(reads), late]);
+  clearTimeout(timer);
 }
 
-/** What the model counts now: per chain the highest reading of the last GAS_HELD_MS; a chain with none is left out. Reads nothing. */
+/**
+ * What the model counts now: per chain the highest reading of the last GAS_HELD_MS, or, with none, the last reading while it is
+ * younger than GAS_LAST_USED_MS; a chain with neither is left out. Reads nothing.
+ */
 export function heldRouteGas(chains: Chains, now = Date.now()): LaneGasNow {
   const out: LaneGasNow = {};
   for (const [chain, readings] of books.get(chains)?.readings ?? []) {
     const recent = readings.filter((r) => now - r.at < GAS_HELD_MS);
-    if (recent.length === 0) continue;
-    out[chain] = { sendUsd: Math.max(...recent.map((r) => r.sendUsd)), originUsd: Math.max(...recent.map((r) => r.originUsd)) };
+    const last = readings.at(-1);
+    const counted = recent.length > 0 ? recent : last && now - last.at < GAS_LAST_USED_MS ? [last] : [];
+    if (counted.length === 0) continue;
+    out[chain] = { sendUsd: Math.max(...counted.map((r) => r.sendUsd)), originUsd: Math.max(...counted.map((r) => r.originUsd)) };
   }
   return out;
 }

@@ -198,11 +198,12 @@ What the tables say:
 - **The network fees follow the chain.** The server scales them by what a send of a stablecoin costs there now, by the driver's own
   estimate (`engine/lane-route-gas.ts`): read when routes are asked for and the last reading is five minutes old, never on a timer.
   The origin's fee is the larger of Relay's figure and the engine's own estimate of an approval and a deposit, as the quote's check
-  counts it. With no reading the figures of 2026-12-24 stand.
+  counts it. Callers that ask while a read runs share it; a caller waits 3 seconds at most and a later answer is kept; a read that
+  failed is tried again when routes are next asked for, half a minute later at the earliest. While a chain can't be read its last
+  reading stands for an hour; past that, or with no reading, the figures of 2026-12-24 stand.
 - **The highest reading of the last 15 minutes counts.** A fall in the fee counts once it has lasted that long, so a dip of a few
   blocks makes no waiting sum "big enough" and asks nobody for a quote that the fee, back up, would refuse. A rise counts at once
-  (its quote would be refused anyway) and is forgotten 15 minutes after it ends, read again or not: no sum is held to a spike
-  that is over.
+  (its quote would be refused anyway) and is forgotten 15 minutes after it ends: no sum is held to a spike that is over.
 - **A route never counts on a gain.** The coin bought at a discount today adds nothing to a route's share: the price moved 4 bps
   in a week, and a route that counted on it would ask for quotes that can't pass.
 - **From Ethereum the smallest transfer leaves room for the signature.** A transfer there is started only while the limit has room
