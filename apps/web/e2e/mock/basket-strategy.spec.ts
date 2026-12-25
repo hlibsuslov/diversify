@@ -13,8 +13,12 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
       .click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.newTitle") });
     const create = dialog.getByRole("button", { name: t("baskets.dialog.create") });
-    await create.click();
-    await expect(dialog.getByRole("alert")).toHaveText(t("baskets.dialog.chooseEveryRow"));
+    // A basket that opens with empty rows refuses to be saved until each holds a token; one that opens without rows can't be saved yet.
+    await expect(dialog.getByRole("button", { name: t("baskets.dialog.addToken") }).first()).toBeVisible();
+    if ((await basketRow(dialog, 1).count()) > 0) {
+      await create.click();
+      await expect(dialog.getByRole("alert")).toHaveText(t("baskets.dialog.chooseEveryRow"));
+    } else await expect(create).toBeDisabled();
 
     await dialog.getByRole("textbox", { name: t("baskets.dialog.name") }).fill("E2E blue chips");
     await pickToken(page, basketRow(dialog, 1), "LINK");

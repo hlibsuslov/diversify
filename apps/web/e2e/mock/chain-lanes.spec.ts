@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures.ts";
 import { chooseStrategySection, createStrategy } from "../support/app.ts";
-import { basketRow } from "../support/basket.ts";
+import { basketRow, openRow } from "../support/basket.ts";
 import { t } from "../support/i18n.ts";
 
 // Chain lanes (docs/CHAIN_LANES.md, phase 2): the panel shows a basket across chains, the addresses to deposit to, and what each lane holds.
@@ -153,9 +153,12 @@ test("basket: every row of a basket across chains names its chain and why; a tok
     await page.getByRole("button", { name: t("baskets.card.edit", { name: "Gold and Visa" }) }).click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
     await expect(basketRow(dialog, 3)).toContainText("Solana");
-    await expect(basketRow(dialog, 3)).toContainText("Cheapest place");
+    await expect(await openRow(dialog, "Vx")).toContainText("Cheapest place");
     await expect(basketRow(dialog, 4)).toContainText("BNB Chain");
     await expect(basketRow(dialog, 1)).toContainText("Ethereum");
+    // The first Escape closes the open details, the second the window.
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("region", { name: t("baskets.editor.details", { name: "Vx" }), exact: true })).toBeHidden();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
   });
@@ -163,7 +166,8 @@ test("basket: every row of a basket across chains names its chain and why; a tok
   await test.step("the finder adds an option on another chain: the row gets that chain, and it is saved", async () => {
     await page.getByRole("button", { name: t("baskets.card.edit", { name: "Blue chips" }) }).click();
     const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-    // Nothing names a chain while every token is on the basket's own.
+    // Every row names its chain, also while every token is on the basket's own; the reason waits in the row's details.
+    await expect(basketRow(dialog, 1)).toContainText("Ethereum");
     await expect(dialog.getByText("Cheapest place")).toHaveCount(0);
 
     await dialog.getByRole("button", { name: t("baskets.finder.trigger") }).click();
@@ -200,6 +204,7 @@ test("basket: every row of a basket across chains names its chain and why; a tok
     await page.keyboard.press("Escape");
 
     // NVDA's only token on this basket's chain is halted: nothing is suggested in its place.
+    await expect((await openRow(dialog, "NVDAx")).getByTestId("chain-comparison")).toBeVisible();
     await expect(added.getByTestId("same-company")).toHaveCount(0);
 
     await dialog.getByRole("button", { name: t("baskets.dialog.save") }).click();
@@ -418,6 +423,8 @@ test("basket: a token on a second chain is answered with the same company on the
   await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Ethereum" }) }).click();
 
   const added = basketRow(dialog, 3);
+  // The offer is in the row's details, under the comparison.
+  await openRow(dialog, "TSLAx");
   await expect(added.getByTestId("same-company")).toContainText("TSLAx on Solana");
   await added.getByRole("button", { name: t("baskets.sameCompany.use", { symbol: "TSLAx" }) }).click();
   await expect(added.getByTestId("same-company")).toHaveCount(0);

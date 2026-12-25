@@ -1,4 +1,4 @@
-import { addTokens, basketRow, pickToken, pinOf, removeRow, setWeight, weightOf } from "../support/basket.ts";
+import { addStableShare, addTokens, basketRow, pickToken, pinOf, removeRow, setWeight, weightOf } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -19,8 +19,8 @@ test("a custom split stays as typed: 40 / 30 / 20 / 10", async ({ page }) => {
   await test.step("added tokens get an equal share", async () => {
     await addTokens(page, dialog, ["AAVE", "PEPE"]);
     for (const n of [1, 2, 3, 4]) await expect(weightOf(dialog, n)).toHaveValue("25");
-    await expect(basketRow(dialog, 3).getByRole("combobox")).toContainText("AAVE");
-    await expect(basketRow(dialog, 4).getByRole("combobox")).toContainText("PEPE");
+    await expect(basketRow(dialog, 3)).toContainText("AAVE");
+    await expect(basketRow(dialog, 4)).toContainText("PEPE");
   });
 
   await test.step("each typed weight stays; the rows not set yet make room", async () => {
@@ -80,7 +80,7 @@ test("a stablecoin share starts at 10% and the others make room", async ({ page 
   await page.goto("/strategies/baskets");
   await page.getByRole("button", { name: t("baskets.card.edit", { name: "Stocks and blue chips" }) }).click();
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
-  await dialog.getByRole("button", { name: t("baskets.dialog.addStable") }).click();
+  await addStableShare(dialog);
   await expect(dialog.getByLabel(t("baskets.dialog.stablePercent"), { exact: true })).toHaveValue("10");
   await expect(weightOf(dialog, 1)).toHaveValue("27");
   await expect(weightOf(dialog, 2)).toHaveValue("18");
