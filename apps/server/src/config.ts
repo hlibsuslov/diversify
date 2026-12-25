@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { ChainKey, MAINNET_CHAINS, resolveEnv } from "@diversify/shared";
+import { ChainKey, CHAINS, envSuffix, MAINNET_CHAINS, resolveEnv } from "@diversify/shared";
 import { KEY_PROVIDERS, type KeyField } from "./engine/key-providers.ts";
 import { PUBLIC_SOLANA_RPC } from "./lib/public-rpc.ts";
 
@@ -26,6 +26,20 @@ const DEFAULT_RPC: Record<ChainKey, string[]> = {
 /** One optional variable per service key, from the table of key providers (engine/key-providers.ts). */
 type KeyEnvShape = { [K in (typeof KEY_PROVIDERS)[number] as K["env"]]: z.ZodOptional<z.ZodString> };
 const keyEnv = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.env, z.string().optional()])) as KeyEnvShape;
+
+/** One optional list of endpoints per chain that has nodes (the simulator has none), and one vault factory per EVM chain. */
+type EnvSuffix<S extends string> = S extends `${infer A}-${infer B}` ? `${Uppercase<A>}_${EnvSuffix<B>}` : Uppercase<S>;
+type RpcVar = `DIVERSIFY_RPC_${EnvSuffix<Exclude<ChainKey, "mock">>}`;
+type VaultFactoryVar = `DIVERSIFY_VAULT_FACTORY_${EnvSuffix<"ethereum" | "bsc" | "sepolia" | "bsc-testnet">}`;
+const RPC_CHAINS = ChainKey.options.filter((c) => CHAINS[c].kind !== "mock");
+const VAULT_CHAINS = ChainKey.options.filter((c) => CHAINS[c].kind === "evm");
+const rpcVar = (chain: ChainKey) => `DIVERSIFY_RPC_${envSuffix(chain)}` as RpcVar;
+const vaultFactoryVar = (chain: ChainKey) => `DIVERSIFY_VAULT_FACTORY_${envSuffix(chain)}` as VaultFactoryVar;
+const rpcEnv = Object.fromEntries(RPC_CHAINS.map((c) => [rpcVar(c), list.optional()])) as Record<RpcVar, z.ZodOptional<typeof list>>;
+const vaultFactoryEnv = Object.fromEntries(VAULT_CHAINS.map((c) => [vaultFactoryVar(c), z.string().optional()])) as Record<
+  VaultFactoryVar,
+  z.ZodOptional<z.ZodString>
+>;
 
 /** Vitest sets it in its workers. Only the defaults below look at it. */
 const UNDER_TEST = process.env.VITEST === "true";
@@ -70,16 +84,8 @@ const Env = z.object({
   // What SEC EDGAR asks automated clients to name in the User-Agent (a company and an e-mail). Unset: EDGAR is never asked.
   DIVERSIFY_SEC_CONTACT: z.string().trim().max(100).optional(),
   DIVERSIFY_LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
-  DIVERSIFY_RPC_ETHEREUM: list.optional(),
-  DIVERSIFY_RPC_BSC: list.optional(),
-  DIVERSIFY_RPC_SOLANA: list.optional(),
-  DIVERSIFY_RPC_SEPOLIA: list.optional(),
-  DIVERSIFY_RPC_BSC_TESTNET: list.optional(),
-  DIVERSIFY_RPC_SOLANA_DEVNET: list.optional(),
-  DIVERSIFY_VAULT_FACTORY_ETHEREUM: z.string().optional(),
-  DIVERSIFY_VAULT_FACTORY_BSC: z.string().optional(),
-  DIVERSIFY_VAULT_FACTORY_SEPOLIA: z.string().optional(),
-  DIVERSIFY_VAULT_FACTORY_BSC_TESTNET: z.string().optional(),
+  ...rpcEnv,
+  ...vaultFactoryEnv,
 });
 
 /** The service keys are the fields of KEY_PROVIDERS: each is the environment's value, or undefined (the panel's is merged in by applyProviderSettings). */
@@ -190,30 +196,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pythUrl: e.DIVERSIFY_PYTH_URL,
     secContact: e.DIVERSIFY_SEC_CONTACT || undefined,
     logLevel: e.DIVERSIFY_LOG_LEVEL,
-    vaultFactory: {
-      ethereum: e.DIVERSIFY_VAULT_FACTORY_ETHEREUM,
-      bsc: e.DIVERSIFY_VAULT_FACTORY_BSC,
-      sepolia: e.DIVERSIFY_VAULT_FACTORY_SEPOLIA,
-      "bsc-testnet": e.DIVERSIFY_VAULT_FACTORY_BSC_TESTNET,
-    },
-    rpc: {
-      ethereum: e.DIVERSIFY_RPC_ETHEREUM ?? DEFAULT_RPC.ethereum,
-      bsc: e.DIVERSIFY_RPC_BSC ?? DEFAULT_RPC.bsc,
-      solana: e.DIVERSIFY_RPC_SOLANA ?? DEFAULT_RPC.solana,
-      sepolia: e.DIVERSIFY_RPC_SEPOLIA ?? DEFAULT_RPC.sepolia,
-      "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET ?? DEFAULT_RPC["bsc-testnet"],
-      "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET ?? DEFAULT_RPC["solana-devnet"],
-      mock: [],
-    },
+    vaultFactory: Object.fromEntries(VAULT_CHAINS.map((c) => [c, e[vaultFactoryVar(c)]])),
+    rpc: { ...(Object.fromEntries(RPC_CHAINS.map((c) => [c, e[rpcVar(c)] ?? DEFAULT_RPC[c]])) as Record<Exclude<ChainKey, "mock">, string[]>), mock: [] },
     fromEnv: {
-      rpc: {
-        ethereum: e.DIVERSIFY_RPC_ETHEREUM !== undefined,
-        bsc: e.DIVERSIFY_RPC_BSC !== undefined,
-        solana: e.DIVERSIFY_RPC_SOLANA !== undefined,
-        sepolia: e.DIVERSIFY_RPC_SEPOLIA !== undefined,
-        "bsc-testnet": e.DIVERSIFY_RPC_BSC_TESTNET !== undefined,
-        "solana-devnet": e.DIVERSIFY_RPC_SOLANA_DEVNET !== undefined,
-      },
+      rpc: Object.fromEntries(RPC_CHAINS.map((c) => [c, e[rpcVar(c)] !== undefined])),
       ...keysFromEnv,
     },
     deprecatedEnv: deprecated,
