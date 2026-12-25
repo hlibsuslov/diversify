@@ -6,21 +6,22 @@ and ETFs through a DEX, an aggregator or a market maker, and what would that cha
 **Status of the evidence.** Sections marked MEASURED were read live on 2026-12-24 23:40 to 2026-12-25 00:10 UTC (US session
 closed, the night before a market holiday): CoinGecko for the token lists, DexScreener for pools, `mainnet.base.org` (`eth_call`)
 for Base, Jupiter's lite API for Solana. Nothing was signed. The rest is DOCUMENTED from web search of 2026-12-24 ([n] in
-"Sources"); *memory* marks what rests on the author's memory. KyberSwap and Robinhood Chain's RPC were not reachable, so no
-executable quote exists yet for Robinhood Chain and no aggregator quote for Base. Closed-session numbers are a floor for trust,
+"Sources"); *memory* marks what rests on the author's memory. On 2026-12-25 (07:00 to 08:30 UTC) KyberSwap's API and
+docs.sunrise.xyz were added. Robinhood Chain's RPC was not reachable: no executable quote exists for it. Closed-session numbers are a floor for trust,
 not a forecast: the engine measures again (ADR 0003, 0007).
 
 ## Answer
 
 | Rank | Chain | Verdict |
 |---|---|---|
-| 1 | **Base** | 38 Coinbase tokens with a USDC pool of $100k or more; 26 of 27 sampled fill $1,000 within 0.35%, median 0.04%. Add first. **It adds no liquid ticker the engine lacks**; its gain is about 0.1% per buy and a fourth issuer. |
+| 1 | **Base** | 38 Coinbase tokens with a USDC pool of $100k or more; 27 of 28 sampled fill $1,000 within 0.45% through KyberSwap's keyless API (median 0.03%), so no new pool module. Add first. **It adds no liquid ticker the engine lacks**; its gain is about 0.1% per buy and a fourth issuer. |
 | 2 | **Robinhood Chain** (4663) | As much depth as Base (37 tokens at $100k or more, 12 at $1M), every stable pool against **USDG**. Needs an owner decision on Money rule 3 before any code. |
 | 3 | **Arbitrum One** | Measured: no xStocks pool at all; four tokens of other issuers at $150k to $205k. No stock case; a crypto question only. |
 | – | Ink, Mantle, HyperEVM, Hyperliquid, TON, Monad, Optimism, X Layer, Tron, Avalanche | Measured: 0 to 2 tokens with a $100k pool, or none listed with a pool. Not candidates. |
 
-Before any chain: **Backpack Securities tokens on Solana** (69 mints, 67 with a pool, 21 at $100k or more, $17.5M against
-stablecoins) are missing from the catalog. A provider on a chain already supported; it adds one liquid new ticker (DKNG).
+Before any chain: **Backpack Securities tokens on Solana** (69 mints on CoinGecko, 98 on Jupiter's verified list, 21 with a
+pool of $100k or more, $17.5M against stablecoins) are missing from the catalog. Native issuance, one issuer key on every
+mint; a provider on a chain already supported, specified below. It adds one liquid new ticker (DKNG).
 
 ## Measured: stock and ETF tokens with a pool, by chain
 
@@ -66,7 +67,7 @@ Per token: the largest Aerodrome ("aero") USDC pool by DexScreener; on chain `to
 (`0x8335…2913`) and the token; `fee()`, `tickSpacing()`, `liquidity()`, `slot0()`, `ticks()` and both `balanceOf` read by
 `eth_call`. Cost = the price of an exact-input buy, fee included, against the pool's own mid price, computed with the
 concentrated-liquidity swap formulas from that state, crossing ticks as needed. **It is the pool's arithmetic, not a quoter
-call and not a simulated swap**: the quoter of this factory (`0x9cb220581b91b0c83223012fe69688b92ad07a76`, not the Slipstream
+call and not a simulated swap** (KyberSwap's quotes, next section, agree with it to 0.001 points): the quoter of this factory (`0x9cb220581b91b0c83223012fe69688b92ad07a76`, not the Slipstream
 factory `0x5e7B…809A` the known quoter serves) was not identified, and whether the pool lets any caller swap was not tested.
 
 | Token | Pool | Fee | USDC in pool | Stock in pool | 24h volume | Cost % at $10 / $100 / $1,000 |
@@ -101,6 +102,27 @@ factory `0x5e7B…809A` the known quoter serves) was not identified, and whether
 - `api.relay.link/quote` answers `UNSUPPORTED_CURRENCY` for a same-chain USDC to NVDAc swap (2026-12-24): the lane provider
   can bring USDC to Base but cannot be the venue.
 - Gas price 0.006 gwei at the time; the L1 data fee is `chain-cost`'s measurement.
+
+## Measured: KyberSwap routes Coinbase's tokens on Base (2026-12-25, 07:00 to 08:30 UTC)
+
+`GET aggregator-api.kyberswap.com/base/api/v1/routes`, no key, USDC to the token, 28 tokens at $10, $100 and $1,000: **84 of 84
+answered with a route.** Each quote was compared with the pool arithmetic above, recomputed from the pool's state at that moment.
+
+| | Result |
+|---|---|
+| Router | `0x6131B5fae19EA4f9D964eAc0408E4408b66337b5` in all 84: the address `kyber-guard.ts` pins for Ethereum and BNB Chain |
+| Where the routes go | `aero-cl` (Aerodrome's concentrated pools) in 76; a market maker in front of it (`metric-propamm/aero-cl`) in 6; `uniswap-v4-fee` 3, `forte-amm` 2, `metric-propamm/pancake-v3` 1. 82 of 84 name the very pool measured above |
+| Kyber against the arithmetic | median difference 0.001 points; 0.005 worse at most; up to 0.30 better where a market maker or another pool beat the Aerodrome pool (CRWVc, SPCXc, HOODc, MSTRc) |
+| Cost against the pool's mid | median 0.03% at $10, $100 and $1,000; worst liquid token GMEc 0.35 to 0.44%; RDDTc 28 to 33% (no market) |
+| Network fee in the answer | $0.0055 median, $0.014 at most, of which the L1 data fee is $0.00001 |
+| `POST /route/build` (one call, TSLAc, $100, a dead sender) | `to` the same router, selector `0xe21fd0e9` (`swap`), executor `0x8F10B468b06c6FD214B65F87778827F7D113f996` (the one pinned for chains 1 and 56), value 0 |
+| On chain | the executor's code on Base is byte-for-byte Ethereum's; **the router's is not** (18,312 bytes against 18,652): it needs its own source check for chain 8453 before it is pinned |
+| Rate limit | `x-ratelimit-limit: 20, 10`; frequent 429s from this address, which other agents shared |
+
+So the arithmetic holds as a price, and Base needs **no Aerodrome module**: the existing KyberSwap venue (`kyber-venue.ts`,
+`kyber-guard.ts`) covers it with a chain entry and a verified router. That makes Base size M. Left open: one build was read, not
+decoded by the guard; no swap was simulated from a funded address; Kyber is the only route, so its outage stops buys on Base
+(on Ethereum and BNB it is the second venue beside pinned pools).
 
 ## Measured: the same tickers on Solana, so Base's gain is a number
 
@@ -142,24 +164,93 @@ tokens answered "Trading is not available" at $10 and five xStocks pools were vi
 - New tickers: of Coinbase's 75 listed tokens, 12 have no token at Ondo, xStocks or bStocks (BUD, CAKE, DUOL, INFY, NVAX, PTON,
   SAN, SE, SONY, UL, VALE, WRD), and **none of the 12 has a pool of $100k**. ANT, SPCX and SKHY exist at xStocks, Ondo or Backpack.
 
-## Measured: Backpack Securities on Solana
+## Measured: Backpack Securities on Solana (2026-12-24 and 2026-12-25)
 
-- The claim "over half of Solana's weekly stock volume" [14] is too strong for this snapshot: 24h volume $9.0M of Solana's
-  $28.4M (32%), against xStocks $10.3M and PreStocks $9.1M. By pools it is the second issuer: $17.5M against stablecoins.
-- 69 mints in CoinGecko's `backpack-securities-ecosystem`; 67 have a pool; 21 have $100k or more, 5 have $1M or more (MU $4.1M,
-  SPCX $3.4M, SKHY $2.0M, META $1.0M, TSLA $1.0M). 60 of the 69 mints are vanity addresses starting with the ticker
-  (`TSLAqBbv…K4S`, `QQQvDYxG…7R9`); the symbol is the bare ticker ("TSLA"), which is exactly what a look-alike uses.
-- Verification available: CoinGecko id and category (rule 1 accepts it); Jupiter `tokens/v2/search` returns `isVerified: true`,
-  tags `stocks, rwa, backpack`, Token-2022, 6 decimals, a mint authority and a **freeze authority**. The issuer's own list
-  (docs.sunrise.xyz) was not reachable: a second source is still needed before a provider trusts it (ADR 0012, 11).
-- Cost against the best of xStocks and Ondo, 16 tickers: Backpack is cheaper or equal for 7 at $10 and 5 at $100; medians 0.16%
-  against 0.19% at $10, 0.18% against 0.19% at $100. Several Backpack routes go through the xStocks token and a Manifest order
-  book between the two (TSLA: USDC to TSLAx on GoonFi, TSLAx to TSLA on Manifest). It is clearly better for MU, AMD, SKHY.
-- New tickers over Ondo, xStocks and bStocks: 13 (BULL, DKNG, DNUT, FLWS, FLY, LULU, LUV, MGM, PTN, RUM, SCHH, SPHR, UPS); only
-  DKNG has a $100k pool.
-- The catalog lacks them: `StockProvider` issuers in `apps/server/src/tokens/catalog.ts:101` are xStocks, Ondo and bStocks,
-  `apps/server/src/tokens/providers/` has no Backpack or Sunrise source, and no file under `apps/server/src` or
-  `packages/shared/src` names either.
+**What they are.** Tokenized securities issued by Backpack Securities, a brokerage; the terms name "Backpack/Trek Tokenized
+Equities" (docs.sunrise.xyz/recipes/rfq-orders, read 2026-12-25). Per Sunrise's page on them: real security entitlements held
+through US securities infrastructure, each token backed 1:1 by a share in custody and convertible both ways (shares at
+Backpack to tokens in a Solana wallet and back), dividends and corporate actions included; rollout since June 2026. Sunrise
+(incubated by Wormhole Labs) is the listing and liquidity side, not the issuer. Backpack's own documentation and terms were
+not reachable: the eligibility rules ("only available to eligible users in supported jurisdictions", same page) were **not read**.
+
+**Native or bridged (placement rule 3): native.** Sunrise's "Listed assets" gives SPCX the origin chain "Solana" and no bridge
+route, where its bridged listings name Wormhole NTT, LayerZero or Hyperlane; "Solana-native launches trade on Solana only". On
+chain each mint has its own mint authority held by the issuer side, and there is no other chain to be a copy of.
+
+**On chain, all 69 CoinGecko mints** (`getMultipleAccounts`, api.mainnet-beta.solana.com, 2026-12-25):
+
+| Property | Value | Meaning |
+|---|---|---|
+| Program, decimals | Token-2022, 6 | – |
+| Freeze authority, permanent delegate, pause authority, metadata update authority, transfer-hook authority | one key for all: `2cVYpagTt7ZGc3mmTXBa7fAznUtx5DUu6aCq8uVDaf4a` | the issuer can freeze an account, move or burn any holder's tokens, and pause every transfer of a mint |
+| Mint authority | a different key per mint (SPCX: `HK6jF79d…XctZ`) | – |
+| `pausableConfig.paused` | false for all 69 | the issuer's halt, readable on chain |
+| `transferHook.programId` | null for all | no hook runs today; the issuer can set one |
+| `defaultAccountState` | initialized for all | a new wallet's account is usable at once: no allowlist |
+| `scaledUiAmountConfig.multiplier` | 1 for 45; 1.0001 to 1.02 for 22; **8.0 (SNDK) and 0.1 (CYPH)** | shares per token, as with xStocks: splits and reinvested dividends. Raw balances × multiplier = shares (ADR 0010) |
+| `confidentialTransferMint` | present, no auto-approve | not used by a plain transfer |
+| Metadata | name "<Company> - Backpack Securities", symbol = the bare ticker, URI at metadata.backpack.exchange or trek-labs.github.io | – |
+
+Sunrise's page lists SPCX's update authority as that same `2cVY…Daf4a` and its mint authority as `HK6jF79d…XctZ`: the one
+official, documented address agrees with the chain, and through the shared key with every other mint.
+
+**Mint lists.**
+
+| Source | What it has | Usable? |
+|---|---|---|
+| Sunrise API `GET /v1/tokens?issuer=backpack_securities` (api.sunrise.xyz) | the official machine-readable list: address, symbol, name, decimals, issuer; `GET /v1/tokens/{mint}` adds the share's ticker, currency and exchange MIC | **needs a key** ("private alpha", by request). No ISIN |
+| Sunrise docs "Listed assets" | SPCX only | no |
+| Jupiter verified list (`tokens/v2/tag?query=verified`, the list `tokenLists.ts:57` already reads) | **98 mints tagged `backpack`**, all verified, all Token-2022, all with freeze authority `2cVY…Daf4a`. Two more verified mints carry that authority without the tag (CAKE, FIG) | yes, keyless; the pattern Ondo on Solana already uses (`ondo.ts:57`) |
+| CoinGecko `backpack-securities-ecosystem` | 69 mints, ids ending `-backpack-securities`; 67 of them in Jupiter's 98 (PLTR and COIN are not tagged there) | yes: rule 1 for those 69 |
+
+31 of Jupiter's 98 are not on CoinGecko (ANT, MSFT, NFLX, TSM, BRK.B, ARM, the ETFs EWY, EWZ, SQQQ, UVXY and others).
+
+**Liquidity and cost.**
+
+- 67 of the 69 have a pool; 21 have $100k or more against stablecoins, 5 have $1M or more (MU $4.1M, SPCX $3.4M, SKHY $2.0M,
+  META $1.0M, TSLA $1.0M); $17.5M in all, second to xStocks' $23.8M.
+- The claim "over half of Solana's weekly stock volume" [14] did not hold in this snapshot: $9.0M of $28.4M in 24 h (32%).
+- Against the best of xStocks and Ondo, 16 tickers: cheaper or equal for 7 at $10 and 5 at $100; medians 0.16% against 0.19% at
+  $10, 0.18% against 0.19% at $100. Clearly better for MU, AMD, SKHY. Several routes go through the xStocks token and a Manifest
+  order book between the two (TSLA: USDC to TSLAx on GoonFi, TSLAx to TSLA on Manifest).
+- New tickers over Ondo, xStocks and bStocks among the 69: 13, of which only DKNG has a $100k pool.
+
+**Hours and halts.** Pools trade at any hour. Sunrise's own RFQ route quotes Sunday 20:00 to Friday 20:00 Eastern Time and is
+closed on US market holidays from 20:00 the evening before; inside hours it can answer `trading_paused` or `no_quote`. The
+engine does not use that route (it needs the key), so its rule is the one it has: US hours for the grade, and the mint's
+`paused` flag as the halt.
+
+### The provider, as it can be built
+
+| Where | Change |
+|---|---|
+| `packages/shared/src/api.ts:392` | `StockProvider`: add `"backpack"`; the comment names it. `TRUSTED_STOCK_PROVIDERS` (`:479`) stays as it is (below) |
+| `apps/server/src/tokens/providers/backpack.ts` (new, the size of `ondo.ts`) | `fetchBackpackStocks(opts)`: from the Solana seeds of `fetchTokenList("solana")`, keep `verified && tags.includes("backpack")`; ticker = the symbol as it is (no suffix to cut); `isin: null`; `halted: false`. Reference price like Ondo's: the xStocks price of `${ticker}x`, null when xStocks has none |
+| `apps/server/src/tokens/catalog.ts` | `:46` import; `:76` `STOCK_SOURCES`; `:101` `COINGECKO_ISSUER.backpack = /backpack-securities/`; `:382` a fourth `read("backpack", …)` sharing Ondo's Solana seeds; `:481` the log line; `:654`, `:666` and `:886`: Backpack on Solana reads the mint's multiplier the way Ondo does (`uiMultiplier`) |
+| the same sync, one on-chain check | a seed is taken only when the mint's freeze authority is `2cVY…Daf4a` (pinned, with the date and Sunrise's page as source); decimals are already read on chain there. `pausableConfig.paused` sets `halted` |
+| `apps/server/src/chains/solana/driver.ts:2237` (safety flags) | add a flag for `pausableConfig`, and list it in `ISSUER_CONTROLS` (`catalog.ts:1048`): today a pausable mint raises nothing |
+| `apps/server/src/engine/representations.ts`, `tokens/icons.ts`, `packages/shared/src/{source-health,price-trust,placement-compare}.ts`, `apps/web/src/lib/stocks.ts`, `components/common/catalog-sources.tsx`, `apps/mcp/src/{tools,guide}.ts` | every place that lists the three issuers by name (found by `grep -l bstocks`): the label "Backpack", its source row, its icon |
+| Tests, after the existing ones | `test/tokens/backpack.test.ts` (as `bstocks.test.ts`: only verified and tagged seeds, bare-ticker symbols, a look-alike with the same symbol and another freeze authority refused); `ondo-shares.test.ts` extended for the 8.0 and 0.1 multipliers; `stock-sync.test.ts` (a cut list, a paused mint is halted); `issuer-trust.test.ts`; `share-identity.test.ts` (TSLA of Backpack is the same share as TSLAx and TSLAon by ticker and company); fixture: the 98 Jupiter entries of 2026-12-25 |
+| Contracts | the enum is seen outside: `pnpm contracts:update`, and say so |
+
+What stands in the way, by rule:
+
+1. **Placement rule 1 (verified address).** Met for the 69 CoinGecko mints. For the other 31 the proof is Jupiter's tag plus the
+   pinned authority: the same footing Ondo's Solana mints have today, not one of the three sources the rule names. Either the
+   provider takes only CoinGecko-matched mints (no decision needed, 67 tokens), or the owner accepts "issuer's authority on
+   chain" as a source (a line in ADR 0012).
+2. **Trusted issuers** (`TRUSTED_STOCK_PROVIDERS`). bStocks are listed but not trusted "until it is known whether any wallet
+   can receive them". For Backpack the chain says any wallet can (accounts start initialized, no hook, not paused), but its
+   eligibility terms are unread, and its controls are stronger than a freeze: a permanent delegate and a pause. Listing it is
+   buildable now; making it trusted (basket suggestions, placement's first choice) is the owner's call.
+3. **ADR 0012, rule 2 and 3 (one share by ISIN, foreign listings held back).** No source gives an ISIN or a listing without
+   the Sunrise key, so identity rests on ticker and company name and every token is taken as US-listed. All 98 names are US
+   tickers; a foreign one would not be told apart. A key (by request to Sunrise) would close this.
+4. **ADR 0012, rule 11 (a second address for one symbol waits for a second source).** The symbols are bare tickers ("TSLA"),
+   exactly what look-alikes use; the pinned authority is the second source that makes this safe. Without it, don't build.
+5. **Direct delivery** (`chains/solana/direct.ts:21`) refuses these mints (permanent delegate, pausable, scaled amounts), as
+   it does xStocks: buys land in the strategy's wallet first. No change.
+6. Nothing in the Money rules is touched: same chain, same swap path (Jupiter), no new venue.
 
 ## Why the published shares disagree
 
@@ -234,7 +325,7 @@ lacks. That is the whole case for new chains.
 | Tickers | 75 on CoinGecko, 49 with any pool, 38 with $100k or more; 260 by the press; 11 iShares ETFs since 12-16: the one on CoinGecko (TLTc) has no stable pool | MEASURED, [17][22] |
 | Depth | $21.9M in Aerodrome USDC pools on chain; NVDAc $4.5M; $1,000 within 0.35% for 26 of 27 | MEASURED |
 | Volume | $153M in 24 h, 89% against USDC; above $10B cumulative | MEASURED, [22] |
-| Venue for a bot | Aerodrome's concentrated pools (factory `0x9cb2…7a76`), a module the engine does not have; Relay refuses the token; KyberSwap, 0x and LiFi are named by Coinbase, not verified | MEASURED, [17] |
+| Venue for a bot | **KyberSwap's keyless API routes all 28 sampled tokens** through the router already pinned on other chains, mostly into Aerodrome's concentrated pools (factory `0x9cb2…7a76`); Relay refuses the token; 0x needs a key | MEASURED, [17] |
 | Stablecoin | native USDC, the quote asset of every pool that matters | MEASURED |
 
 Adds: a fourth issuer for shares the engine already buys, at about 0.1% less per buy for money already on Base. No liquid new
@@ -293,7 +384,7 @@ is not found or not measured scores 0.
 
 | Chain | B | A | D | C | E | F | Score | Measured? |
 |---|---|---|---|---|---|---|---|---|
-| Base | 3 | 2 | 3 | 1 | 3 | 3 | **26** | B, D, C, F measured; A: KyberSwap not reachable (3 if it routes: 28); E by gas price only |
+| Base | 3 | 3 | 3 | 1 | 3 | 3 | **28** | all measured: A by 84 KyberSwap quotes, E by its fee of $0.0055 a swap |
 | Robinhood Chain | 2 | 2 | 0 | 1 | 3 | 2 | **16** | B, D, C, F measured by DexScreener; no quote, no RPC |
 | Arbitrum One | 0 | 3 | 3 | 0 | 3 | 0 | **15** | B measured; A, E from memory |
 | Ink | 0 | 2 | 1 | 0 | 3 | 1 | 10 | B, F measured; A, D from memory |
@@ -302,16 +393,16 @@ is not found or not measured scores 0.
 | TON | 0 | 1 | 1 | 0 | 3 | 0 | 7 | B measured |
 | Solana, BNB Chain (for scale) | 3, 3 | 3, 3 | 3, 3 | – | 3, 3 | 2, 2 | 26+, 26+ | 48 and 29 tokens at $100k; quotes of 2026-12-17 |
 
-What the measurement changed against the documented version of this note: Base keeps 26 for other reasons (depth proven, B 2
-to 3; no new liquid ticker, C 2 to 1; Relay refuses the token and a pool module is needed, A 3 to 2). Robinhood Chain 15 to 16
+What the measurement changed against the documented version of this note: Base 26 to 28 (depth proven, B 2 to 3; no new
+liquid ticker, C 2 to 1; KyberSwap routes it keyless, A stays 3). Robinhood Chain 15 to 16
 (over half its volume is against USDG). Arbitrum stays at 15, now measured as having no stock market. The order did not change.
 
 ## What would change the ranking
 
 | Event | Effect |
 |---|---|
-| Stock pools on Robinhood Chain move to USDC, or the owner accepts USDG as a lane currency (a change to Money rule 3, a new ADR) | D 0 to 3: Robinhood Chain scores 22; with a verified quote sample, 25, level with Base |
-| KyberSwap routes Coinbase's tokens (one request decides) | Base 28, and it needs no new pool module |
+| Stock pools on Robinhood Chain move to USDC, or the owner accepts USDG as a lane currency (a change to Money rule 3, a new ADR) | D 0 to 3: Robinhood Chain scores 22; with a verified quote sample, 25 |
+| KyberSwap stops routing Coinbase's tokens, or its router on Base fails the source check | A 3 to 2 (26): an Aerodrome pool module becomes the price of Base |
 | Coinbase's blocklist stops ordinary wallets, or the party that seeded the $105k pools withdraws | the gate fails, or B falls to 1 (about 20 tokens left): Base 20 |
 | Pools appear for Coinbase's unique tickers or its iShares tokens | C 1 to 2 |
 | Ondo or bStocks issue on another chain with market makers | that chain's B and C rise; Ondo reached 0.2% at $1,000 on Solana with no pools at all |
@@ -319,22 +410,23 @@ to 3; no new liquid ticker, C 2 to 1; Relay refuses the token and a pool module 
 
 ## Still to measure (hosts not reachable on 2026-12-24)
 
-1. `aggregator-api.kyberswap.com`: `/base/api/v1/routes` USDC to NVDAc, AAPLc, KOc, UBERc at $10 to $10,000; the same on chain
-   4663 from USDG. Decides A for both chains.
+1. KyberSwap on chain 4663 from USDG (Base is done, above); and the source of Kyber's router on Base (Sourcify, chain 8453:
+   `sourcify.dev` was refused).
 2. `rpc.mainnet.chain.robinhood.com` (or another RPC of chain 4663): token code, a simulated transfer, pool state and a quote
    for 20 tokens, as done for Base. Also whether any USDC contract exists there.
-3. Aerodrome's quoter and router for factory `0x9cb2…7a76` (aerodrome.finance docs or BaseScan), then a real `quoteExactInput`
-   and a simulated swap from an ordinary address, to turn the Base costs from arithmetic into quotes.
-4. Coinbase's own token list and prospectus (the 260 tickers, the blocklist's terms), and docs.sunrise.xyz for Backpack's mints.
+3. A simulated swap of a Coinbase token from a funded ordinary address (`eth_call` with a state override), to see the token's
+   policy let it through; Kyber's quotes already confirm the price.
+4. Coinbase's own token list and prospectus (the 260 tickers, the blocklist's terms); Backpack's own terms (eligibility) and a
+   Sunrise API key for its official mint list.
 5. All of it again in an open US session.
 
 ## Proposals
 
 | # | Proposal | Gain | Risk to money | Size | Owner decision |
 |---|---|---|---|---|---|
-| 1 | Add Backpack Securities' Solana tokens as a provider | 67 tokens with pools, 21 at $100k or more; cheaper than xStocks and Ondo for 5 to 7 of 16 tickers (MU: 0.19% against 0.21%, and against 9.8% in xStocks' pool); one liquid new ticker (DKNG) | low: the existing Solana path. The symbols are bare tickers and the mint has a freeze authority; the issuer's list must be read from a second source | S | no |
+| 1 | Add Backpack Securities' Solana tokens as a provider (specified above) | 67 CoinGecko-matched tokens with pools, 21 at $100k or more (98 by Jupiter's tag); cheaper than xStocks and Ondo for 5 to 7 of 16 tickers (MU: 0.19% against 0.21%, and against 9.8% in xStocks' pool); one liquid new ticker (DKNG) | low: the existing Solana path. Bare-ticker symbols, made safe by pinning the issuer's authority; the issuer can freeze, pause, and move tokens | S | no for the 67 listed, untrusted; **yes** to take the other 31 (rule 1's sources) or to make the issuer trusted |
 | 2 | Measurements 1 to 5 above | settles A for Base and everything for Robinhood Chain | none | S | no (network access) |
-| 3 | Add Base: `EvmDriver` config, Coinbase's list as a provider, an Aerodrome concentrated-pool module (or KyberSwap if it routes), USDC lanes | median 0.10 to 0.14% per buy against Solana for money already on Base (1 cent per $10); a fourth issuer; 38 tokens. No new liquid ticker | medium: issuer blocklist, a token with no bytecode, seeded depth, L1 data fee in the estimate | M with KyberSwap, L with a pool module | no, while only USDC moves; enabling the chain stays the owner's switch |
+| 3 | Add Base: `EvmDriver` config, Coinbase's list as a provider, KyberSwap as the venue (router verified for chain 8453), USDC lanes | median 0.10 to 0.14% per buy against Solana for money already on Base (1 cent per $10); a fourth issuer; 38 tokens. No new liquid ticker | medium: issuer blocklist, a token with no bytecode, seeded depth, L1 data fee in the estimate | **M** (no pool module) | no, while only USDC moves; enabling the chain stays the owner's switch. KyberSwap would be the only venue there, and `venues.kyberswap` is off by default |
 | 4 | Robinhood Chain | a fifth issuer; the deepest ETF pools measured (SPY $4.1M, GLD $2.3M, QQQ $1.7M, USO $1.2M) | high until USDG is settled | M | **yes** (Money rule 3) |
 | 5 | Arbitrum, Ink, Mantle, TON for stocks | none | – | – | not proposed |
 
