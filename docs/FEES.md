@@ -133,7 +133,9 @@ median 0.24 gwei in those hours against 0.08 in the others over 7 days (block he
 Money kept for a token (held legs) pays for no other buy: counting it would let fees over time exceed the limit. So with **equal
 weights a shared budget buys nothing more** than `individual` (every buy costs the same share of itself); it helps baskets with
 small weights. The engine never raises a limit on its own: `executionMode` adaptive/economy wait and accumulate within it;
-with `maxAssetsPerBuy` "auto" the money buys fewer tokens at a time instead (ADR 0016).
+with `maxAssetsPerBuy` "auto" the money buys fewer tokens at a time instead (ADR 0016), and only buys worth making: a network fee
+of at most a quarter of the limit the mode plans with, or one token within the whole limit when the pot pays for none of those
+(ADR 0024; $10 a day into 55 tokens paid 1.26% of the deposits in costs before and 0.69% after, `test/scenarios/month.test.ts`).
 
 ## The minimum deposit
 

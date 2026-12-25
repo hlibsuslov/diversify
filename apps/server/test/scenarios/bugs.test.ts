@@ -188,17 +188,18 @@ describe("5. a basket of up to 60 tokens (MAX_BASKET_ITEMS)", () => {
     expect((await save(MAX_BASKET_ITEMS)).status).toBe(200);
   });
 
-  it("60 tokens over three chains, saved through the API: $200 buys all 60 in 62 transactions, and the planner's work stays small", async () => {
+  it("60 tokens over three chains, saved through the API: $200 makes 53 buys worth making in 55 transactions, and the planner's work stays small", async () => {
     w = await world({ tokens: 60, weights: "equal", moves: true, schedule: { mode: "per_deposit" } });
     w.deposit("solana", "USDC", 200);
     await w.settle();
     await w.check();
     const r = await w.report();
-    expect([r.tokensBought, r.transfers, r.txs]).toEqual([60, 2, 62]);
-    expect(r.feePct).toBeLessThan(0.5);
-    expect(r.maxDriftPp).toBeLessThan(0.2);
+    // Ethereum's $40 buys 5 of its 12 tokens at $8 each (ADR 0024); the seven left out are owed their share and go first next time.
+    expect([r.tokensBought, r.transfers, r.txs]).toEqual([53, 2, 55]);
+    expect(r.feePct).toBeLessThan(0.3);
+    expect(r.maxDriftPp).toBeLessThan(2.5);
     // One quote for each buy and no more: nothing asks per token per pass.
-    expect(w.quotes.solana + w.quotes.bsc + w.quotes.ethereum).toBe(60);
+    expect(w.quotes.solana + w.quotes.bsc + w.quotes.ethereum).toBe(53);
     // A pass of the scheduler over the settled strategy, real time on the stubs.
     const t = performance.now();
     for (let i = 0; i < 20; i++) await w.rig.app.scheduler.tick();

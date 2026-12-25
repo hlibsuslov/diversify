@@ -32,24 +32,31 @@ async function month(c: Cell): Promise<MonthRow> {
 const base = { weights: "equal", moves: true, mode: "per_deposit" } as const;
 
 describe("the same deposit every day", () => {
-  it("$10 a day into 20 tokens: every token is bought within ten days and the weights are within 1 point after 30", { timeout: 60_000 }, async () => {
+  it("$10 a day into 20 tokens: every token is bought, at half the fees, and the weights are within 3 points after 30 days", { timeout: 60_000 }, async () => {
     const r = await month({ chain: "bsc", coin: "USDT", usd: 10, tokens: 20, ...base, deposits: 30 });
     expect(r.tokensBought).toBe(20);
-    expect(r.drift[1]).toBeGreaterThan(10); // the first $10 buys BNB Smart Chain's tokens only
-    expect(r.drift[10]).toBeLessThan(2);
-    expect(r.maxDriftPp).toBeLessThan(1);
+    expect(r.drift[1]).toBeGreaterThan(10); // the first $10 buys on BNB Smart Chain only
+    // "auto" counts buys worth making (ADR 0024): BNB Smart Chain buys 2 of its 6 tokens a day and Ethereum one with each transfer, where
+    // they bought 6 and 4. Measured before that: 390 transactions, 0.86% in costs, 0.02 points off after 30 days; now 255, 0.48% and 3.0.
+    expect(r.drift[10]).toBeLessThan(9);
+    expect(r.maxDriftPp).toBeLessThan(3.5);
     expect(r.boughtUsd / r.depositedUsd).toBeGreaterThan(0.95);
-    expect(r.feePct).toBeLessThan(1);
+    expect(r.feePct).toBeLessThan(0.5);
+    expect(r.txs).toBeLessThan(260);
   });
 
-  it("$10 a day into 55 tokens: all 55 are bought by day 20, in about 37 transactions a day", { timeout: 60_000 }, async () => {
+  it("$10 a day into 55 tokens: 49 are bought by day 20, in about 30 transactions a day, at 0.7% in costs", { timeout: 60_000 }, async () => {
     const r = await month({ chain: "solana", coin: "USDC", usd: 10, tokens: 55, ...base, deposits: 20 });
-    expect(r.tokensBought).toBe(55);
-    expect(r.maxDriftPp).toBeLessThan(1);
+    // Ethereum's lane gets a transfer every fourth day and buys one of its 11 tokens with it (ADR 0024): 5 by day 20, each in its turn.
+    expect(r.tokensBought).toBe(49);
+    expect(r.buys.ethereum).toBe(5);
+    expect(r.maxDriftPp).toBeLessThan(2.5);
     expect(r.boughtUsd / r.depositedUsd).toBeGreaterThan(0.95);
-    // 27 Solana tokens are bought every day, $0.18 at a time: the count of transactions is the basket's, not the deposit's.
+    // 27 Solana tokens are bought every day, $0.18 at a time (each worth making there); BNB Smart Chain buys 2 or 3 of its 17 a day.
+    // Measured before ADR 0024: 744 transactions and 1.26% in costs; now 607 and 0.69%.
     expect(r.txs / 20).toBeGreaterThan(30);
-    expect(r.feePct).toBeLessThan(2);
+    expect(r.txs).toBeLessThan(620);
+    expect(r.feePct).toBeLessThan(0.7);
   });
 
   it("$2 a day into 6 tokens: Ethereum's token is bought once in the month, when its sixth of the deposits is worth a transfer", {

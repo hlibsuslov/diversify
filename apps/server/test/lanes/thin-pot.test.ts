@@ -117,6 +117,7 @@ describe("a pot too thin for every token's share", () => {
     await rig.app.scheduler.tick();
     const first = buys("bsc");
     expect(first.map((e) => e.assetOut)).toEqual([AWAY[0]]);
+    expect(usdOf(first[0]!.amountIn)).toBeCloseTo(2.4755, 3);
     expect(first.reduce((n, e) => n + BigInt(e.amountIn), 0n)).toBe(units("bsc", 2.475531));
     const owed = readOwed(store(), `${s.id}:bsc`);
     for (const token of AWAY.slice(1)) expect(owed.get(token)).toBeCloseTo(0.4951, 3);

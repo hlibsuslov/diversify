@@ -13,6 +13,7 @@ const MIN = 60_000;
 let w: World;
 afterEach(() => w.close());
 
+// $100: Ethereum's $20 buys 2 of its 4 tokens, the buys worth making (ADR 0024); the other two follow with later deposits.
 const twenty = () => world({ tokens: 20, weights: "equal", moves: true, schedule: SCHEDULE });
 const transfers = () => listBridgeOps(w.rig.app.store, {}).filter((op) => op.kind === "lane");
 
@@ -25,7 +26,7 @@ describe("one chain down", () => {
     w.deposit("solana", "USDC", 100);
     await w.settle();
     let r = await w.report();
-    expect(r.buys).toEqual({ solana: 10, bsc: 0, ethereum: 4 });
+    expect(r.buys).toEqual({ solana: 10, bsc: 0, ethereum: 2 });
     // Nothing is started towards a chain that is down: its $30 is still on Solana, where it can be withdrawn or planned again.
     expect(r.transfers).toBe(1);
     expect([r.potUsd, r.owedUsd]).toEqual([0, 30]);
@@ -40,7 +41,7 @@ describe("one chain down", () => {
     w.wait(60 * MIN);
     await w.settle();
     r = await w.report();
-    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 4 });
+    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 2 });
     expect(r.potUsd + r.owedUsd).toBe(0);
     await w.check();
   });
@@ -76,7 +77,7 @@ describe("one chain down", () => {
     w.wait(60 * MIN);
     await w.settle();
     r = await w.report();
-    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 4 });
+    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 2 });
     expect(r.transfers).toBe(2);
     await w.check();
   });
@@ -105,7 +106,7 @@ describe("the provider between the chains", () => {
     w.wait(120 * MIN); // the pause between tries has grown meanwhile
     await w.settle();
     r = await w.report();
-    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 4 });
+    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 2 });
     await w.check();
   });
 
@@ -124,7 +125,7 @@ describe("the provider between the chains", () => {
     w.wait(11 * MIN);
     await w.settle();
     r = await w.report();
-    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 4 });
+    expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 2 });
     expect(r.feePct).toBeLessThan(0.5);
     await w.check();
   });
@@ -182,7 +183,7 @@ describe("deposits while transfers are under way", () => {
 
     await w.settle();
     const r = await w.report();
-    expect(r.buys).toEqual({ solana: 30, bsc: 18, ethereum: 12 });
+    expect(r.buys).toEqual({ solana: 30, bsc: 18, ethereum: 4 });
     expect([r.transfers, r.owedUsd, r.waits]).toEqual([6, 0, {}]);
     await w.check();
   });

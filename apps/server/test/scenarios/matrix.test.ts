@@ -84,24 +84,26 @@ describe("one deposit into a basket over three chains", () => {
     expect(rows.length).toBe(61);
   });
 
-  it("buys every token of a full basket from $200, whichever chain it lands on: 60 buys, two transfers, costs under 0.5%", () => {
+  it("from $200 into a full basket, whichever chain it lands on: 53 buys worth making, two transfers, costs under 0.3%", () => {
     for (const land of LANDS) {
       const r = row({ ...land, usd: 200, tokens: MAX_BASKET_ITEMS });
-      expect([r.tokensBought, r.transfers, r.potUsd, r.owedUsd]).toEqual([MAX_BASKET_ITEMS, 2, 0, 0]);
-      expect(r.txs).toBeLessThanOrEqual(MAX_BASKET_ITEMS + 4);
-      expect(r.feePct).toBeLessThan(0.5);
-      expect(r.quotes).toBe(MAX_BASKET_ITEMS);
+      // Ethereum's $40 buys 5 of its 12 tokens: $3.33 a token is a buy within the limit and not one worth making (ADR 0024).
+      expect([r.tokensBought, r.transfers, r.potUsd, r.owedUsd]).toEqual([53, 2, 0, 0]);
+      expect(r.buys).toEqual({ solana: 30, bsc: 18, ethereum: 5 });
+      expect(r.txs).toBeLessThanOrEqual(53 + 4);
+      expect(r.feePct).toBeLessThan(0.3);
+      expect(r.quotes).toBe(53);
     }
   });
 
-  it("buys all 55 tokens from $100, with two transfers and under 1% in costs", () => {
+  it("buys 46 of 55 tokens from $100, with two transfers and under 0.35% in costs; all 55 from $1,000", () => {
     for (const land of LANDS) {
       const r = row({ ...land, tokens: 55 });
-      // Solana and BNB Smart Chain: everything. From Ethereum the smaller share waits for a transfer worth its fee.
-      if (land.chain !== "ethereum") expect([r.tokensBought, r.transfers]).toEqual([55, 2]);
-      expect(r.tokensBought).toBeGreaterThanOrEqual(44);
-      expect(r.feePct).toBeLessThan(1);
-      expect(r.txs).toBeLessThanOrEqual(55 + 4);
+      expect([r.tokensBought, r.transfers]).toEqual([46, 2]);
+      expect(r.buys.ethereum).toBe(2);
+      expect(r.feePct).toBeLessThan(0.35);
+      expect(r.txs).toBeLessThanOrEqual(46 + 4);
+      expect(row({ ...land, usd: 1000, tokens: 55 }).tokensBought).toBe(55);
     }
   });
 
@@ -110,7 +112,8 @@ describe("one deposit into a basket over three chains", () => {
     // on that route), about $7.9 from Solana (0.8 bps).
     for (const tokens of BASKETS) {
       const bsc = row({ ...LANDS[1]!, usd: 50, tokens });
-      expect(bsc.tokensBought).toBe(tokens - tokensOn(tokens, "ethereum"));
+      expect(bsc.buys.ethereum).toBe(0);
+      expect(bsc.buys.solana).toBe(tokensOn(tokens, "solana"));
       expect([bsc.transfers, bsc.waits]).toEqual([1, { "owed:size": 1 }]);
       const sol = row({ ...LANDS[0]!, usd: 50, tokens });
       expect([sol.transfers, sol.owedUsd]).toEqual([2, 0]);

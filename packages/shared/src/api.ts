@@ -746,8 +746,9 @@ export function catchUpOf(input: { catchUpBps?: number | undefined; rebalance?: 
 export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? "drift" : "weights");
 
 /**
- * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as the fee limit allows (a leg below the smallest buy is dropped and its
- * share goes to the others, the left-out tokens go first next time); "all" for every token of the basket, each with its weight's
+ * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as are worth making, a buy whose network fee is at most a quarter
+ * of the fee limit, and one token from a pot that pays for none of those (ADR 0024; the share of a token left out goes to the others, and it
+ * goes first next time); "all" for every token of the basket, each with its weight's
  * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
  * what is kept for it is worth a buy.
  */
@@ -757,7 +758,7 @@ export type MaxAssetsPerBuy = z.infer<typeof MaxAssetsPerBuy>;
 /**
  * How eagerly a strategy spends. instant: buys what is buyable now, within the strategy's limits (what strategies made before this
  * setting do). adaptive: buys the legs that are worth their network fee; with a number of tokens or "all" it accumulates the rest per
- * token, each token's share kept for it, and with "auto" it spends that money on the others and owes the rest (ADR 0016). economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
+ * token, each token's share kept for it, and with "auto" it spends that money on the others and owes the rest (ADR 0016, 0024). economy: like adaptive, but a leg is bought only once its fee is within half of maxFeePct.
  * Absent on older strategies, which read back as "instant"; a new strategy starts on "adaptive".
  */
 export const ExecutionMode = z.enum(["instant", "adaptive", "economy"]);
@@ -793,7 +794,7 @@ export const StrategyInput = z.object({
   rebalance: Rebalance.optional(),
   catchUpBps: CatchUpBps.optional(),
   /**
-   * At most this many different tokens per batch (fee control), or "auto": as many as the fee limit allows. Either way no
+   * At most this many different tokens per batch (fee control), or "auto": as many as are worth making (ADR 0024). Either way no
    * buy is planned below the smallest one maxFeePct allows (its network fee over maxFeePct), so a batch makes at most
    * batch / that many legs.
    */

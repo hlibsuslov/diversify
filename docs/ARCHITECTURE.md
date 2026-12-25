@@ -369,7 +369,8 @@ asset of the pot too small to pay for the legs stays in it. With catch-up off, t
 their share (`owed:<strategy>`) and go first next time; a buy sent back to the pot is owed again. A gas top-up comes
 out of a batch that buys anything at all, sized back to the reserve plus the fees of the swaps planned; its own fee
 counts against the limit, and it never shrinks a leg below the smallest. "auto" also remembers what a token got beyond its share
-(below zero in the ledger), so the weights come back (ADR 0016). With `maxAssetsPerBuy` "all", or a number in the adaptive
+(below zero in the ledger), so the weights come back (ADR 0016), and counts only buys worth making: a network fee of at most a quarter
+of the limit, or one token from a pot that pays for none of those (ADR 0024). With `maxAssetsPerBuy` "all", or a number in the adaptive
 or economy execution mode (`engine/execution-mode.ts`), a leg below the smallest is held instead of dropped: the batch keeps every
 token's weighted share, buys the legs worth their fee and leaves the others' money in the pot reserved for their token
 (`held`, like a token set aside under policy "keep"); a token the batch buys anyway takes its reserve along, and a reserve alone

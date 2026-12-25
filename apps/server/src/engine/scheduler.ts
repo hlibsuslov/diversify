@@ -1161,7 +1161,7 @@ export class BatchScheduler {
    * "auto": a token whose money could only be kept now (set aside, or a buy its venue finds too small) takes no place in the batch while
    * what is due to it is itself below the smallest buy. It is owed it, and the money buys the others (ADR 0016).
    */
-  private withoutLater(s: StrategyRow, input: SplitInput, cantBuy: (token: string, dueUsd: number) => boolean): SplitInput {
+  private withoutLater(input: SplitInput, cantBuy: (token: string, dueUsd: number) => boolean): SplitInput {
     const due = splitBatch({ ...input, hold: true, maxLegs: Number.POSITIVE_INFINITY });
     const later = due.filter((l) => l.small && l.token !== CASH && cantBuy(l.token, (l.shareBps / 10_000) * (input.batchUsd ?? 0))).map((l) => l.token);
     return later.length > 0 && later.length < due.length ? { ...input, later: new Set(later) } : input;
@@ -1292,7 +1292,7 @@ export class BatchScheduler {
     if (sharing && !hold) input = { ...input, maxLegs: Math.max(1, Math.floor(((feePct / 100) * batchUsd!) / pooledLegFeeUsd + 1e-9)) };
     if (s.maxAssetsPerBuy === "auto" && !group.simulated) {
       const cantBuy = (token: string, dueUsd: number) => exclude.has(token) || this.venueNeed(s, substitutes.get(token) ?? token, dueUsd) !== null;
-      input = this.withoutLater(s, input, cantBuy);
+      input = this.withoutLater(input, cantBuy);
     }
     let legs = this.split(s, input);
     // Holding, the legs left out keep their money, which pays for nothing now: the largest legs whose fees together stay within feePct
