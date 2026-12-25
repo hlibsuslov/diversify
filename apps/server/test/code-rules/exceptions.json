@@ -186,7 +186,7 @@
     "apps/web/src/features/baskets/asset-finder-dialog.tsx CatalogLine": 45,
     "apps/web/src/features/baskets/basket-dialog.tsx Editor": 63,
     "apps/web/src/features/baskets/basket-dialog.tsx submit": 34,
-    "apps/web/src/features/baskets/basket-dialog.tsx {entries.map(({ row, i }, pos) => {": 32,
+    "apps/web/src/features/baskets/basket-dialog.tsx {entries.map(({ row, i }, pos) => {": 31,
     "apps/web/src/features/home/customize-motion.ts useLayoutEffect": 28,
     "apps/web/src/features/home/home-status.tsx HomeStatus": 70,
     "apps/web/src/features/home/watchlist-editor.tsx WatchlistEditor": 26,
@@ -270,7 +270,6 @@
     "apps/web/src/dev/mock-data.ts buildStrategies": 196,
     "apps/web/src/dev/mock-data.ts recentBuys": 151,
     "apps/web/src/features/baskets/basket-dialog.tsx Editor": 541,
-    "apps/web/src/features/baskets/basket-dialog.tsx {entries.map(({ row, i }, pos) => {": 121,
     "apps/web/src/features/home/customize-motion.ts useCustomizeDrag": 161,
     "apps/web/src/features/live/notify.tsx createNotifier": 131,
     "apps/web/src/features/strategies/strategy-dialog.tsx Editor": 499
