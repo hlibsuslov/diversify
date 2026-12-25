@@ -11,7 +11,7 @@ executor lets through unless fees rose since.
 |---|---|
 | swap | `estimateSwapFee(level)`. Solana: a real Jupiter `/swap` build at the level's priority (base fee per signature plus priority), cached 30 s, a stale value for up to 30 min when Jupiter is slow, never a guess; less where the strategy's own swaps paid less, see below. EVM: typical swap gas × the current gas price; more when the quote, or the simulation of the built swap, says the swap uses more. Less never lowers it. |
 | approval | EVM only, for a token-paid swap (exact-amount approvals; two while the Uniswap API venue is on: Permit2 and the router). Solana has none. Once per router in a batch, see below. |
-| delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units). EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
+| delivery | `estimateDeliveryFee(asset, level)`: one send of the bought token. Solana: exactly the transfer variant `sign()` picks (5,000 lamports, plus the priority price over the transfer's 2,000 or 80,000 compute units); a whole signature also when `DIVERSIFY_SWEEP` then shares one between several sends, because how many is only known when they go. EVM: 21k gas for the coin, 65k for a token. A chain without it counts a swap's (never less). |
 
 `plannedTransfers(destination)`: a forward pays one send; a direct buy whose policy may fall back to forwarding is counted with it;
 direct-or-defer never sends; hold never sends.
@@ -43,6 +43,10 @@ and 5,023, and a long route on a busy market may pay 215,000 at `standard` where
   build count the dearest swap fee the strategy saw in those 6 hours and a quarter more, where that is below the estimate
   (`plannedSwapFee`, `engine/seen-fees.ts`). One dear swap among them brings the estimate back. The estimate is still asked for every
   time: no estimate, no plan.
+- **A fill its market maker pays for costs the wallet no network fee** (a Jupiter order, `SwapQuote.networkFee` 0): both checks count
+  the swap at 0, the send that follows and earlier tries still count. Where the caller prices the coin in the output, the order and
+  the pinned route are compared by what they leave after fees: the pinned route less its 5,000-lamport signature. Plans still count
+  a paid swap for every token.
 - The plan is one number for a strategy, not one per token: a basket with one coin on a busy pool is planned at that coin's fee. The
   wallet's SOL budget (account rent, the gas refill) still counts the estimate, which is the higher of the two.
 

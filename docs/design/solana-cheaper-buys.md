@@ -237,6 +237,20 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
   `FEES.md`; with `feePolicy` portfolio the batch's allowance already covers it.
 - Files: `engine/fees.ts`, `engine/scheduler.ts`, `engine/executor.ts`, `chains/solana/driver.ts`, `docs/FEES.md`.
 
+**Not built (2026-12-25): the premise does not hold, and the fee limit would not either.**
+
+- A sweep's size is not known when a buy is planned or checked. Forwards are swept as they become ready: a forward waits 5 s for
+  company while buys of the batch still run (`SWEEP_WAIT_MS`, `wallet-work.ts:117`), then goes with what is there. With four buys in
+  flight a sweep of six is the exception; two or three is the rule, and one happens. "Planned at 834, paid 5,000" is then not the
+  rare case this proposal names it.
+- The forward is its own execution and is not held to the buy's limit: once the buy is made the token has to be sent, whatever the
+  send costs. A buy checked with a send of 834 lamports whose send then costs 2,500 or 5,000 paid more than `maxFeePct` of itself: for
+  the smallest buy this proposal lets through (5,839 lamports of fees planned) up to 10,005, 71% over its allowance. No other check
+  of the engine is optimistic in that way; `FEES.md` says a buy pays at most `maxFeePct` of itself.
+- What would make it sound, each an owner's decision: sweeps that wait for all forwards of a batch (later delivery, a known share);
+  or a forward that waits for company while sending alone would put its buy over the limit (tokens stay on the strategy's wallet
+  longer). With `feePolicy` portfolio the same holds for the batch as a whole.
+
 ### P3. The recipient's rent is planned, and its accounts are opened together
 
 - `accountRent` (`scheduler.ts:1455`) also asks `accountSetupCosts(recipient, tokens)` for a strategy that forwards or delivers
@@ -259,6 +273,18 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
 - `guardFees` uses a quote's `networkFee` as the swap part. The planner plans a paid swap, except for a token whose last three buys
   were fills: the forward's fee only.
 - Files: `chains/types.ts`, `chains/solana/order-venue.ts`, `chains/solana/driver.ts`, `engine/executor.ts`, `engine/fees.ts`.
+
+**Built (2026-12-25)**, except the planner's part:
+
+- `SwapQuote.networkFee` is `0n` on an order's quote. The check before the build counts it as the swap's fee; the check before the
+  signature counts the transaction's own (`exactFee: 0n`, P1). The send that follows and what earlier tries paid still count.
+- Choosing between the pinned route and the order (`chooseNetOfFees`, `driver.ts`): with the caller's `outPerNative`, the pinned
+  route is counted less its 5,000-lamport signature and the order less nothing; the venue's margin is then asked of what is left.
+  The pinned route's priority fee is not counted (it is only known once the swap is built), so Metis is never made to look dearer
+  than it is. Without that price: by output alone, as before.
+- **Not built: planning a token "whose last three buys were fills" at no swap fee.** The plan has one fee for a batch, not one a
+  token (see P1), and a plan of no fee for a token that the next quote routes through Metis would make a buy the check then refuses.
+  A plan stays a paid swap; the fill only makes the check pass where the fee rose since.
 
 ### P5. The rent comes back
 

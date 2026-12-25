@@ -206,6 +206,55 @@ describe("a swap built to pay more than the buy's fee limit allows", () => {
   });
 });
 
+describe("a fill its market maker pays for (SwapQuote.networkFee 0)", () => {
+  /** Every quote is such a fill, and its transaction costs the wallet nothing. */
+  function makerPays() {
+    const mock = app.chains.mock;
+    const quote = mock.quote.bind(mock);
+    vi.spyOn(mock, "quote").mockImplementation(async (req) => ({ ...(await quote(req)), networkFee: 0n }));
+  }
+
+  it("is checked at no swap fee: a fee that rose since the plan refuses a swap of ours, not the fill", async () => {
+    const seen = fees(0.01, () => 0);
+    const w = await wallet();
+    await strategy(w, ONE);
+    const [paid, filled] = [await deposit(w, usd(1.5)), await deposit(w, usd(1.5))].flat();
+    // The estimate triples before either runs: $0.03 is 2% of $1.50.
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.03));
+    const refused = await app.executor.drive(paid!.id);
+    expect(refused.status).toBe("skipped");
+    expect(refused.error).toMatch(/fee ~\$0\.030 is too high for a \$1\.50 buy/);
+
+    makerPays();
+    const done = await app.executor.drive(filled!.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    expect(seen.signed).toHaveLength(1);
+    // A fill says nothing of what a swap costs: it is not remembered for the plan.
+    expect(app.store.getExecution(filled!.id)!.params.builtFee).toBeUndefined();
+  });
+
+  it("still pays for the send that follows it: a forwarded fill is held to its limit with that fee", async () => {
+    // The simulator prices a send like a swap: a forwarded buy is planned at $0.02, so 2% needs $1.00.
+    fees(0.01, () => 0);
+    makerPays();
+    const w = await wallet();
+    const to = `0x${"ab".repeat(19)}${String(++seq).padStart(2, "0")}`;
+    const book = await call("POST", "/api/address-book", { chain: "mock", label: `Hold ${seq}`, address: to, password: PASSWORD });
+    expect(book.status, JSON.stringify(book.body)).toBe(200);
+    await strategy(w, ONE, { destination: { mode: "forward", address: to, delivery: "forward" }, maxFeePct: 2 });
+    const [first, second] = [await deposit(w, usd(1.1)), await deposit(w, usd(1.1))].flat();
+    // Fees double: a swap of ours and its send would be $0.04, the fill pays the send alone, $0.02 of the $0.022 allowed.
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.02));
+    const done = await app.executor.drive(first!.id);
+    expect(done.status, done.error ?? "").toBe("confirmed");
+    // At three times the send alone is over.
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.03));
+    const refused = await app.executor.drive(second!.id);
+    expect(refused.status).toBe("skipped");
+    expect(refused.error).toMatch(/fee ~\$0\.030 is too high for a \$1\.10 buy/);
+  });
+});
+
 describe("a plan made of what swaps really paid", () => {
   it("buys what the estimate alone would hold back, once three swaps were paid, and every buy it plans is let through", async () => {
     // The estimate is read on a busy route ($0.03); this strategy's swaps are built to pay $0.01.

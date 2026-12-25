@@ -1295,7 +1295,15 @@ export class Executor {
     // empty wallet, and there is nothing to simulate anyway — the quote is the paper result.
     // The first look leaves the approval out: whether this buy sends one is only known once it is built, from the allowance read then.
     const guardFees = (op: BuyOperation, approves = false) =>
-      this.guardFees(e, strategy, driver, { ...op, usdIn: limits.usdIn!, maxFeePct: maxFeePct!, approves, gas: quote.swapGas });
+      this.guardFees(e, strategy, driver, {
+        ...op,
+        usdIn: limits.usdIn!,
+        maxFeePct: maxFeePct!,
+        approves,
+        gas: quote.swapGas,
+        // A fill its maker pays for: the swap costs the wallet nothing, whatever a swap of ours would (SwapQuote.networkFee).
+        ...(quote.networkFee !== undefined ? { swapFee: quote.networkFee } : {}),
+      });
     // A forward sends the output on after the buy: its fee is part of what the strategy's limit covers (as the planner counted it).
     // A conversion pays for itself and for the stock's buy that follows (and its forward, where the strategy forwards): one operation.
     let operation: BuyOperation =

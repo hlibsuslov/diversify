@@ -121,7 +121,7 @@ import { redactSecrets } from "../../lib/redact.ts";
 import { JupiterClient, JupiterError, type JupiterPriorityLevel, type JupiterToken } from "./jupiter.ts";
 import { VERIFIED_ORDER_ROUTERS, assertSafeOrderTransaction, proveOrderSwap, type VerifiedOrder } from "./order-guard.ts";
 import { ORDER_VENUE, OrderTxPayload, OrderVenue, SIGN_TIME_MIN_TTL_SEC, isOrderPayload } from "./order-venue.ts";
-import { VENUE_OFF, chooseQuote, type VenueLog, type VenueSetting } from "../venue.ts";
+import { VENUE_OFF, chooseAmong, type VenueLog, type VenueSetting } from "../venue.ts";
 import { addressFromSolanaSecret, generateSolanaKey, isValidSolanaAddress, parseSolanaSecret } from "./keys.ts";
 
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -927,7 +927,7 @@ export class SolanaDriver implements ChainDriver {
     if (compared && req.fairOut !== undefined && pinned.value.expectedOut * 10_000n >= req.fairOut * BigInt(10_000 - venue.minAdvantageBps))
       return pinned.value;
     const [order] = await Promise.allSettled([this.orderVenue.quote(req, { onlyChance: !compared })]);
-    return chooseQuote(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps);
+    return chooseNetOfFees(pinned, order, req.venueMarginBps ?? venue.minAdvantageBps, req.outPerNative);
   }
 
   directSkipsVenues(): boolean {
@@ -2466,6 +2466,26 @@ function readPayload(tx: PreparedTx): TxPayload {
   const parsed = TxPayload.safeParse(tx.payload);
   if (!parsed.success) throw new Error("Prepared transaction has no Solana payload");
   return parsed.data;
+}
+
+/**
+ * The pinned route or the order, by what each leaves after its network fee where the caller prices the coin in the output
+ * (SwapQuoteRequest.outPerNative): an order's maker pays its fee, a swap of ours pays at least its signature. Its priority fee is only
+ * known once it is built, so it is not counted: the pinned route is never made to look dearer than it is. Without that price, by
+ * output alone.
+ */
+function chooseNetOfFees(
+  pinned: PromiseSettledResult<SwapQuote>,
+  order: PromiseSettledResult<SwapQuote | null>,
+  marginBps: number,
+  outPerNative: number | undefined,
+): SwapQuote {
+  const fulfilled = <T>(value: T): PromiseSettledResult<T> => ({ status: "fulfilled", value });
+  const priced = <T extends SwapQuote | null>(r: PromiseSettledResult<T>, fee: bigint): PromiseSettledResult<T> =>
+    r.status === "fulfilled" && r.value ? fulfilled({ ...r.value, gasEstimate: r.value.networkFee ?? fee }) : r;
+  const best = chooseAmong(priced(pinned, BASE_FEE_LAMPORTS), [{ result: priced(order, BASE_FEE_LAMPORTS), marginBps }], outPerNative);
+  // The quotes as they were given, not the copies priced for the comparison.
+  return order.status === "fulfilled" && order.value && best.venue === order.value.venue ? order.value : (pinned as PromiseFulfilledResult<SwapQuote>).value;
 }
 
 /**
