@@ -11,6 +11,7 @@ import {
   CHAINS,
   type ChainKey,
   DEFAULT_PLACEMENT_RULES,
+  LANE_RUNNABLE,
   laneRoutes,
   type LiquidityGrade,
   liquidityProfile,
@@ -182,7 +183,7 @@ async function placeItems(app: App, req: BasketCheckRequest, found: Found[], wei
   const chains = [...new Set(found.flatMap((f) => f.asset?.tokens.map((t) => t.token.chain) ?? []))];
   const terms = buyTerms(app.store, undefined);
   const networkFeeUsd = await networkFees(deps, chains, terms);
-  const routes = laneRoutes((c) => app.chains.enabled(c));
+  const routes = laneRoutes((c) => app.chains.enabled(c), LANE_RUNNABLE);
   const maxBridgeFeePct = app.store.getSettings().crossChain.maxBridgeFeePct;
   return found.map((f, i) => {
     const weight = weights[i];
