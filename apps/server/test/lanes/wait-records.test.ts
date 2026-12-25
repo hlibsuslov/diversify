@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.ts";
 import { buildServer } from "../../src/api/http.ts";
 import { loadConfig } from "../../src/config.ts";
+import { RelayError } from "../../src/chains/relay/client.ts";
+import { listBridgeOps } from "../../src/db/bridge-store.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { ethUsdc, FakeRelay, laneWorld, usd, type LaneWorld } from "./funder-rig.ts";
@@ -118,6 +120,30 @@ describe("each thing that holds owed money has its own code", () => {
     const wait = (await owed())?.wait;
     expect(wait?.code).toBe("provider");
     expect(Date.parse(wait?.at ?? "")).toBeGreaterThan(clock);
+  });
+
+  it("a payout Relay could not make: the reason says so, nothing is signed, and it is asked again later, each time later", async () => {
+    relay.error = new RelayError(
+      "http",
+      "Relay could not pay the receiving wallet when it tried the transfer (Blacklistable: account is blacklisted): the coin or the chain refuses that payment. Nothing was sent",
+      { status: 400, errorCode: "DESTINATION_TX_FAILED" },
+    );
+    deposit(40);
+    expect(await funder().tick()).toMatchObject([{ outcome: "waiting" }]);
+    const first = await owed();
+    expect(first?.reason).toMatch(/^Relay's quote failed: Relay could not pay the receiving wallet .*account is blacklisted/);
+    expect(first?.wait?.code).toBe("provider");
+    const pause = Date.parse(first?.wait?.at ?? "") - clock;
+    expect(pause).toBeGreaterThan(0);
+    // Before its time nobody is asked; after it, once, and the next pause is longer.
+    const asked = relay.asked.length;
+    await funder().tick();
+    expect(relay.asked.length).toBe(asked);
+    clock += pause + 1;
+    await funder().tick();
+    expect(relay.asked.length).toBe(asked + 1);
+    expect(Date.parse((await owed())?.wait?.at ?? "") - clock).toBeGreaterThan(pause);
+    expect(listBridgeOps(store())).toEqual([]);
   });
 
   it("too small: what is there, what it takes and what it would cost", async () => {

@@ -352,6 +352,19 @@ describe("errors", () => {
     expect(h.calls).toHaveLength(1);
   });
 
+  // Relay fills on paper before it quotes. Read on 2026-12-24 (docs/research/2026-12-24-bridge-routes.md): 27 quotes that would pay USDC
+  // to an address its issuer blocks were answered 400 with this code and message.
+  it("says what a payout Relay could not make on the destination means, in words the owner can act on", async () => {
+    const body = { message: "Blacklistable: account is blacklisted", errorCode: "DESTINATION_TX_FAILED" };
+    const h = harness({ quoteMinIntervalMs: 0 }, [json(body, { status: 400 })]);
+    const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;
+    expect(err).toMatchObject({ kind: "http", status: 400, errorCode: "DESTINATION_TX_FAILED" });
+    expect(err.message).toBe(
+      "Relay could not pay the receiving wallet when it tried the transfer (Blacklistable: account is blacklisted): the coin or the chain refuses that payment. Nothing was sent",
+    );
+    expect(h.calls).toHaveLength(1);
+  });
+
   it("reports an error page that is not JSON by its status", async () => {
     const h = harness({ quoteMinIntervalMs: 0 }, [new Response("<html>Bad gateway</html>", { status: 502 })]);
     const err = (await h.client.quote(moveOf(fixture(ETH_TO_SOL))).catch((e: unknown) => e)) as RelayError;

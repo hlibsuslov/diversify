@@ -82,7 +82,7 @@
     "apps/server/src/chains/relay/checks.ts checkEvmSteps": 32,
     "apps/server/src/chains/relay/checks.ts checkOrder": 47,
     "apps/server/src/chains/relay/checks.ts checkSolanaSteps": 53,
-    "apps/server/src/chains/relay/client.ts request": 33,
+    "apps/server/src/chains/relay/client.ts request": 30,
     "apps/server/src/chains/solana/direct.ts proveDirectDelivery": 67,
     "apps/server/src/chains/solana/driver.ts ask": 30,
     "apps/server/src/chains/solana/driver.ts getTxStatus": 74,
