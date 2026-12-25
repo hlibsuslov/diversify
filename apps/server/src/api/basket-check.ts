@@ -11,7 +11,6 @@ import {
   CHAINS,
   type ChainKey,
   DEFAULT_PLACEMENT_RULES,
-  laneRoutes,
   type LiquidityGrade,
   liquidityProfile,
   MAX_CHECKED_READS,
@@ -27,6 +26,7 @@ import {
   weightsWithin,
 } from "@diversify/shared";
 import type { App } from "../app.ts";
+import { laneRoutesHeld } from "../engine/lane-route-gas.ts";
 import { errorMessage } from "../chains/registry.ts";
 import {
   buyTerms,
@@ -182,7 +182,8 @@ async function placeItems(app: App, req: BasketCheckRequest, found: Found[], wei
   const chains = [...new Set(found.flatMap((f) => f.asset?.tokens.map((t) => t.token.chain) ?? []))];
   const terms = buyTerms(app.store, undefined);
   const networkFeeUsd = await networkFees(deps, chains, terms);
-  const routes = laneRoutes((c) => app.chains.enabled(c));
+  // A check asks nobody: the network fees are those the model holds already.
+  const routes = laneRoutesHeld(app.chains);
   const maxBridgeFeePct = app.store.getSettings().crossChain.maxBridgeFeePct;
   return found.map((f, i) => {
     const weight = weights[i];

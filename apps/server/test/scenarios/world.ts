@@ -6,6 +6,8 @@ import {
   LANE_RUNNABLE,
   laneCoinAddress,
   laneRoutes,
+  relayRouteParts,
+  type LaneGasNow,
   type BasketItem,
   type BridgeState,
   type ChainKey,
@@ -17,6 +19,7 @@ import type { RelayMove } from "../../src/chains/relay/contracts.ts";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import { listBridgeOps, transitionBridgeOp } from "../../src/db/bridge-store.ts";
 import type { ExecutionRow, WalletRow } from "../../src/db/store.ts";
+import { followRouteGas } from "../../src/engine/lane-route-gas.ts";
 import { LaneFunder } from "../../src/engine/lane-funder.ts";
 import { planDeposit } from "../../src/engine/planner.ts";
 import { reconcile } from "../../src/engine/reconcile.ts";
@@ -94,7 +97,7 @@ function scenarioVerdict(q: ScenarioQuote, asked: { maxFeePct: number; ownGasUsd
  * | Solana | $0.000864 | docs/FEES.md ("Solana at economy") |
  * | BNB Smart Chain | $0.006085 | ADR 0016 (the incident of 2026-12-22: a smallest buy of $0.61 at 1%) |
  * | Ethereum | $0.0288, an approval $0.0072 | docs/design/evm-small-buys.md (0.1 gwei, ETH at $1,440, 2026-12-11) |
- * | a move | the route model of packages/shared/src/lane-routes.ts | fitted from Relay quotes read 2026-12-17 (docs/CHAIN_LANES.md) |
+ * | a move | the route model of packages/shared/src/lane-routes.ts at the stub's network fees | Relay's price list and the fees of both sides, quotes read 2026-12-24 (docs/CHAIN_LANES.md) |
  *
  * A token is $10 with 18 decimals on every chain; USDT and USDC are $1 (6 decimals, 18 on BNB Smart Chain).
  */
@@ -112,6 +115,8 @@ const APPROVAL_FEE_USD: Record<Chain3, number> = { solana: 0, bsc: 0, ethereum: 
 const SEND_FEE_USD: Record<Chain3, number> = { solana: 0.000288, bsc: 0.001978, ethereum: 0.00936 };
 /** What the source chain charges for one move: the deposit into Relay's contract (a token send) and, on Ethereum, its approval. */
 export const MOVE_GAS_USD: Record<Chain3, number> = { solana: 0.000288, bsc: 0.001978, ethereum: 0.01656 };
+/** The same fees as the route model takes them (engine/lane-route-gas.ts): the stub's Relay is priced on the chains the engine reads. */
+const STUB_GAS: LaneGasNow = Object.fromEntries(CHAINS3.map((c) => [c, { sendUsd: SEND_FEE_USD[c], originUsd: MOVE_GAS_USD[c] }]));
 const STABLE_DECIMALS: Record<Chain3, number> = { solana: 6, bsc: 18, ethereum: 6 };
 /** Transactions one lane transfer signs on its source chain (docs/CHAIN_LANES.md, the measured table: an approval and a deposit on EVM). */
 export const MOVE_TXS: Record<Chain3, number> = { solana: 1, bsc: 2, ethereum: 2 };
@@ -325,6 +330,8 @@ export async function world(o: WorldOptions): Promise<World> {
       const coin = laneCoinAddress(chain, "USDC") === asset || laneCoinAddress(chain, "USDT") === asset;
       return coin ? Number(amount) / 10 ** STABLE_DECIMALS[c] : (Number(amount) / 1e18) * 10;
     });
+    // The route model reads the stubs' network fees from here on, not what the chains answered before they were stubbed.
+    followRouteGas(rig.app.chains, rig.app.prices);
     funder = new LaneFunder({
       store,
       prices: rig.app.prices,
@@ -337,7 +344,7 @@ export async function world(o: WorldOptions): Promise<World> {
     });
   };
   let funder!: LaneFunder;
-  const routes = laneRoutes(() => true, LANE_RUNNABLE);
+  const routes = laneRoutes(() => true, LANE_RUNNABLE, { gas: STUB_GAS });
   const provider: Provider = { down: false, costTimes: 1, extraSec: 0, asked: [] };
   const arrivals = new Map<string, number>();
   const quote = async (m: RelayMove) => {
@@ -350,9 +357,10 @@ export async function world(o: WorldOptions): Promise<World> {
       (r) => r.provider === "relay" && r.from.chain === from.chain && r.from.coin === from.coin && r.to.chain === to.chain && r.to.coin === to.coin,
     );
     if (!route) throw new Error(`no route ${from.chain} ${from.coin} to ${to.chain} ${to.coin}`);
-    // The model's fixed part holds the origin network fee, which the funder counts on its own: the provider keeps the rest.
-    const gas = MOVE_GAS_USD[m.originChain as Chain3];
-    const keepsUsd = Math.max(0, (route.fixedUsd + (usd * route.bps) / 10_000) * provider.costTimes - gas);
+    // What Relay keeps: its flat fee, the fill's network fee and its share. The origin's network fee is the wallet's own, and the
+    // funder counts it by itself.
+    const parts = relayRouteParts(from, to, { gas: STUB_GAS })!;
+    const keepsUsd = (parts.flatUsd + parts.destinationUsd + (usd * route.bps) / 10_000) * provider.costTimes;
     const requestId = `0x${provider.asked.length.toString(16).padStart(64, "0")}`;
     arrivals.set(requestId, route.timeSec + CONFIRM_SEC[m.originChain as Chain3]);
     const scenario: ScenarioQuote = {

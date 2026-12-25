@@ -1,10 +1,8 @@
 import {
   CASH,
   CHAINS,
-  LANE_RUNNABLE,
   LANE_SWITCH_WAIT,
   laneCoinAddress,
-  laneRoutes,
   laneSwitchOff,
   movableOwed,
   planOwed,
@@ -24,6 +22,7 @@ import type { CreditRow, Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import type { Vault } from "../vault/vault.ts";
 import { isRelayChain } from "./bridge-relay.ts";
+import { laneRoutesHeld, laneRoutesNow } from "./lane-route-gas.ts";
 import { fundingWaitsFor, fundingWaitsForPot, laneView, nextBuyReason, potReason } from "./lanes.ts";
 import type { BatchScheduler } from "./scheduler.ts";
 
@@ -122,7 +121,10 @@ export async function potShortfalls(
 ): Promise<Map<string, PotNeed>> {
   const { store, scheduler } = deps;
   const limitPct = store.getSettings().crossChain.maxBridgeFeePct;
-  const routes = laneRoutes((chain) => deps.chains.enabled(chain), LANE_RUNNABLE);
+  const routes = await laneRoutesNow(
+    deps.chains,
+    lanes.map((l) => l.chain),
+  );
   const owed = owedByLane(store, groups);
   const out = new Map<string, PotNeed>();
   for (const o of owed.values()) {
@@ -371,7 +373,7 @@ export function gateOf(deps: GateDeps, s: StrategyRow, lanes: LaneRef[], g: Grou
 
   // The model decides only whether it is time to ask (is the sum above the smallest transfer the limit allows); the quote decides.
   // Below that nothing is asked of anyone: the next deposit changes the sum, and the next tick sees it.
-  const routes = laneRoutes((chain) => chains.enabled(chain), LANE_RUNNABLE);
+  const routes = laneRoutesHeld(chains);
   const plan = planOwed([{ from: { chain: source.chain, coin }, toChain: g.toChain, usd }], routes, cc.maxBridgeFeePct, undefined, true);
   const transfer = plan.transfers[0];
   if (!transfer) {

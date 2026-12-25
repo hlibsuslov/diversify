@@ -1543,6 +1543,11 @@ export const ENGINE: ServerTextTable = [
     "Збираємо до {need}: переказ {have} коштує {n}%, а ліміт {pct}%",
     "Saving up to {need}: moving {have} costs {n}%, the limit is {pct}%",
   ],
+  [
+    "Waits until {need:usd}: moving {have:usd} costs {n:num}%, too close to the {pct:num}% bridge fee limit (Settings › Cross-chain) to be signed safely",
+    "Збираємо до {need}: переказ {have} коштує {n}%, а для підпису потрібен запас до ліміту {pct}%",
+    "Saving up to {need}: moving {have} costs {n}%, and signing needs room under the {pct}% limit",
+  ],
   ["fetch failed", "немає зв’язку", "no connection"],
   ["empty response", "порожня відповідь", "an empty answer"],
   ["response larger than {_} bytes", "завелика відповідь", "the answer is too large"],

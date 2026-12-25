@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Placement, StockProvider } from "@diversify/shared";
+import { fundingPctOf, LANE_RUNNABLE, type LaneRoute, laneRoutes, type Placement, type StockProvider } from "@diversify/shared";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildServer } from "../../src/api/http.ts";
 import { type App, createApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
+import { fundingPcts } from "../../src/engine/placement.ts";
 
 let dir: string;
 let app: App;
@@ -233,5 +234,44 @@ describe("POST /api/assets/placement", () => {
   it("refuses what isn't in the catalog, and a request that names nothing", async () => {
     expect((await post<{ error: string }>({ query: "ZZZZ", buyUsd: 10 })).status).toBe(404);
     expect((await post<{ error: string }>({ buyUsd: 10 })).status).toBe(400);
+  });
+});
+
+describe("moving the money to an option's chain, with two chains on", () => {
+  beforeEach(async () => {
+    await server.close();
+    app.stop();
+    app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock,ethereum,solana", DIVERSIFY_AUTH: "none" }));
+    server = await buildServer(app);
+  });
+
+  it("is priced by the route this engine runs (Relay), and is not called a preview", async () => {
+    seed("ethereum", addr(40), "NVDAon", { provider: "ondo", ticker: "NVDA" });
+    const deposit = { chain: "solana", coin: "USDC" } as const;
+    const res = await post<Placement>({ query: "NVDA", buyUsd: 10_000, deposit });
+    expect(res.status).toBe(200);
+    expect(res.body.notes.join(" ")).not.toMatch(/not run by this engine/);
+    const runnable = laneRoutes(() => true, LANE_RUNNABLE).filter((r) => r.executable);
+    const funding = res.body.options.find((o) => o.chain === "ethereum")?.costPct.funding;
+    expect(funding).toBe(fundingPctOf(runnable, deposit, "ethereum", 10_000, app.store.getSettings().crossChain.maxBridgeFeePct));
+  });
+
+  it("a cheaper route that is plan-only brings no money: a buy's funding cost leaves it out", () => {
+    const route = (provider: "relay" | "cctp", fixedUsd: number, executable: boolean): LaneRoute => ({
+      from: { chain: "solana", coin: "USDC" },
+      to: { chain: "ethereum", coin: "USDC" },
+      provider,
+      fixedUsd,
+      bps: 0,
+      timeSec: 1,
+      executable,
+      reason: executable ? null : "plan-only",
+      basis: "measured",
+      asOf: "2026-12-24",
+    });
+    const deposit = { chain: "solana", coin: "USDC" } as const;
+    const both = [route("relay", 0.05, true), route("cctp", 0.01, false)];
+    expect(fundingPcts(both, ["ethereum"], deposit, 100, 0.5)).toEqual({ ethereum: 0.05 });
+    expect(fundingPcts([route("cctp", 0.01, false)], ["ethereum"], deposit, 100, 0.5)).toEqual({ ethereum: null });
   });
 });

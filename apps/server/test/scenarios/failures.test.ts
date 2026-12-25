@@ -174,15 +174,16 @@ describe("deposits while transfers are under way", () => {
       "bsc>ethereum $20",
       // Solana owes BNB Smart Chain $12 in USDC while BNB Smart Chain owes Solana $50 in USDT: two moves where $38 one way would do.
       "solana>bsc $12",
+      // Ethereum's $8 of the Solana deposit: just over the smallest transfer worth its fee ($7.91 from Solana at the stub's fees).
+      "solana>ethereum $8",
       "bsc>solana $50",
       "bsc>ethereum $20",
     ]);
 
     await w.settle();
     const r = await w.report();
-    expect(r.buys).toEqual({ solana: 30, bsc: 18, ethereum: 8 });
-    // Ethereum's $8 of the Solana deposit is under the smallest transfer worth its fee.
-    expect([r.transfers, r.owedUsd, r.waits]).toEqual([5, 8, { "owed:size": 1 }]);
+    expect(r.buys).toEqual({ solana: 30, bsc: 18, ethereum: 12 });
+    expect([r.transfers, r.owedUsd, r.waits]).toEqual([6, 0, {}]);
     await w.check();
   });
 });
@@ -241,9 +242,9 @@ describe("a chain taken out of the basket with money on its way there", () => {
       ["ethereum", "DELIVERED"],
     ]);
     expect(r.buys).toEqual({ solana: 5, bsc: 2, ethereum: 0 });
-    expect(r.potUsd).toBeCloseTo(49.92, 2);
+    expect(r.potUsd).toBeCloseTo(49.94, 2);
     expect((await w.state()).waitingReason).toBe(
-      "Ethereum: No basket of this strategy has tokens on Ethereum: $49.92 stays on this wallet until it is withdrawn or a basket buys here again",
+      "Ethereum: No basket of this strategy has tokens on Ethereum: $49.94 stays on this wallet until it is withdrawn or a basket buys here again",
     );
     await w.check();
   });

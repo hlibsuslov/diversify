@@ -237,19 +237,19 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
 
   it("is not sent a part it can't spend: a coin too small to move justifies no move of the other", async () => {
     minBatch(25);
-    // $14 in USDC could move (from $13.20 at the 0.5% limit), $12 in USDT could not (from $16.07): the lane would get $14 of the $25 it buys from.
+    // $14 in USDC could move (from $13.05 at the 0.5% limit), $12 in USDT could not: the lane would get $14 of the $25 it buys from.
     owedIn("USDC", 35);
     owedIn("USDT", 30);
     const funder = funderOf();
     expect(await funder.tick()).toMatchObject([
       { outcome: "waiting", reason: "Moves when the lane's pot reaches $25.00" },
-      { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$16\.07: moving \$12\.00 costs/) },
+      { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$13\.05: moving \$12\.00 costs/) },
     ]);
     expect(relay.asked).toHaveLength(0);
     expect(ops()).toHaveLength(0);
     expect(await waitsOf()).toMatchObject([
       { coin: "USDC", code: "pot", haveUsd: 13.93, needUsd: 25 },
-      { coin: "USDT", code: "size", haveUsd: 12, needUsd: 16.07 },
+      { coin: "USDT", code: "size", haveUsd: 12, needUsd: 13.05 },
     ]);
     // The next deposit makes the second coin large enough: everything that justified the move travels.
     owedIn("USDT", 11);
@@ -261,7 +261,7 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     minBatch(25);
     owedIn("USDC", 70); // $28 owed
     owedIn("USDT", 30); // $12 owed
-    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }, { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$16\.07/) }]);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }, { outcome: "waiting", reason: expect.stringMatching(/^Waits until \$13\.05/) }]);
     expect(ops().map((o) => Number(o.amount) / 1e6)).toEqual([28]);
   });
 

@@ -20,6 +20,7 @@ import { RelayBridgeAdapter } from "./engine/bridge-relay.ts";
 import { RelayClient } from "./chains/relay/client.ts";
 import { BooksWatch } from "./engine/books.ts";
 import { LaneFunder } from "./engine/lane-funder.ts";
+import { followRouteGas } from "./engine/lane-route-gas.ts";
 import { signedFreeOf } from "./engine/residuals.ts";
 import { Executor } from "./engine/executor.ts";
 import { DepositWatch } from "./engine/deposit-watch.ts";
@@ -100,7 +101,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     pyth: { apiKey: config.pythApiKey, ...(config.pythUrl ? { baseUrl: config.pythUrl } : {}) },
     ...(config.mode === "on_demand" && { ranksTtlMs: ON_DEMAND_RANKS_TTL_MS }),
   });
-  const prices = new PriceService(catalog);
+  const prices = followRouteGas(chains, new PriceService(catalog));
   const market = new MarketDataService({
     store,
     bus,

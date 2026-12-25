@@ -1410,7 +1410,7 @@ function placed(tokens: Token[], req: Pick<PlacementRequest, "buyUsd" | "deposit
   const rules = { ...DEFAULT_PLACEMENT_RULES, ...req.rules };
   const maxFeePct = req.maxFeePct ?? 2;
   const fee: Partial<Record<ChainKey, number>> = { ethereum: 0.18, bsc: 0.01, solana: 0.001, mock: 0.001 };
-  const routes = laneRoutes(() => true);
+  const routes = laneRoutes(() => true, LANE_RUNNABLE).filter((r) => r.executable);
   const chains = [...new Set(tokens.map((t) => t.chain))];
   const fundingPct = Object.fromEntries(
     chains.map((c) => [c, req.deposit ? fundingPctOf(routes, req.deposit, c, req.buyUsd, db.settings.crossChain.maxBridgeFeePct) : 0]),

@@ -52,13 +52,17 @@ describe("the same deposit every day", () => {
     expect(r.feePct).toBeLessThan(2);
   });
 
-  it("$2 a day into 6 tokens: Ethereum's token is still not bought after 30 days, and the state says what it waits for", { timeout: 60_000 }, async () => {
+  it("$2 a day into 6 tokens: Ethereum's token is bought once in the month, when its sixth of the deposits is worth a transfer", {
+    timeout: 60_000,
+  }, async () => {
     const r = await month({ chain: "solana", coin: "USDC", usd: 2, tokens: 6, ...base, deposits: 30 });
-    expect(r.tokensBought).toBe(5);
-    expect(r.buys.ethereum).toBe(0);
+    expect(r.tokensBought).toBe(6);
+    // A sixth of $2 a day reaches the smallest transfer to Ethereum worth its fee (about $7.9 from Solana at a 0.5% limit) on day 24.
+    expect(r.buys.ethereum).toBe(1);
     expect(r.waits["owed:size"]).toBeGreaterThanOrEqual(1);
-    // A sixth of $60: under the smallest transfer to Ethereum worth its fee (about $12.8 from Solana at a 0.5% limit).
-    expect(r.owedUsd).toBeGreaterThan(9);
+    // What has come in since waits for the next one, with its figure.
+    expect(r.owedUsd).toBeGreaterThan(1);
+    expect(r.owedUsd).toBeLessThan(7.9);
   });
 
   it("a threshold of $25 a lane, $10 a day into 6 tokens: every lane buys in batches and every token is held after 30 days", { timeout: 60_000 }, async () => {

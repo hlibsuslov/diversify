@@ -12,8 +12,6 @@ import {
   CrossChainPreviewRequest,
   LanePreview,
   LanePreviewRequest,
-  LANE_RUNNABLE,
-  laneRoutes,
   previewLanes,
 } from "@diversify/shared";
 import { z } from "zod";
@@ -21,6 +19,7 @@ import type { App } from "../app.ts";
 import { getBridgeOp, listBridgeOps, publicBridgeOp, usualTransferSec } from "../db/bridge-store.ts";
 import { BridgeError } from "../engine/bridge.ts";
 import { approveLaneProposal, LaneApprovalError } from "../engine/lane-approval.ts";
+import { laneRoutesNow } from "../engine/lane-route-gas.ts";
 import { PreviewError, previewCrossChain } from "../engine/crosschain.ts";
 import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 import { walletResiduals } from "../engine/residuals.ts";
@@ -75,16 +74,13 @@ export function registerCrossChainRoutes(r: ZodApi, app: App): void {
     },
   );
 
-  // Pure arithmetic over the route model (packages/shared/src/lane-routes.ts): no outbound call.
+  // Arithmetic over the route model (packages/shared/src/lane-routes.ts) at the network fees the engine reads anyway: no provider is asked.
   r.post("/api/crosschain/lanes/preview", { schema: { body: LanePreviewRequest, response: { 200: LanePreview } } }, async (req) => {
     for (const c of [req.body.deposit.chain, ...req.body.shares.map((s) => s.chain)])
       if (!app.chains.enabled(c)) throw new HttpError(400, "chain_disabled", `${c} is disabled on this server`, "Enable it with DIVERSIFY_CHAINS.");
     try {
-      return previewLanes(
-        req.body,
-        laneRoutes((c) => app.chains.enabled(c), LANE_RUNNABLE),
-        app.store.getSettings().crossChain.maxBridgeFeePct,
-      );
+      const of = [req.body.deposit.chain, ...req.body.shares.map((s) => s.chain)];
+      return previewLanes(req.body, await laneRoutesNow(app.chains, of), app.store.getSettings().crossChain.maxBridgeFeePct);
     } catch (err) {
       throw new HttpError(400, "bad_shares", err instanceof Error ? err.message : String(err), "Give each chain once, 100% in all.");
     }
