@@ -85,8 +85,10 @@ So a batch counts its coin before it plans (`scheduler.coinFor`, `fitCoin`, `fee
 
 - **The refill** (a swap of part of the batch's largest coin, `gasTopUp`) is planned when the wallet is below its reserve, as before, and
   now also when it holds less than `reserve / 4 + the fees of the batch's buys + the signing room`: then only for that difference. Its
-  limits are unchanged and never raised: at most `reserve × refillMultiple`, at most 15% of that coin, its own fee inside the batch's
-  fee limit, never for a batch that buys nothing. It is sized again when fewer legs fit than it was asked for.
+  limits are unchanged and never raised: at most `reserve × refillMultiple` on the wallet's own balance (the refills on their way
+  counted, whatever open buys are still to spend), at most 15% of that coin, its own fee inside the batch's fee limit, never for a
+  batch that buys nothing. It is sized again when fewer legs fit than it was asked for. A refill those caps keep under what a buy
+  must find to start is not bought and no leg is planned: the pot waits and says how much coin to send.
 - **No more legs than the coin pays for.** Where the refill is capped, off, or not affordable, the batch buys the legs the coin (with
   the refill) pays for; the others stay owed or kept like any leg over the fee budget. Nothing is refused half way, the strategy is
   not paused and the owner is not told to send coin. A wallet below the floor for a buy that cannot refill itself is still told so.

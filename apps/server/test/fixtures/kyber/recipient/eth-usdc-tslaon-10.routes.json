@@ -1,0 +1,81 @@
+{
+ "code": 0,
+ "message": "successfully",
+ "data": {
+  "routeSummary": {
+   "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+   "amountIn": "10000000",
+   "amountInUsd": "9.998449803860689",
+   "tokenOut": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+   "amountOut": "25397963390146433",
+   "amountOutUsd": "9.956547787057872",
+   "gas": "330498",
+   "gasPrice": "64711557",
+   "gasUsd": "0.0335642109447245",
+   "l1FeeUsd": "0",
+   "extraFee": {
+    "feeAmount": "",
+    "chargeFeeBy": "",
+    "isInBps": false,
+    "feeReceiver": ""
+   },
+   "route": [
+    [
+     {
+      "pool": "0xcbc44d015166f693ede658a533191d39dbc4bac1",
+      "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "tokenOut": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+      "swapAmount": "10000000",
+      "amountOut": "25397963390146433",
+      "exchange": "uniswapv3",
+      "poolType": "uniswapv3",
+      "poolExtra": {
+       "swapFee": 3000,
+       "priceLimit": "3547651377170752673643560220225250",
+       "blockNumber": 26705605,
+       "sB": 26705605
+      },
+      "extra": {
+       "_cs": "15760690398185888468",
+       "_ss": {
+        "pool": "0xa0a997315fd31eb0072222ad3db6eab74b60adc2",
+        "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "tokenOut": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+        "swapAmount": "10000000",
+        "amountOut": "52224929",
+        "exchange": "ringswap",
+        "poolType": "ringswap",
+        "poolExtra": {
+         "fee": 3,
+         "feePrecision": 1000,
+         "approvalAddress": "0x0492560fa7cfd6a85e50d8be3f77318994f8f429",
+         "blockNumber": 26705914
+        },
+        "extra": {
+         "wTokenIn": "0x0492560fa7cfd6a85e50d8be3f77318994f8f429",
+         "wTokenOut": "0xc123727e8bf0d61edc8dcfa66b545929056fa8d0",
+         "isToken0To1": true,
+         "isWrapIn": true,
+         "isUnwrapOut": true
+        },
+        "gas": 225000
+       },
+       "_ts": "1798184293",
+       "nSqrtRx96": "3996939898710234999510229340098536",
+       "nT": 216584,
+       "rAI": "0",
+       "ri": "1f52a4e6DK5B5Lk-"
+      },
+      "gas": 109334
+     }
+    ]
+   ],
+   "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+   "routeID": "1f52a4e6DK5B5Lk-",
+   "checksum": "15760690398185888468",
+   "timestamp": 1798184293
+  },
+  "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5"
+ },
+ "requestId": "1f52a4e6-0cae-41e4-b93e-a02cdb8171b8"
+}

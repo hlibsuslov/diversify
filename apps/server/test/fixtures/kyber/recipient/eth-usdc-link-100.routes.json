@@ -1,0 +1,100 @@
+{
+ "code": 0,
+ "message": "successfully",
+ "data": {
+  "routeSummary": {
+   "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+   "amountIn": "100000000",
+   "amountInUsd": "99.9844980386069",
+   "tokenOut": "0x514910771af9ca656af840dff83e8264ecf986ca",
+   "amountOut": "12637728121005202119",
+   "amountOutUsd": "99.27776943154208",
+   "gas": "599727",
+   "gasPrice": "75617671",
+   "gasUsd": "0.07117093237905985",
+   "l1FeeUsd": "0",
+   "extraFee": {
+    "feeAmount": "",
+    "chargeFeeBy": "",
+    "isInBps": false,
+    "feeReceiver": ""
+   },
+   "route": [
+    [
+     {
+      "pool": "0xda1264b94dc91b38b02fa4b15c3c2dd254113a92",
+      "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "tokenOut": "0x514910771af9ca656af840dff83e8264ecf986ca",
+      "swapAmount": "100000000",
+      "amountOut": "12637728121005202119",
+      "exchange": "metric-propamm/jolt-prop",
+      "poolType": "metric-propamm",
+      "poolExtra": {
+       "swapDir": false,
+       "priceProvider": "",
+       "blockNumber": 26705937
+      },
+      "extra": {
+       "_ce": {
+        "prCnt": 1,
+        "tgtAmtOut": "12637728121005202119",
+        "ces": [
+         {
+          "pool": "0xfad57d2039c21811c8f2b5d5b65308aa99d31559",
+          "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+          "tokenOut": "0x514910771af9ca656af840dff83e8264ecf986ca",
+          "swapAmount": "100000000",
+          "amountOut": "12605694758430058724",
+          "exchange": "uniswapv3",
+          "poolType": "uniswapv3",
+          "poolExtra": {
+           "swapFee": 3000,
+           "priceLimit": "1457652066949847389969617340386294118487833376467",
+           "blockNumber": 26705887,
+           "sB": 26705887
+          },
+          "extra": {
+           "rAI": "0",
+           "nSqrtRx96": "222846286878614176085354",
+           "nT": -255640
+          },
+          "gas": 109334
+         }
+        ]
+       },
+       "_cs": "7312909426771952605",
+       "_fr": {
+        "amountOut": "12633205315772766208",
+        "amountOutUsd": 99.24223978485637
+       },
+       "_fs": {
+        "pool": "0xc72f21e158b62658fdcb745d786a43a205030f3c_0x514910771af9ca656af840dff83e8264ecf986ca_0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "tokenIn": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "tokenOut": "0x514910771af9ca656af840dff83e8264ecf986ca",
+        "swapAmount": "100000000",
+        "amountOut": "12633205315772766208",
+        "exchange": "jolt-prop",
+        "poolType": "titan-prop",
+        "poolExtra": {
+         "blockNumber": 26705938,
+         "venue": "0xc72f21e158b62658fdcb745d786a43a205030f3c"
+        },
+        "extra": null,
+        "gas": 300000
+       },
+       "_ts": "1798184271",
+       "ri": "11df393bcOVOVK_j"
+      },
+      "gas": 215383
+     }
+    ]
+   ],
+   "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+   "routeID": "11df393bcOVOVK_j",
+   "checksum": "7312909426771952605",
+   "timestamp": 1798184271
+  },
+  "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5"
+ },
+ "requestId": "11df393b-70e5-4e54-afe3-6a74c6227179"
+}

@@ -218,3 +218,47 @@ describe("a buy refused for coin while the pot can refill it", () => {
     expect(app.store.listEvents({ type: "executor.no_gas", limit: 5 })).toHaveLength(1);
   });
 });
+
+describe("the refill ceiling on a wallet two strategies share", () => {
+  it("is held on the wallet's balance (reserve x refillMultiple), not only on a projection", async () => {
+    app.chains.mock.feeMultiplier = 2n;
+    await strategy("Half A", 5_000);
+    await strategy("Half B", 5_000);
+    const ceiling = 3n * RESERVE;
+    app.chains.mock.injectDeposit(wallet.address, NATIVE, ceiling); // already at the ceiling
+    app.chains.mock.injectDeposit(wallet.address, mUSD, 1_000_000_000n);
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    const pending = app.store.executionsByStatus(["pending"]);
+    const refill = pending.filter((e) => e.kind === "gas_topup");
+    // Only the refills are driven: the wallet's real balance right after them.
+    for (const e of refill) await app.executor.drive(e.id);
+    const after = await coin();
+    expect(after).toBeLessThanOrEqual(ceiling + FEE);
+  });
+});
+
+describe("a refill the 15% cap keeps under the floor for a buy", () => {
+  it("buys no refill that lets no buy start, plans no leg that would be refused, and says what the pot waits for", async () => {
+    const big = 4000n * FEE; // a buy starts with 1000 fees on the wallet (~$37.8); 15% of a $100 pot buys ~397
+    app.store.updateSettings({ gasReserve: { ...app.store.getSettings().gasReserve, mock: big.toString() } });
+    const s = await strategy("Twenty", 10_000);
+    app.chains.mock.injectDeposit(wallet.address, NATIVE, 6n * FEE);
+    app.chains.mock.injectDeposit(wallet.address, mUSD, 100_000_000n);
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    expect(app.store.executionsByStatus(["pending"])).toEqual([]);
+    const ready = await call<{ potReason: string | null }>("GET", `/api/strategies/${s.id}/readiness`);
+    expect(ready.potReason).toMatch(
+      /^Waiting for MOCK for network fees: a buy starts with 0\.063 MOCK on the wallet, it holds 0\.000378, and a refill may take 15% of the pot, which brings 0\.02\d+\. Send 0\.062622 MOCK or more/,
+    );
+    expect(app.store.openCredits(s.id)).toHaveLength(1);
+    // A pot large enough for the refill to reach the floor buys as before.
+    app.chains.mock.injectDeposit(wallet.address, mUSD, 900_000_000n);
+    await app.monitor.tick("mock");
+    await app.scheduler.tick();
+    const planned = app.store.executionsByStatus(["pending"]);
+    expect(planned.filter((e) => e.kind === "gas_topup")).toHaveLength(1);
+    expect(planned.filter((e) => e.kind === "auto_buy").length).toBeGreaterThan(0);
+  });
+});

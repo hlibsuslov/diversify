@@ -1,0 +1,90 @@
+{
+ "code": 0,
+ "message": "successfully",
+ "data": {
+  "routeSummary": {
+   "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+   "amountIn": "100000000000000000000",
+   "amountInUsd": "99.55936639784025",
+   "tokenOut": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+   "amountOut": "66153225285643993088",
+   "amountOutUsd": "99.43802023277985",
+   "gas": "588713",
+   "gasPrice": "50000000",
+   "gasUsd": "0.013730215578989707",
+   "l1FeeUsd": "0",
+   "extraFee": {
+    "feeAmount": "",
+    "chargeFeeBy": "",
+    "isInBps": false,
+    "feeReceiver": ""
+   },
+   "route": [
+    [
+     {
+      "pool": "0x0000000762127ee6c789a2fff79a91f29f8a401b_0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82_0x55d398326f99059ff775485246999027b3197955",
+      "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+      "tokenOut": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+      "swapAmount": "100000000000000000000",
+      "amountOut": "66153225285643993088",
+      "exchange": "tempest-prop",
+      "poolType": "titan-prop",
+      "poolExtra": {
+       "blockNumber": 141368708,
+       "venue": "0x0000000762127ee6c789a2fff79a91f29f8a401b"
+      },
+      "extra": {
+       "_ce": {
+        "prCnt": 1,
+        "tgtAmtOut": "66153225285643993088",
+        "ces": [
+         {
+          "pool": "0xaf12088595c0d5615f1e9da6033a435705d60037c2a4230dd5e135aab9dcfeb5",
+          "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+          "tokenOut": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+          "swapAmount": "100000000000000000000",
+          "amountOut": "66129971890574110577",
+          "exchange": "pancake-infinity-cl-dynamic",
+          "poolType": "pancake-infinity-cl",
+          "poolExtra": {
+           "blockNumber": 141368445,
+           "vault": "0x238a358808379702088667322f80ac48bad5e6c4",
+           "poolManager": "0xa0ffb9c1ce1fe56963b0321b32e7a0302114058b",
+           "permit2Addr": "0x31c2f6fcff4f8759b3bd5bf0e1084a055615c768",
+           "tokenIn": "0x55d398326f99059ff775485246999027b3197955",
+           "tokenOut": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+           "fee": 8388608,
+           "parameters": "0x00000000000000000000000000000000000000000000000000000000000a00c2",
+           "hookAddress": "0x32c59d556b16db81dfc32525efb3cb257f7e493d",
+           "hookData": "",
+           "priceLimit": "1461300573427867316570072651998408279850435624080",
+           "swapFee": 800,
+           "sB": 141368445
+          },
+          "extra": {
+           "rAI": "0",
+           "nSqrtRx96": "97439538116608324297210375146",
+           "nT": 4138,
+           "HookSwapInfo": null
+          },
+          "gas": 75000
+         }
+        ]
+       },
+       "_cs": "11373245268207970720",
+       "_ts": "1798183776",
+       "ri": "140465b7xCFPx4K0"
+      },
+      "gas": 240906
+     }
+    ]
+   ],
+   "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
+   "routeID": "140465b7xCFPx4K0",
+   "checksum": "11373245268207970720",
+   "timestamp": 1798183776
+  },
+  "routerAddress": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5"
+ },
+ "requestId": "140465b7-c421-4fc7-82b4-168b451aeb48"
+}

@@ -31,11 +31,22 @@ const MIN_HOUR_SAMPLES = 12;
 
 const historyKey = (chain: ChainKey) => `gasHistory:${chain}`;
 
-/** The list with a reading added, at most one per 10 minutes, the oldest dropped. The same list when nothing is added. */
+/** A clock that was wrong for a moment leaves at most this many samples stamped later than now: they are dropped, more are waited out. */
+const MISSTAMPED = 3;
+
+/**
+ * The list with a reading added, at most one per 10 minutes, never more than MAX_GAS_SAMPLES (the oldest dropped; the window is applied
+ * when the list is read, so one reading stamped far ahead costs no history). The same list when nothing is added.
+ */
 export function withSample(samples: GasSample[], atS: number, gwei: number): GasSample[] {
-  const last = samples.at(-1);
-  if (!(gwei > 0) || (last && atS - last[0] < SAMPLE_EVERY_S)) return samples;
-  return [...samples.filter(([t]) => t > atS - WINDOW_S), [atS, gwei] as GasSample].slice(-MAX_GAS_SAMPLES);
+  if (!(gwei > 0)) return samples;
+  const ahead = samples.filter(([t]) => t > atS).length;
+  // Many samples later than this reading: it is the reading whose stamp is off, and it is left out.
+  if (ahead > MISSTAMPED) return samples;
+  const kept = ahead > 0 ? samples.slice(0, samples.length - ahead) : samples;
+  const last = kept.at(-1);
+  if (last && atS - last[0] < SAMPLE_EVERY_S) return kept;
+  return [...kept, [atS, gwei] as GasSample].slice(-MAX_GAS_SAMPLES);
 }
 
 const quantile = (sorted: number[], q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0;
