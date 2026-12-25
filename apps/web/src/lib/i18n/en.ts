@@ -1854,6 +1854,7 @@ export const en = {
     venueOnly: "Only {venue} quotes it, and it is off here",
     legend: "Cost of a {usd} buy: price impact, network fee and moving the money.",
     unlisted: "Not on the issuer's list any more",
+    ownerPicked: "Not vetted: your pick only",
     measuredClosed: "Measured while the market is closed",
     legendNoMove: "Cost of a {usd} buy: price impact and network fee. Moving the money isn't counted.",
     marketClosed: "US market closed: stock prices can drift from the share.",

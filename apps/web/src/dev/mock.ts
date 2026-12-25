@@ -45,6 +45,7 @@ import {
   searchMatches,
   TokenQuery,
   toFloat,
+  OWNER_PICKED_STOCK_PROVIDERS,
   TRUSTED_RANK_MAX,
   TRUSTED_STOCK_PROVIDERS,
   type AddressBookEntry,
@@ -1345,7 +1346,7 @@ route("POST", "/wallets/:id/close-token-accounts", ({ params, body }) => {
 const RISK_RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 /** Mirrors the server: top-ranked crypto, or a stock from a trusted issuer that is not halted. */
 const isTrusted = (t: Token) =>
-  (t.rank !== null && t.rank <= TRUSTED_RANK_MAX) ||
+  (t.rank !== null && t.rank <= TRUSTED_RANK_MAX && !(t.stock !== null && OWNER_PICKED_STOCK_PROVIDERS.includes(t.stock.provider))) ||
   (t.assetClass === "stock" && t.stock !== null && TRUSTED_STOCK_PROVIDERS.includes(t.stock.provider) && !t.stock.halted);
 /** What the last assessment of a token says, or null: it was never assessed. */
 const summaryOf = (t: Token) => tradabilitySummary(db.assessments[`${t.chain}:${t.address}`] ?? null);

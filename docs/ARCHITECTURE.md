@@ -60,7 +60,8 @@ search), DexScreener (market data for the token catalog), CoinGecko (market-cap 
 a key), Relay and Circle (transfers between a strategy's own chains), Pyth (share prices, only with a key), the Nasdaq Trader directory (which tickers are
 funds), SEC EDGAR (companies' share counts, only with `DIVERSIFY_SEC_CONTACT`), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
-and Binance's list of bStocks (tokenized stocks and their reference prices) and token icon hosts. A full cycle on the simulator chain makes no
+and Binance's list of bStocks (tokenized stocks and their reference prices; Backpack Securities' tokens come from CoinGecko's coin list
+and the Solana RPC, no new host) and token icon hosts. A full cycle on the simulator chain makes no
 outbound call.
 
 Imports in the server go downwards only: `api` and `notify` use `engine`; `engine` uses `tokens`, `market`, `chains`, `vault`, `db` and

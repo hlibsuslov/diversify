@@ -18,6 +18,22 @@ export interface UiMultiplier {
   at: number;
 }
 
+/**
+ * What a Solana mint says about its issuer's hold on it, read now: who may freeze an account, move or burn any holder's tokens
+ * (permanent delegate) and pause every transfer, whether transfers are paused, and the mint's own symbol and display multiplier.
+ * The classic token program has only the first.
+ */
+export interface MintControls {
+  token2022: boolean;
+  decimals: number;
+  freezeAuthority: string | null;
+  permanentDelegate: string | null;
+  pauseAuthority: string | null;
+  paused: boolean;
+  symbol: string | null;
+  multiplier: UiMultiplier | null;
+}
+
 export interface SweepItem {
   asset: string;
   amount: bigint;
@@ -107,6 +123,8 @@ export interface ChainDriver {
   getDecimals?(assets: readonly string[]): Promise<Map<string, number>>;
   /** Solana: the mint's Token-2022 display multiplier, read now; null when the mint has none that can be read. */
   getUiMultiplier?(asset: string): Promise<UiMultiplier | null>;
+  /** Solana: each mint's issuer controls in as few reads as the chain allows; an address that is no mint is missing. Throws when a read fails. */
+  getMintControls?(assets: readonly string[]): Promise<Map<string, MintControls>>;
 
   /** Best quote across `dexes` (or the chain's defaults). Must not need a secret key. */
   quote(req: SwapQuoteRequest): Promise<SwapQuote>;

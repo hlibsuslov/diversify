@@ -232,7 +232,7 @@ Search the token catalog. Search the engine's token catalog by symbol, name, sto
 - `--query <text>`: Free text.
 - `--chain <ethereum|bsc|solana|sepolia|bsc-testnet|solana-devnet|mock>`: Restrict to one chain.
 - `--asset-class <crypto|stock>`: crypto or tokenized stock.
-- `--issuer <xstocks|ondo|bstocks>`: Only tokenized stocks of one issuer.
+- `--issuer <xstocks|ondo|bstocks|backpack>`: Only tokenized stocks of one issuer.
 - `--verified-only`: Only tokens from curated lists.
 - `--include-unverified`: Also list unverified tokens in a search (ranked last); they are easy to fake.
 - `--min-liquidity-usd <number>`: Minimum liquidity of the top pair, in USD.

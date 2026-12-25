@@ -60,6 +60,7 @@ function representationTradability(last: Tradability | null) {
 const PROVIDER_NOTES: Record<string, string> = {
   ondo: "Ondo tokens are bought with USDC through Jupiter's order venue (venues.jupiterOrder), mostly in US market hours",
   bstocks: "bStocks count their multiplier as shares per token in the premium check",
+  backpack: "Backpack Securities is not a trusted issuer here: its terms were not read, and one key can freeze, pause, move or burn the token",
 };
 
 /**

@@ -358,6 +358,8 @@ export interface PlacementCandidate {
   quote: { sizeUsd: number; status: string; oneWayCostPct: number | null; venue: string | null; checkedAt: string } | null;
   /** The smallest order of one of the token's venues (minBuyOf), while that venue is on here; null or missing: none applies. */
   minBuy?: MinBuy | null;
+  /** Its issuer is one the owner picks and the engine never does (OWNER_PICKED_STOCK_PROVIDERS, ADR 0027): ranked, never recommended. */
+  ownerPicked?: boolean;
 }
 
 export interface PlacementContext {
@@ -387,6 +389,8 @@ export const RankedPlacement = z.object({
   /** Expected cost of one buy, % of it: impact and venue fees, network fees, moving the money there. Null parts are unknown. */
   costPct: z.object({ impact: z.number().nullable(), network: z.number().nullable(), funding: z.number().nullable(), total: z.number().nullable() }),
   recommended: z.boolean(),
+  /** True: its issuer is one the engine never chooses (ADR 0027), so it is never recommended whatever it costs; the owner may still pick it. */
+  ownerPicked: z.boolean().optional(),
 });
 export type RankedPlacement = z.infer<typeof RankedPlacement>;
 
@@ -594,7 +598,8 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
 /**
  * Ranks every token of one asset: options that pass every rule first, cheapest first (ties: the deeper pool, then issued on the
  * chain); then options whose data is incomplete; then those that fail a rule. Only an option that passes every rule is
- * recommended: a cheap option that breaks a rule is never chosen for its price.
+ * recommended: a cheap option that breaks a rule is never chosen for its price. Nor is one of an issuer the owner picks by name
+ * (`ownerPicked`, ADR 0027): it is ranked behind the passing options the engine may choose, and never recommended.
  */
 export function rankPlacements(candidates: PlacementCandidate[], ctx: PlacementContext): RankedPlacement[] {
   const options = candidates.map((c) => {
@@ -612,9 +617,10 @@ export function rankPlacements(candidates: PlacementCandidate[], ctx: PlacementC
       costPct: cost,
       recommended: false,
       native: c.native,
+      ...(c.ownerPicked ? { ownerPicked: true } : {}),
     };
   });
-  const tier = (o: (typeof options)[number]) => (o.eligible === true ? 0 : o.eligible === null ? 1 : 2);
+  const tier = (o: (typeof options)[number]) => (o.eligible === true ? (o.ownerPicked ? 1 : 0) : o.eligible === null ? 2 : 3);
   options.sort(
     (a, b) =>
       tier(a) - tier(b) ||
@@ -623,7 +629,7 @@ export function rankPlacements(candidates: PlacementCandidate[], ctx: PlacementC
       Number(b.native === true) - Number(a.native === true),
   );
   const first = options[0];
-  if (first && first.eligible === true) first.recommended = true;
+  if (first && first.eligible === true && !first.ownerPicked) first.recommended = true;
   return options.map(({ native: _native, ...o }) => o);
 }
 
@@ -639,6 +645,9 @@ export function placementReason(options: RankedPlacement[]): string {
   const noShare = Object.values(NO_SHARE_TEXT).find((why) => untold.every((o) => o.checks.some((c) => c.code === "assessed" && c.text.endsWith(why))));
   if (untold.length > 0 && noShare) return `None can be recommended now: ${noShare}`;
   if (untold.length > 0) return "None can be recommended yet: assess the options marked unknown (get_tradability)";
+  const picked = options.find((o) => o.eligible === true);
+  if (picked)
+    return `Only ${picked.symbol}${picked.issuer ? ` (${picked.issuer})` : ""} passes every rule, and the engine never chooses that issuer: picking it is the owner's decision`;
   return options.length ? "No option passes every rule at this buy size" : "No token of this asset is in the catalog";
 }
 

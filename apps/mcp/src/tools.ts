@@ -445,7 +445,7 @@ function readTools(): Tool[] {
         query: z.string().max(100).optional().describe("Free text: symbol, name, ticker, company name or address."),
         chain: ChainKey.optional().describe("Restrict to one chain."),
         assetClass: z.enum(["crypto", "stock"]).optional().describe("crypto or tokenized stock."),
-        issuer: StockProvider.optional().describe("Only tokenized stocks of one issuer: xstocks, ondo or bstocks."),
+        issuer: StockProvider.optional().describe("Only tokenized stocks of one issuer: xstocks, ondo, bstocks or backpack."),
         verifiedOnly: z.boolean().optional().describe("Only tokens from curated lists."),
         includeUnverified: z.boolean().optional().describe("Also list unverified tokens in a search (ranked last); they are easy to fake."),
         minLiquidityUsd: z.number().min(0).optional().describe("Minimum liquidity of the top pair, in USD."),

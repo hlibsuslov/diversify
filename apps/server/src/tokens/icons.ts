@@ -36,6 +36,7 @@ const SOURCE_TIER: Readonly<Record<string, number>> = {
   xstocks: 0,
   ondo: 0,
   bstocks: 0,
+  backpack: 0,
   jupiter: 1,
   uniswap: 1,
   pancakeswap: 1,

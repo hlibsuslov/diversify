@@ -7,9 +7,9 @@ import { serverText } from "@/lib/i18n/server-text";
 
 const SOURCES_OF: Record<AssetKind, readonly CatalogSource[]> = {
   crypto: ["coingecko"],
-  stock: ["xstocks", "ondo", "bstocks"],
-  etf: ["xstocks", "ondo", "bstocks", "funds"],
-  commodity: ["xstocks", "ondo", "bstocks", "funds"],
+  stock: ["xstocks", "ondo", "bstocks", "backpack"],
+  etf: ["xstocks", "ondo", "bstocks", "backpack", "funds"],
+  commodity: ["xstocks", "ondo", "bstocks", "backpack", "funds"],
 };
 
 /** What an old list says: since when, why, and when it is asked again. Null for one read lately. */

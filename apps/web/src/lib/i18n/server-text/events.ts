@@ -644,9 +644,9 @@ export const EVENTS: ServerTextTable = [
   ["no data", "немає даних"],
   ["Token lists for {chain}: {n:num} tokens", "Список токенів {chain} оновлено: {n}", "Token list of {chain} updated: {n}"],
   [
-    "Tokenized stocks synced: {a:num} xStocks, {b:num} Ondo deployments, {c:num} bStocks",
-    "Токенізовані акції оновлено: xStocks {a}, Ondo {b}, bStocks {c}",
-    "Tokenized stocks updated: {a} xStocks, {b} Ondo, {c} bStocks",
+    "Tokenized stocks synced: {a:num} xStocks, {b:num} Ondo deployments, {c:num} bStocks, {d:num} Backpack",
+    "Токенізовані акції оновлено: xStocks {a}, Ondo {b}, bStocks {c}, Backpack {d}",
+    "Tokenized stocks updated: {a} xStocks, {b} Ondo, {c} bStocks, {d} Backpack",
   ],
   [
     "Market-cap ranks not updated, keeping the previous ones: {why:say}",
@@ -758,6 +758,35 @@ export const EVENTS: ServerTextTable = [
   ["{asset} has no verified token to buy", "для {asset} немає перевіреного токена"],
   ["{asset} had no quote for two days", "для {asset} два дні немає котирувань"],
   ["a known look-alike", "відома підробка", "a known fake"],
+  [
+    "{n:num} contracts CoinGecko lists as Backpack Securities' are not taken: {what:say}",
+    "Не прийнято контрактів, які CoinGecko приписує Backpack Securities: {n}. {what}",
+    "{n} {n|contract|contracts} CoinGecko lists as Backpack Securities' not taken. {what}",
+  ],
+  ["{symbol} at {token:short} ({why:say})", "{symbol} ({token}): {why}", "{symbol} ({token}): {why}"],
+  [
+    "{ticker} has only tokens of an issuer the engine never chooses",
+    "Для {ticker} є лише токени емітента, якого застосунок сам не обирає",
+    "{ticker} has only tokens of an issuer the engine never chooses for you",
+  ],
+  [
+    "Backpack Securities is not a trusted issuer here: its terms were not read, and one key can freeze, pause, move or burn the token",
+    "Backpack Securities тут не належить до довірених емітентів: його умови не прочитано, а один ключ може заморозити, призупинити, переказати чи спалити токен",
+    "Backpack Securities is not a trusted issuer here: its terms were not read, and one key can freeze, pause, move or burn the token",
+  ],
+  ["not a token mint", "за цією адресою немає токена", "no token at this address"],
+  ["its freeze authority is not the issuer's key", "заморожувати його може не ключ емітента", "the key that can freeze it is not the issuer's"],
+  ["another key controls it", "ним керує сторонній ключ", "a key that is not the issuer's controls it"],
+  ["not a US ticker", "це не тикер американської біржі", "not a US ticker"],
+  ["the mint calls itself {symbol}", "сам токен називає себе {symbol}", "the token calls itself {symbol}"],
+  ["the mints could not be read on Solana: {why:say}", "не вдалося прочитати токени в мережі Solana: {why}", "the tokens could not be read on Solana: {why}"],
+  ["coingecko-list: only {n:num} coins", "список CoinGecko неповний: монет лише {n}", "CoinGecko's list is cut: only {n} coins"],
+  [
+    "{symbol} on {chain}: its issuer paused transfers, buys wait",
+    "{symbol} ({chain}): емітент призупинив перекази, купівлі чекають",
+    "{symbol} on {chain}: the issuer paused transfers; buys wait",
+  ],
+  ["{symbol} on {chain}: its issuer resumed transfers", "{symbol} ({chain}): емітент відновив перекази", "{symbol} on {chain}: the issuer resumed transfers"],
   ["already {symbol} of {issuer}", "ця адреса вже належить {symbol} від {issuer}", "this address already belongs to {symbol} of {issuer}"],
   ["already known as {symbol}", "ця адреса вже відома як {symbol}", "this address is already known as {symbol}"],
   [

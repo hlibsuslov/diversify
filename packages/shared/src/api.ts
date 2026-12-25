@@ -414,11 +414,14 @@ export type WatchToken = z.infer<typeof WatchToken>;
 export const Watchlist = z.object({ tokens: z.array(WatchToken).max(MAX_WATCHED_KEPT) });
 export type Watchlist = z.infer<typeof Watchlist>;
 
-/** Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, and Binance's bStocks (BNB Chain only). */
-export const StockProvider = z.enum(["xstocks", "ondo", "bstocks"]);
+/**
+ * Issuers of tokenized stocks: xStocks (Backed), Ondo Global Markets, Binance's bStocks (BNB Chain only) and Backpack Securities
+ * (Solana only, ADR 0027).
+ */
+export const StockProvider = z.enum(["xstocks", "ondo", "bstocks", "backpack"]);
 export type StockProvider = z.infer<typeof StockProvider>;
 
-/** Tokenized equity details (xStocks, Ondo Global Markets, bStocks). */
+/** Tokenized equity details (xStocks, Ondo Global Markets, bStocks, Backpack Securities). */
 export const StockInfo = z.object({
   provider: StockProvider,
   /** Underlying ticker, e.g. TSLA. */
@@ -428,7 +431,7 @@ export const StockInfo = z.object({
   /** The underlying share's ISIN, where the issuer gives it (xStocks). */
   underlyingIsin: z.string().nullable().optional(),
   /**
-   * Where the underlying share is listed. Missing: not read (Ondo and bStocks list US shares only, or a row older than this field);
+   * Where the underlying share is listed. Missing: not read (Ondo, bStocks and Backpack list US shares only, or a row older than this field);
    * a null country: the issuer doesn't say. Only US hours are known to the engine (listingHold).
    */
   listing: z.object({ country: z.string().nullable(), mic: z.string().nullable() }).nullable().optional(),
@@ -500,9 +503,15 @@ export type Token = z.infer<typeof Token>;
 export const TRUSTED_RANK_MAX = 1000;
 /**
  * Stock issuers whose tokens belong to the trusted universe. bStocks are listed but left out until it is known whether any
- * wallet can receive them: their transfers may carry holder or region rules.
+ * wallet can receive them: their transfers may carry holder or region rules. Backpack Securities is listed but left out too (ADR 0027).
  */
 export const TRUSTED_STOCK_PROVIDERS: readonly StockProvider[] = ["xstocks", "ondo"];
+/**
+ * Issuers the owner picks by name and the engine never picks for them (ADR 0027): their tokens are listed, compared and checked like
+ * any other, but are never a placement's recommendation and never in the trusted universe, whatever their rank. Backpack Securities:
+ * its own terms were not read, and one key can freeze, pause, move or burn every token.
+ */
+export const OWNER_PICKED_STOCK_PROVIDERS: readonly StockProvider[] = ["backpack"];
 
 /**
  * A yes/no query-string flag. z.coerce.boolean turns any non-empty string into true, "false" included; this reads "false" and "0"

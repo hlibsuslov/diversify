@@ -1,0 +1,123 @@
+{
+ "source": "GET https://lite-api.jup.ag/swap/v1/quote, USDC in, slippageBps=50; xStocks: the same share by xStocks, $100, same hour (a thin pool on a market holiday for MUx)",
+ "readAt": "2026-12-25T08:52Z",
+ "note": "2026-12-25 is a US market holiday. CoinGecko the same hour, per share: TSLA $391.72 (TSLAx $392.00), MU $759.31 (MUx $756.55), SNDK $87.36.",
+ "tokens": {
+  "TSLA": {
+   "mint": "TSLAqBbv4CNCnzWFeB7LmydAyEiNMJtve7DYKLpdK4S",
+   "buys": [
+    {
+     "usd": 10,
+     "outAmount": "25502",
+     "priceImpactPct": "0",
+     "route": [
+      "GoonFi V2",
+      "Manifest"
+     ]
+    },
+    {
+     "usd": 100,
+     "outAmount": "254998",
+     "priceImpactPct": "0.0000049372648900082812076985",
+     "route": [
+      "GoonFi V2",
+      "Manifest"
+     ]
+    }
+   ]
+  },
+  "MU": {
+   "mint": "MUxEsUKSMACyw5fZf68wxf5FLnZVhtU9CwH8uNNGay1",
+   "buys": [
+    {
+     "usd": 10,
+     "outAmount": "13149",
+     "priceImpactPct": "0",
+     "route": [
+      "Meteora DLMM"
+     ]
+    },
+    {
+     "usd": 100,
+     "outAmount": "131143",
+     "priceImpactPct": "0.0025030783455184862465788987",
+     "route": [
+      "Raydium CLMM"
+     ]
+    }
+   ]
+  },
+  "SPCX": {
+   "mint": "SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb",
+   "buys": [
+    {
+     "usd": 10,
+     "outAmount": "64723",
+     "priceImpactPct": "0.0001048683946712941206338079",
+     "route": [
+      "GoonFi V2"
+     ]
+    },
+    {
+     "usd": 100,
+     "outAmount": "647231",
+     "priceImpactPct": "0.0002986056796603986961315595",
+     "route": [
+      "GoonFi V2"
+     ]
+    }
+   ]
+  },
+  "SNDK": {
+   "mint": "SNDKbwMUQvZhnLnxLduradgLHG5KrPuKwpnrkkGRhfH",
+   "buys": [
+    {
+     "usd": 10,
+     "outAmount": "14272",
+     "priceImpactPct": "0.0022139283210566383313996571",
+     "route": [
+      "Raydium CLMM"
+     ]
+    },
+    {
+     "usd": 100,
+     "outAmount": "142700",
+     "priceImpactPct": "0.0023537526024017817397052345",
+     "route": [
+      "Archer"
+     ]
+    }
+   ]
+  },
+  "CYPH": {
+   "mint": "CYPHuMmCL1GxJWa2tsPhLKykC7GrHJTCHwbXD4g5uawK",
+   "buys": [
+    {
+     "usd": 10,
+     "outAmount": "7426841",
+     "priceImpactPct": "0.0057756685778093476257490451",
+     "route": [
+      "Raydium CLMM"
+     ]
+    },
+    {
+     "usd": 100,
+     "outAmount": "74097421",
+     "priceImpactPct": "0.0080646824964532092279944789",
+     "route": [
+      "Raydium CLMM"
+     ]
+    }
+   ]
+  }
+ },
+ "xstocksUsdPerToken": {
+  "SPCXx": 154.4418264667236,
+  "TSLAx": 392.0934666132217,
+  "SNDKx": 701.4821616593701,
+  "MUx": 870.9845435082909,
+  "SNDKon": 1333.4569892448028,
+  "TSLAon": 1074.4362792778784,
+  "MUon": 880.3770746569971
+ }
+}
