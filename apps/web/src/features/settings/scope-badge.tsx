@@ -1,4 +1,4 @@
-import { EyeIcon, SendIcon, ShieldAlertIcon, SlidersHorizontalIcon, type LucideIcon } from "lucide-react";
+import { EyeIcon, GlobeIcon, SendIcon, ShieldAlertIcon, SlidersHorizontalIcon, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useT, type MessageKey } from "@/lib/i18n";
 import type { ApiKeyScope } from "@/lib/types";
@@ -21,6 +21,17 @@ export function ScopeBadge({ scope }: { scope: ApiKeyScope }) {
     <Badge variant={VARIANT[scope]}>
       <Icon aria-hidden="true" />
       {t(s.label)}
+    </Badge>
+  );
+}
+
+/** A key that works from anywhere, not only at home. */
+export function InternetBadge() {
+  const t = useT();
+  return (
+    <Badge variant="neutral">
+      <GlobeIcon aria-hidden="true" />
+      {t("settings.keys.internet")}
     </Badge>
   );
 }

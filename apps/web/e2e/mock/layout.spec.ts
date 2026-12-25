@@ -2,7 +2,7 @@ import { expect, test } from "../support/fixtures.ts";
 import { t, tPattern } from "../support/i18n.ts";
 
 // Every page column is centered on the axis of the header tabs: a page narrower than the frame never hugs the left edge.
-const PAGES = ["/", "/strategies", "/wallets", "/wallets/destinations", "/wallets/security", "/settings", "/settings/advanced", "/help", "/help/rpc"];
+const PAGES = ["/", "/strategies", "/wallets", "/wallets/destinations", "/wallets/security", "/settings", "/settings/trading", "/help", "/help/rpc"];
 
 test("the shared header keeps just the privacy and account buttons at desktop and phone widths", async ({ page }) => {
   const header = page.getByRole("banner");

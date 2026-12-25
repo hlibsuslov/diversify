@@ -21,10 +21,10 @@
 
 Два способа, выбирайте любой:
 
-1. **Панель: Settings → Connections.** Поле для каждого сервиса, кнопка «Проверить» (один тестовый запрос к сервису),
+1. **Панель: Settings → Networks & keys.** Поле для каждого сервиса, кнопка «Проверить» (один тестовый запрос к сервису),
    «Сохранить». Значения хранятся в базе вашей установки и показываются только замаскированными (последние 4 символа,
    у RPC только хост). RPC и ключи Jupiter и Uniswap применяются сразу; ключи Pyth и CoinGecko — после перезапуска
-   Diversify, панель об этом напомнит. RPC в Connections — это тот же список, что в Settings → Data sources.
+   Diversify, панель об этом напомнит. RPC в Networks & keys — это тот же список.
 2. **Переменные окружения** в `.env` (образец в `.env.example`). Если значение задано и там, и там, побеждает окружение.
 
 ## Шаг 1. Установка и хранилище
@@ -41,7 +41,7 @@
 1. Включите нужные сети: `DIVERSIFY_CHAINS=ethereum,bsc,solana`.
 2. Встроенные публичные RPC работают, но их часто ограничивают (429). Рекомендуется для каждой сети 2–3 своих endpoint'а
    с бесплатных тарифов любых RPC-провайдеров:
-   - Settings → Connections → «Solana RPC endpoints» (по одному URL в строке), то же для Ethereum и BNB;
+   - Settings → Networks & keys → «Solana RPC endpoints» (по одному URL в строке), то же для Ethereum и BNB;
    - или `DIVERSIFY_RPC_SOLANA=url1,url2`, `DIVERSIFY_RPC_ETHEREUM=...`, `DIVERSIFY_RPC_BSC=...`.
 3. Нажмите «Проверить»: каждый endpoint должен ответить. После сохранения состояние видно в диагностике
    (`GET /api/diagnostics/providers`, MCP `get_provider_status`): healthy / rate_limited / access_denied, по видам запросов.
@@ -52,7 +52,7 @@
 ## Шаг 3. Jupiter (Solana, рекомендуется)
 
 1. Создайте бесплатный ключ на https://portal.jup.ag.
-2. Settings → Connections → «Jupiter API key» → «Проверить» → «Сохранить» (применяется сразу, без перезапуска).
+2. Settings → Networks & keys → «Jupiter API key» → «Проверить» → «Сохранить» (применяется сразу, без перезапуска).
    Или `DIVERSIFY_JUPITER_API_KEY`.
 3. Результат: запросы быстрее (без ключа один запрос раз в 2 с, с ключом раз в секунду), превью и покупки меньше ждут.
 
@@ -85,7 +85,7 @@
 | Что | Что даёт | Что нужно | Где включить |
 |---|---|---|---|
 | Jupiter `/swap/v2/order` (только RFQ-роутер `jupiterz`; OKX и DFlow отклоняются) | лучшие цены по тонким xStocks, токены Ondo на Solana | ключ Jupiter желателен; включённый переключатель | Settings → Trading → «Площадки исполнения» |
-| Uniswap Trading API | акции Ondo на Ethereum/BNB | ключ Uniswap (`DIVERSIFY_UNISWAP_API_KEY` или Connections); включённый переключатель | Settings → Trading → «Площадки исполнения» |
+| Uniswap Trading API | акции Ondo на Ethereum/BNB | ключ Uniswap (`DIVERSIFY_UNISWAP_API_KEY` или Networks & keys); включённый переключатель | Settings → Trading → «Площадки исполнения» |
 | Кросс-чейн (CCTP для USDC) | покупка в сети с лучшими условиями | отдельное разрешение в настройках, лимиты комиссии моста | Settings → Cross-chain (выключено) |
 | Логические корзины | замена недоступного токена на разрешённое вами представление той же компании | указать замены в корзине | редактор корзины |
 | Режим ADAPTIVE / ECONOMY / all | микропокупки по всем позициям с накоплением | выбрать в стратегии | настройки стратегии |

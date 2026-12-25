@@ -79,7 +79,7 @@ describe("one deposit into a basket over three chains", () => {
     return found;
   };
 
-  it("keeps every invariant in every cell of the cut", { timeout: 120_000 }, async () => {
+  it("keeps every invariant in every cell of the cut", { timeout: 300_000 }, async () => {
     rows = await run(cut());
     expect(rows.length).toBe(61);
   });

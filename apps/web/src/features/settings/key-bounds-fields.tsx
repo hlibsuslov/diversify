@@ -1,4 +1,4 @@
-import type { KeyBounds } from "@diversify/shared";
+import { type KeyBounds, REMOTE_MAX_DAYS } from "@diversify/shared";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -44,7 +44,11 @@ export function KeyBoundsFields({ id, scope, value, errors, onChange }: Props) {
             aria-invalid={Boolean(errors.lastDay)}
             className="tabular-nums"
           />
-          {errors.lastDay && <FieldError>{t("settings.keys.lastDayPast")}</FieldError>}
+          {errors.lastDay && (
+            <FieldError>
+              {errors.lastDay === "missing" ? t("settings.keys.lastDayNeeded", { days: REMOTE_MAX_DAYS }) : t("settings.keys.lastDayPast")}
+            </FieldError>
+          )}
         </Field>
       </div>
     </div>
@@ -123,7 +127,7 @@ function UsdField({
           aria-invalid={Boolean(error)}
         />
       </InputGroup>
-      {error && <FieldError>{t("settings.keys.limitRange")}</FieldError>}
+      {error && <FieldError>{t(error === "missing" ? "settings.keys.limitNeeded" : "settings.keys.limitRange")}</FieldError>}
     </Field>
   );
 }
@@ -133,7 +137,9 @@ export function BoundsLine({ bounds, scope }: { bounds: KeyBounds; scope: ApiKey
   const t = useT();
   const shown = boundsFor(scope);
   const parts = [
-    shown.strategies && bounds.strategies && t.plural("settings.keys.boundStrategies", bounds.strategies.length),
+    shown.strategies &&
+      bounds.strategies &&
+      (bounds.strategies.length === 0 ? t("settings.keys.boundOwnOnly") : t.plural("settings.keys.boundStrategies", bounds.strategies.length)),
     shown.buy && bounds.dailyBuyUsd !== null && t("settings.keys.boundBuy", { usd: formatUsd(bounds.dailyBuyUsd) }),
     shown.send && bounds.dailySendUsd !== null && t("settings.keys.boundSend", { usd: formatUsd(bounds.dailySendUsd) }),
     bounds.expiresAt && !isExpired(bounds) && t("settings.keys.boundUntil", { date: formatDate(bounds.expiresAt) }),

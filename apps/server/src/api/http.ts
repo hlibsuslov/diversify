@@ -1,3 +1,4 @@
+import { DOOR_HEADER } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -289,7 +290,10 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
 
 function authenticate(app: App, req: FastifyRequest, reply: FastifyReply): Principal | null {
   const header = req.headers.authorization;
-  if (header?.startsWith("Bearer ")) return app.auth.apiKey(header.slice(7).trim());
+  // The public door says so itself; it can only take rights away. Nothing but a key is a way in from there.
+  const door = req.headers[DOOR_HEADER] !== undefined;
+  if (header?.startsWith("Bearer ")) return app.auth.apiKey(header.slice(7).trim(), door);
+  if (door) return null;
   if (app.auth.mode === "none") return { kind: "local", address: null, scope: "admin" };
   const token = req.cookies[SESSION_COOKIE];
   if (token !== undefined) return app.auth.session(token);

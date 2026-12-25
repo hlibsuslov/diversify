@@ -28,7 +28,13 @@ export function ScopeField({ id, scope, onChange }: { id: string; scope: ApiKeyS
   return (
     <Field>
       <FieldLabel id={`${id}-label`}>{t("settings.keys.access")}</FieldLabel>
-      <SegmentedControl aria-labelledby={`${id}-label`} value={scope} onValueChange={(v) => onChange(v as ApiKeyScope)} width="full" className="sm:w-fit">
+      <SegmentedControl
+        aria-labelledby={`${id}-label`}
+        value={scope}
+        onValueChange={(v) => onChange(v as ApiKeyScope)}
+        width="full"
+        className="max-[26rem]:grid max-[26rem]:grid-cols-2 sm:w-fit"
+      >
         {SCOPES.map((s) => (
           <SegmentedControlItem key={s.value} value={s.value}>
             <s.icon aria-hidden="true" className="max-sm:hidden" />

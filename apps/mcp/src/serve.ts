@@ -1,3 +1,4 @@
+import { publicMcpUrl } from "@diversify/shared";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { mcpKey, type ConfigFiles } from "./cli/credentials.ts";
 import { ConfigError, createClient, isInsecureRemote, loadUrl } from "./client.ts";
@@ -38,7 +39,9 @@ async function overHttp(options: HttpOptions, env: Env): Promise<void> {
   if (env.DIVERSIFY_API_KEY ?? env.ACCRUE_API_KEY)
     say("warning: the API key in the environment is not used over HTTP: every client sends its own. Take it out.");
   if (env.DIVERSIFY_PROFILE !== undefined) say("warning: the profile is not used over HTTP: every client sends its own API key.");
-  if (options.remote) say(`WARNING: ${options.host} can be reached from other machines, and API keys travel unencrypted over plain http. Put TLS in front.`);
+  if (options.door) say("this is the public door: it takes only keys made for the internet.");
+  else if (options.remote)
+    say(`WARNING: ${options.host} can be reached from other machines, and API keys travel unencrypted over plain http. Put TLS in front.`);
   const server = new McpHttpServer(config.baseUrl, options);
   const url = await server.listen().catch((error: Error) => {
     throw new ConfigError(`cannot listen on ${options.host}:${options.port}: ${error.message}`);
@@ -52,7 +55,9 @@ async function overHttp(options: HttpOptions, env: Env): Promise<void> {
       say("stopping: finishing the calls at work");
       void server.close().then(() => process.exit(0));
     });
-  say(`ready at ${url}, talking to ${config.baseUrl}; every client sends its own API key`);
+  say(
+    `ready at ${url}, talking to ${config.baseUrl}; every client sends its own API key${options.door?.host ? `; ChatGPT and Claude connect at ${publicMcpUrl(options.door.host)}` : ""}`,
+  );
 }
 
 /** Starts the MCP server and returns once it serves; the process then lives as long as its client, or until a signal. */
