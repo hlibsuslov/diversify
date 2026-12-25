@@ -17,6 +17,7 @@ import { relayStable } from "../chains/relay/contracts.ts";
 import { FeeOverCeiling, type ChainDriver, type PreparedTx } from "../chains/types.ts";
 import type { Config } from "../config.ts";
 import {
+  approvalHolder,
   hastenAwaited,
   laneCreditNote,
   moveRetry,
@@ -683,6 +684,9 @@ export class BridgeEngine {
       // One transaction with a nonce at a time per wallet, over every bridge operation: the executor's turn knows only its own.
       const held = nonceHolder(this.store, op.sourceWalletId, op.id);
       if (held) return this.wait(op, `Waiting: the ${held.tx.label} of another transfer from this wallet is not mined yet`, NONCE_WAIT_MS);
+      // One approval per coin and spender at a time: a second one would replace the allowance the first transfer's deposit needs.
+      if (approvalHolder(this.store, op))
+        return this.wait(op, "Waiting: another transfer of this coin from this wallet has its approval out and its deposit not mined yet", NONCE_WAIT_MS);
       if (!(await hasMoveGas(driver, w.source)))
         return this.wait(op, `Waiting for ${CHAINS[op.sourceChain].nativeSymbol} on the source wallet to pay network fees`, 60_000);
       const tx = await this.adapterOf(op)
@@ -1299,6 +1303,7 @@ export class BridgeEngine {
       fee: status.fee.toString(),
       amountOut: status.amountOut?.toString() ?? null,
       ...minedAt(status.height),
+      minedSeenAt: this.now(),
     });
     return { kind: "confirmed", record, amountOut: status.amountOut };
   }

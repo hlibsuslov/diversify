@@ -30,6 +30,8 @@ export interface BridgeTxRecord {
   expiredChecks?: number;
   lastExpiredCheckAt?: number;
   fee?: string;
+  /** When this engine first saw it mined. */
+  minedSeenAt?: number;
   /** The block of its receipt: the transaction that depends on it is simulated and signed at that block or later. */
   block?: string;
   /** What the destination received in this transaction, measured from its receipt (the mint). */
@@ -337,6 +339,33 @@ export function nonceHolder(store: Store, walletId: string, exceptOpId: string |
     const txs = [...(op.sourceWalletId === walletId ? op.sourceTxs : []), ...(op.destWalletId === walletId ? op.destTxs : [])];
     const tx = txs.find((t) => inFlight(t) && t.signed.validity.nonce !== undefined);
     if (tx) return { opId: op.id, tx };
+  }
+  return null;
+}
+
+const liveApproval = (op: BridgeOpRow): boolean => op.sourceTxs.some((t) => t.label === "approve" && t.state !== "failed" && t.state !== "expired");
+
+/**
+ * Another operation whose approval for the same coin, wallet and adapter (so the same spender) is out and whose money has not left yet.
+ * An ERC-20 approval is one number per spender: a second transfer's approval replaces it, or its deposit spends it, and the first then
+ * finds no allowance for its own deposit. So from an approval's signature until its operation leaves SOURCE_SUBMITTED (the deposit is
+ * mined, or the operation ends: it always does, at its order's deadline at the latest, whatever switch holds it back) nothing else
+ * of that coin and spender is signed from the wallet. Another coin or another adapter's spender is not held: the nonce rule orders those.
+ *
+ * No circle: an operation that is held signs nothing, so it never has an approval of its own to hold the other with. Two that both
+ * have one (rows from before this rule) are ordered by age: the older goes on.
+ */
+export function approvalHolder(store: Store, op: BridgeOpRow): BridgeOpRow | null {
+  const mine = liveApproval(op);
+  const rows = store.db
+    .prepare(
+      `SELECT id, rowid < (SELECT rowid FROM bridge_ops WHERE id = ?) older FROM bridge_ops
+       WHERE state = 'SOURCE_SUBMITTED' AND id != ? AND source_wallet_id = ? AND source_asset = ? AND adapter = ? ORDER BY rowid`,
+    )
+    .all(op.id, op.id, op.sourceWalletId, op.sourceAsset, op.adapter) as { id: string; older: number }[];
+  for (const r of rows) {
+    const other = getBridgeOp(store, r.id);
+    if (other && liveApproval(other) && (!mine || r.older === 1)) return other;
   }
   return null;
 }

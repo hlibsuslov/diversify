@@ -5,7 +5,7 @@ import type { ChainKey } from "@diversify/shared";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import { fundingSources } from "../../src/api/funding.ts";
 import { walletResiduals } from "../../src/engine/residuals.ts";
-import { failedMovesInARow, getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
+import { approvalHolder, failedMovesInARow, getBridgeOp, type BridgeOpRow } from "../../src/db/bridge-store.ts";
 import { releaseHeldDeposits } from "../../src/engine/lane-holds.ts";
 import { type BridgeDeps, BridgeEngine, BridgeError } from "../../src/engine/bridge.ts";
 import { CctpAdapter } from "../../src/engine/bridge-cctp.ts";
@@ -525,6 +525,108 @@ describe("a lane whose transfers Relay keeps refunding", () => {
     depositOf(w.rig.app, w.eth, ethUsdc(), BigInt(op(id).amount) - usd(1), relayPaid(REFUND));
     expect((await step(id)).state).toBe("SETTLED");
     expect(store().listEvents({ type: "lanes.refund_short", limit: 5 })).toHaveLength(0);
+  });
+});
+
+describe("two transfers of one coin from one wallet", () => {
+  // An ERC-20 approval is one number per spender: a second transfer's approval would replace the first one's, or its deposit spend it.
+  const HELD = "Waiting: another transfer of this coin from this wallet has its approval out and its deposit not mined yet";
+  /** A's approval is mined; B, of the same coin and wallet, is started after it. */
+  async function approvedThenSecond(): Promise<[string, string]> {
+    const a = await started(100);
+    await step(a.id);
+    eth.confirm(eth.last().hash);
+    return [a.id, (await started(50)).id];
+  }
+
+  it("the second signs nothing from the first one's approval until its deposit is mined, a node behind included", async () => {
+    const [a, b] = await approvedThenSecond();
+    eth.allowance = 0n; // the node asked is a block behind
+    expect((await step(a)).note).toMatch(/does not show the allowance yet/);
+    clock.now += 1_000;
+    expect(await step(b)).toMatchObject({ state: "APPROVED", sourceTxs: [], note: HELD });
+    expect(eth.labels()).toEqual(["approve"]);
+    eth.allowance = 10n ** 30n;
+    clock.now += 2_000;
+    await step(a);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+    expect((await step(b)).sourceTxs).toEqual([]); // A's deposit is not mined yet
+    eth.confirm(eth.last().hash);
+    await step(a);
+    expect(op(a).state).not.toBe("SOURCE_SUBMITTED");
+    clock.now += 3_000;
+    await step(b);
+    expect(eth.labels()).toEqual(["approve", "deposit", "approve"]);
+  });
+
+  it("waits the same after a restart", async () => {
+    const [a, b] = await approvedThenSecond();
+    eth.allowance = 0n;
+    await step(a); // the approval is seen mined; nothing of A is in flight
+    engine = makeEngine();
+    expect((await step(b)).note).toBe(HELD);
+    expect(eth.labels()).toEqual(["approve"]);
+  });
+
+  it("a holder that is held back itself (the emergency stop) ends at its order's deadline, and the wallet is free again: never held for ever", async () => {
+    const [a, b] = await approvedThenSecond();
+    store().updateSettings({ killSwitch: true });
+    expect((await step(a)).state).toBe("SOURCE_SUBMITTED");
+    expect((await step(b)).state).toBe("APPROVED");
+    clock.now += 3_600_000;
+    expect((await step(a)).state).toBe("FAILED");
+    store().updateSettings({ killSwitch: false });
+    // B's own time to start is over too (its quote is as old): it ends unsigned. Nothing is left that holds the coin or the wallet.
+    expect((await step(b)).state).toBe("FAILED");
+    expect([op(a), op(b)].map((o) => o.error)).toEqual([expect.stringMatching(/nothing was deposited/i), expect.stringMatching(/^Not started in time/)]);
+    expect(approvalHolder(store(), { ...op(b), id: "a-new-transfer" })).toBeNull();
+    expect(eth.labels()).toEqual(["approve"]);
+  });
+
+  it("two that both have an approval out (rows from before this rule) don't wait for each other: the older goes on", async () => {
+    const [a, b] = await approvedThenSecond();
+    eth.allowance = 0n;
+    await step(a);
+    eth.allowance = 10n ** 30n;
+    const approval = { ...op(a).sourceTxs[0]!, signed: { ...op(a).sourceTxs[0]!.signed, hash: `0x${"b7".repeat(32)}` } };
+    store()
+      .db.prepare("UPDATE bridge_ops SET state = 'SOURCE_SUBMITTED', source_txs = ? WHERE id = ?")
+      .run(JSON.stringify([approval]), b);
+    expect((await step(b)).note).toBe(HELD);
+    clock.now += 2_000;
+    await step(a);
+    expect(eth.labels()).toEqual(["approve", "deposit"]);
+  });
+
+  it("another coin of the wallet is not held by it: only the nonce orders those", async () => {
+    const a = await started(100);
+    await step(a.id);
+    eth.confirm(eth.last().hash);
+    eth.allowance = 0n;
+    await step(a.id); // A waits for its node; nothing of it is in flight
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, stable("ethereum", "USDT"), usd(50)));
+    const other = (await funder.tick()).flatMap((r) => (r.outcome === "started" ? [r.opId] : []));
+    expect(other).toHaveLength(1);
+    await step(other[0]!);
+    expect(eth.labels()).toEqual(["approve", "approve"]);
+  });
+});
+
+describe("an approval whose allowance is not there", () => {
+  it("is a node behind for a minute, then the truth: the allowance is gone, the transfer ends with nothing deposited and its money owed again", async () => {
+    const { id } = await started();
+    await step(id);
+    eth.confirm(eth.last().hash);
+    eth.allowance = 0n;
+    expect(await step(id)).toMatchObject({ state: "SOURCE_SUBMITTED", note: "Waiting: the approval is mined but the node does not show the allowance yet" });
+    clock.now += 59_000;
+    expect((await step(id)).state).toBe("SOURCE_SUBMITTED");
+    clock.now += 2_000;
+    const ended = await step(id);
+    expect(ended.state).toBe("FAILED");
+    expect(ended.error).toBe("The approval was mined, but its allowance is gone: something else from this wallet spent or replaced it. Nothing was deposited.");
+    expect(eth.labels()).toEqual(["approve"]);
+    expect(open().some((c) => c.reservedForLane === "bsc")).toBe(true);
   });
 });
 
