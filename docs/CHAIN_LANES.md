@@ -416,12 +416,18 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
   tick, the source chain's confirmations (about 2.5 minutes on Ethereum), the monitor seeing the fill, and a few rounds of waiting
   out a quote over the limit (10 minutes each). A `threshold` strategy buys once the lane's pot reaches its minimum batch (the
   larger of the schedule's and the strategy's own, `minBatchOf`, the scheduler's formula): the money is needed when the lane's open
-  spendable pot (the scheduler's `potUsd`) plus everything owed to the lane, from every wallet and coin of the strategy, reaches it.
+  spendable pot (the scheduler's `potUsd`) plus what would arrive of everything owed to the lane, from every wallet and coin of the
+  strategy, reaches it. What would arrive is the owed sum less the most a move may cost (`maxBridgeFeePct`), as for the other
+  schedules below: a sum that only just reaches the minimum would land under it, a paid move that buys nothing ($25.00 moved,
+  $24.96 arrived, `docs/research/2026-12-24-scenarios.md`, finding 1).
   That sum is read once before any transfer of the pass starts, so the groups of one lane move together, and real money and test
   money are judged apart. A group too small to move within the fee limit justifies no move of the others: when the whole sum is enough,
   it is read again with only the groups that can move now (`movableOwed`), and if those are not enough they wait for the pot (`pot`)
   while the small ones say their size (`size`, with the amount that ends it). The next deposits make up the sum, and everything goes.
-  Without this a lane was sent the one coin large enough to move, below what it buys from, with the rest left behind. On any other schedule the lane's own plan is asked with that same sum, the owed part less the most a move may
+  Nothing is started towards a chain whose node doesn't answer, by the monitor's last look at it (`ChainRegistry.down`): the money
+  stays where it can still be withdrawn or planned again, and the owed sum says so. A look older than 10 minutes (or three idle
+  polls, if that is longer) counts for nothing, so a monitor that stopped holds no money; a transfer already started is not asked
+  and finishes. Without the rule on what can move a lane was sent the one coin large enough to move, below what it buys from, with the rest left behind. On any other schedule the lane's own plan is asked with that same sum, the owed part less the most a move may
   cost (`shortOnArrival`, ADR 0016), and again with only what can move: money that would buy nothing on arrival stays where it landed, with the wait code `pot`. Paper does the same; a waiting sum asks nobody for a quote, and the strategy's state says why ("Moves
   shortly before the lane's next buy", "Moves when the lane's pot reaches $X"). Then the
   route model only says whether it is time to ask (below the smallest transfer the limit allows it waits, asking nobody; the next
@@ -520,7 +526,10 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
 - **A chain that leaves the basket.** An edit that takes a chain's tokens out of every basket of a strategy (a basket edit, or the
   strategy pointed at another basket) frees, in the same transaction, what is owed to that chain's lane: the lane the money landed on
   spends it, and nobody pays to bridge it to a wallet that would wait for tokens that are gone. The funder frees it the same way on
-  every pass (a refund that came back after the edit), and never starts a transfer to a chain no basket touches. A closing or archived strategy is left out of a basket edit
+  every pass (a refund that came back after the edit), and never starts a transfer to a chain no basket touches. A transfer already
+  under way still lands there: that money is the lane's free money (ADR 0011), counted once, in that lane's pot. Nothing pays to move
+  it back; the lane says "No basket of this strategy has tokens on <chain>" with the sum until the owner withdraws it (as a
+  strategy's money, ADR 0006) or a basket buys there again. A closing or archived strategy is left out of a basket edit
   altogether (no wallet made, no check of the vault, nothing freed: its pot is released with the close). The lane's wallet stays (it holds its money and history). A released credit keeps its row and its
   `reserved_for_lane` as `released:<chain>`: the guard against crediting a part of a deposit twice is unique on (deposit, strategy,
   lane), and the deposit's own part holds the empty lane.

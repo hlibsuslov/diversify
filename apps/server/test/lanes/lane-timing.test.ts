@@ -177,6 +177,14 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     store().db.prepare("UPDATE strategies SET config = json_set(config, '$.minBatchUsd', ?) WHERE id = ?").run(strategyMin, w.strategy.id);
   };
 
+  const owedIn = (coin: "USDC" | "USDT", total: number, simulated = false) =>
+    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, stable("ethereum", coin), usd(total), { simulated }));
+  const waitsOf = async () => {
+    const deps = { store: store(), chains: w.rig.app.chains, config: { allowLive: true }, vault: { unlocked: true }, scheduler: w.rig.app.scheduler };
+    const waits = await groupWaits(deps, store().getStrategy(w.strategy.id)!, clock.now);
+    return waits.map(({ group, note }) => ({ coin: group.asset === ethUsdc() ? "USDC" : "USDT", paper: group.simulated, ...note.wait }));
+  };
+
   it("keeps what is owed where it landed while the lane's pot plus what is owed is below the minimum batch, and asks Relay for nothing", async () => {
     minBatch(50);
     deposit(40); // $16 owed
@@ -188,14 +196,25 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     expect(owedTo()).toHaveLength(1);
   });
 
-  it("counts the lane's own pot: moves once pot and debt together reach the minimum batch, not a cent sooner", async () => {
+  it("counts the lane's own pot: moves once the pot and what would arrive together reach the minimum batch, not a cent sooner", async () => {
     minBatch(50);
-    deposit(40);
-    potOnBsc(33.99);
+    deposit(40); // $16 owed: at least $15.92 arrives, at the most a move may cost (0.5%)
+    potOnBsc(34.07);
     expect(await funderOf().tick()).toMatchObject([{ outcome: "waiting" }]);
     potOnBsc(0.01);
     expect(await funderOf().tick()).toMatchObject([{ outcome: "started", paper: false }]);
     expect(ops().map((o) => o.amount)).toEqual([usd(16).toString()]);
+  });
+
+  it("doesn't move a sum that only just reaches the minimum: what arrives would be below it, a paid move that buys nothing", async () => {
+    minBatch(16);
+    deposit(40); // exactly $16 owed
+    const [r] = await funderOf().tick();
+    expect(r).toMatchObject({ outcome: "waiting", reason: "Moves when the lane's pot reaches $16.00" });
+    expect(relay.asked).toHaveLength(0);
+    expect(await waitsOf()).toMatchObject([{ code: "pot", haveUsd: 15.92, needUsd: 16 }]);
+    potOnBsc(0.08);
+    expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }]);
   });
 
   it("holds the lane to the larger of the schedule's minimum and the strategy's own", async () => {
@@ -216,14 +235,6 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     expect(ops()).toHaveLength(2);
   });
 
-  const owedIn = (coin: "USDC" | "USDT", total: number, simulated = false) =>
-    planDeposit(store(), w.eth, depositOf(w.rig.app, w.eth, stable("ethereum", coin), usd(total), { simulated }));
-  const waitsOf = async () => {
-    const deps = { store: store(), chains: w.rig.app.chains, config: { allowLive: true }, vault: { unlocked: true }, scheduler: w.rig.app.scheduler };
-    const waits = await groupWaits(deps, store().getStrategy(w.strategy.id)!, clock.now);
-    return waits.map(({ group, note }) => ({ coin: group.asset === ethUsdc() ? "USDC" : "USDT", paper: group.simulated, ...note.wait }));
-  };
-
   it("is not sent a part it can't spend: a coin too small to move justifies no move of the other", async () => {
     minBatch(25);
     // $14 in USDC could move (from $13.20 at the 0.5% limit), $12 in USDT could not (from $16.07): the lane would get $14 of the $25 it buys from.
@@ -237,7 +248,7 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     expect(relay.asked).toHaveLength(0);
     expect(ops()).toHaveLength(0);
     expect(await waitsOf()).toMatchObject([
-      { coin: "USDC", code: "pot", haveUsd: 14, needUsd: 25 },
+      { coin: "USDC", code: "pot", haveUsd: 13.93, needUsd: 25 },
       { coin: "USDT", code: "size", haveUsd: 12, needUsd: 16.07 },
     ]);
     // The next deposit makes the second coin large enough: everything that justified the move travels.
@@ -256,7 +267,7 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
 
   it("counts the pot with what can move: a part that fills the pot goes without the rest", async () => {
     minBatch(25);
-    potOnBsc(11);
+    potOnBsc(11.1);
     owedIn("USDC", 35);
     owedIn("USDT", 30);
     expect(await funderOf().tick()).toMatchObject([{ outcome: "started" }, { outcome: "waiting" }]);
@@ -270,7 +281,7 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     owedIn("USDC", 35, true);
     owedIn("USDT", 50, true);
     expect(await waitsOf()).toMatchObject([
-      { coin: "USDC", paper: false, code: "pot", haveUsd: 14 },
+      { coin: "USDC", paper: false, code: "pot", haveUsd: 13.93 },
       { coin: "USDT", paper: false, code: "size" },
       { coin: "USDC", paper: true, code: "ready" },
       { coin: "USDT", paper: true, code: "ready" },
@@ -287,14 +298,14 @@ describe("a strategy that buys once a pot is big enough (threshold)", () => {
     const [r] = await funderOf().tick();
     expect(r).toMatchObject({ outcome: "waiting" });
     expect(r && "reason" in r && r.reason).toBe("Moves when the lane's pot reaches $50.00");
-    potOnBsc(34, { simulated: true });
+    potOnBsc(34.1, { simulated: true });
     expect(await funderOf().tick()).toMatchObject([{ outcome: "started", paper: true }]);
   });
 
   it("still holds to the smallest transfer the fee limit allows once the pot is there", async () => {
     minBatch(50);
     deposit(10); // $4 owed, far below what moves within the limit
-    potOnBsc(46);
+    potOnBsc(46.1);
     const [r] = await funderOf().tick();
     expect(r).toMatchObject({ outcome: "waiting" });
     expect(r && "reason" in r && r.reason).toMatch(/Waits until \$/);
@@ -316,7 +327,7 @@ describe("what the strategy's state says of money owed to a lane", () => {
       walletId: w.bsc.id,
       depositId: null,
       asset: stable("bsc", "USDT"),
-      amount: usd(34).toString(),
+      amount: usd(34.1).toString(),
       transferredFrom: "t-pot",
     });
     expect(await reason()).toBe("Moves in the next round of transfers");

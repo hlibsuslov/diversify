@@ -52,7 +52,19 @@ import { stockWaits } from "./stock-waits.ts";
 import { clearNoGas, warnNoGas } from "./gas-warning.ts";
 import { assertKeyStrategy } from "./key-bounds.ts";
 import { assertKeyBuyLimit, countedShare, type KeyBuy, type KeyBuyer, noBuyPrice } from "./key-buys.ts";
-import { cooldownKey, cooldownKeysOf, isRemoteLane, laneBasket, laneKey, laneView, laneViews, minBatchOf, nextRunOf, refreshLane } from "./lanes.ts";
+import {
+  basketsTouch,
+  cooldownKey,
+  cooldownKeysOf,
+  isRemoteLane,
+  laneBasket,
+  laneKey,
+  laneView,
+  laneViews,
+  minBatchOf,
+  nextRunOf,
+  refreshLane,
+} from "./lanes.ts";
 import { readOwed, writeOwed } from "./owed.ts";
 import { boughtCoinHeld, coinOwed } from "./coin-owed.ts";
 import { finishClosing } from "./lifecycle.ts";
@@ -1066,6 +1078,18 @@ export class BatchScheduler {
     return buyableAs(this.store, s.chain, item).find((t) => !this.health!.blockedFor(s.chain, t, s)) ?? null;
   }
 
+  /**
+   * A lane with money and no token to buy. When no basket of the strategy has one there (the chain left the basket while a transfer
+   * was on its way, or a deposit landed with moves off), the money is the lane's free money (ADR 0011) and nothing moves it back:
+   * the lane says so, with the sum, until the owner withdraws it or a basket buys there again.
+   */
+  private nothingToBuyHere(s: StrategyRow, usd: number | null, potLabel: string): string {
+    const chain = CHAINS[s.chain].name;
+    if (basketsTouch(this.store, s, s.chain)) return `The active basket has no tokens on ${chain}`;
+    const reason = `No basket of this strategy has tokens on ${chain}: ${potLabel} stays on this wallet until it is withdrawn or a basket buys here again`;
+    return this.because(s, reason, "other", { haveUsd: usd });
+  }
+
   private async planFree(
     s: StrategyRow,
     group: PotGroup,
@@ -1093,7 +1117,7 @@ export class BatchScheduler {
     const basket = active ? laneBasket(this.store, s, active.basketId) : null;
     if (!basket) return "The active basket no longer exists";
     // A lane whose chain the active basket has no tokens on has nothing to buy (a basket of a rotation, or one edited since).
-    if (basket.items.length === 0) return `The active basket has no tokens on ${CHAINS[s.chain].name}`;
+    if (basket.items.length === 0) return this.nothingToBuyHere(s, usd, potLabel);
 
     for (const problem of basket.items.flatMap((i) => (i.token === CASH ? [] : wrongTokens(this.store, s.chain, i))))
       this.bus.logThrottled(

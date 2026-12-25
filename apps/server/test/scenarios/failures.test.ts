@@ -17,25 +17,47 @@ const twenty = () => world({ tokens: 20, weights: "equal", moves: true, schedule
 const transfers = () => listBridgeOps(w.rig.app.store, {}).filter((op) => op.kind === "lane");
 
 describe("one chain down", () => {
-  it("as a destination: the other two lanes buy, its share is moved to it all the same and waits there with the chain named", async () => {
+  it("as a destination: the other two lanes buy, its share stays where it landed and says why, and moves and buys when the chain is back", async () => {
     w = await twenty();
     w.down.add("bsc");
+    const chains = w.rig.app.chains;
+    chains.reportError("bsc", new Error("bsc: the node does not answer")); // as the monitor's scan of it reports
     w.deposit("solana", "USDC", 100);
     await w.settle();
     let r = await w.report();
     expect(r.buys).toEqual({ solana: 10, bsc: 0, ethereum: 4 });
-    // The funder asks the source chain for its fee, not the destination: $30 is on BNB Smart Chain before anything there answers.
-    expect(r.transfers).toBe(2);
-    expect(r.potUsd).toBeCloseTo(29.97, 1);
-    expect((await w.state()).waitingReason).toMatch(/^BNB Smart Chain: .*the node does not answer/);
+    // Nothing is started towards a chain that is down: its $30 is still on Solana, where it can be withdrawn or planned again.
+    expect(r.transfers).toBe(1);
+    expect([r.potUsd, r.owedUsd]).toEqual([0, 30]);
+    expect(r.waits).toEqual({ "owed:other": 1 });
+    expect(w.provider.asked.filter((a) => a.to === "bsc")).toEqual([]);
+    const owed = (await w.state()).lanes.find((l) => l.chain === "bsc")!.owed[0]!;
+    expect(owed.reason).toBe("BNB Smart Chain does not answer right now: nothing is moved there until it does");
     await w.check();
 
     w.down.delete("bsc");
+    chains.reportOk("bsc", 1n);
     w.wait(60 * MIN);
     await w.settle();
     r = await w.report();
     expect(r.buys).toEqual({ solana: 10, bsc: 6, ethereum: 4 });
     expect(r.potUsd + r.owedUsd).toBe(0);
+    await w.check();
+  });
+
+  it("a transfer already on its way to a chain that goes down is finished: its money arrives and waits there with the chain named", async () => {
+    w = await twenty();
+    w.provider.extraSec = 120;
+    w.deposit("solana", "USDC", 100);
+    await w.round();
+    expect(transfers().length).toBe(2);
+    w.down.add("bsc");
+    w.rig.app.chains.reportError("bsc", new Error("bsc: the node does not answer"));
+    await w.settle();
+    const r = await w.report();
+    expect([r.inTransitUsd, r.owedUsd]).toEqual([0, 0]);
+    expect(r.potUsd).toBeCloseTo(29.97, 1);
+    expect((await w.state()).waitingReason).toMatch(/^BNB Smart Chain: .*the node does not answer/);
     await w.check();
   });
 
@@ -220,7 +242,9 @@ describe("a chain taken out of the basket with money on its way there", () => {
     ]);
     expect(r.buys).toEqual({ solana: 5, bsc: 2, ethereum: 0 });
     expect(r.potUsd).toBeCloseTo(49.92, 2);
-    expect((await w.state()).waitingReason).toBe("Ethereum: The active basket has no tokens on Ethereum");
+    expect((await w.state()).waitingReason).toBe(
+      "Ethereum: No basket of this strategy has tokens on Ethereum: $49.92 stays on this wallet until it is withdrawn or a basket buys here again",
+    );
     await w.check();
   });
 });
