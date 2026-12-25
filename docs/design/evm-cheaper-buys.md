@@ -249,10 +249,10 @@ on-chain routers pay the recipient themselves (`driver.ts:644`).
 `noteForwarded`; `ChainDriver.approvalsThrough`, `estimateApprovalFee(level, count?)`; tests in `shared-approval.test.ts`,
 `direct-delivery.test.ts`, `evm/ledger.test.ts`, `fees.test.ts`). Where it differs from the plan below:
 
-- The delivery is kept with the route of the latest buy that chose one, refused ones too, not of the last confirmed buy: a buy
+- The delivery is kept with the route of the latest buy that knew it, refused ones too, not of the last confirmed buy: a buy
   that fell back to forwarding and was refused for its fee must make the next plan count the send, or the same leg would be
-  planned again. So a "direct" can be remembered from a buy that was refused before its swap was built; if the route then
-  cannot pay the recipient, one more leg is refused (unsigned) before the plan corrects itself.
+  planned again. "Direct" is written only once the swap that pays the recipient is built; a buy refused before that says
+  nothing about delivery.
 - The driver takes a count, not a router: the plan asks `approvalsThrough(router)`, and the executor passes the number of
   approval transactions it built (a cleared allowance among them).
 - Left as it was: the pot's first gate (`feeFloor`, one whole buy with its send), the coin budget of a batch (counts the send),
@@ -290,7 +290,7 @@ The median line with 12 hours takes nearly all there is; the lower quartile need
 nothing. For a small pot this is more than a price: $50 into 20 tokens buys 16 legs at 0.10 gwei and 3 at 0.46.
 
 **Steps 1 and 2 built 2026-12-25** (`engine/gas-history.ts`, `ChainDriver.lastBaseFee`, readiness `gasAdvice`; tests in
-`gas-history.test.ts` on the 14-day sample as a fixture). Where they differ from the plan: Ethereum only; 7 days kept, not 14 (the
+`gas-history.test.ts` on the 14-day sample as a fixture). Where they differ from the plan: Ethereum only; 7 days kept, not 14, as at most 1008 samples whatever their stamps (the
 advice reads 7, and the list is rewritten whole in the settings table: step 3 can widen it); no request of its own, so an idle
 server has gaps; the advice does not count the tokens the batch would buy, and the hours are named only when the samples show
 them (1.5 times or more). Shown by the API and the agent tool; the panel does not show it yet. Step 3 is not built.

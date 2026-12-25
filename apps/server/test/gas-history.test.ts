@@ -71,9 +71,31 @@ describe("the samples kept", () => {
     expect(kept).toHaveLength(MAX_GAS_SAMPLES);
     expect(at(kept) - kept[0]![0]).toBeLessThan(7 * 86_400);
     for (let i = 1; i < kept.length; i++) expect(kept[i]![0] - kept[i - 1]![0]).toBeGreaterThanOrEqual(600);
-    // A gap (the server was off) drops what is older than the window, and a reading of nothing is not a sample.
-    expect(withSample(kept, at(kept) + 8 * 86_400, 3)).toEqual([[at(kept) + 8 * 86_400, 3]]);
+    // After a gap (the server was off) the old samples stay in the list and out of the window that is read.
+    const later = withSample(kept, at(kept) + 8 * 86_400, 3);
+    expect(later).toHaveLength(MAX_GAS_SAMPLES);
+    expect(gasStanding(later, at(later))).toBeNull();
+    // A reading of nothing is not a sample.
     expect(withSample(kept, at(kept) + 600, 0)).toBe(kept);
+  });
+
+  it("keeps recording, and its history, after one reading stamped in the future", () => {
+    const now = 1_800_000_000;
+    let samples: GasSample[] = [];
+    for (let t = now - 2 * 86_400; t < now; t += 600) samples = withSample(samples, t, 0.1);
+    const before = samples.length;
+    samples = withSample(samples, now + 30 * 86_400, 0.1); // the host's clock ran a month ahead for one reading
+    expect(samples).toHaveLength(before + 1);
+    for (let t = now + 600; t <= now + 86_400; t += 600) samples = withSample(samples, t, 0.1);
+    expect(samples).toHaveLength(before + 144);
+    expect(samples.every(([t]) => t <= now + 86_400)).toBe(true);
+    expect(gasStanding(samples, now + 86_400)).not.toBeNull();
+  });
+
+  it("leaves out a reading stamped before many samples it holds: that clock is the wrong one", () => {
+    let samples: GasSample[] = [];
+    for (let i = 0; i < 100; i++) samples = withSample(samples, 1_800_000_000 + i * 600, 1);
+    expect(withSample(samples, 1_800_000_000 - 30 * 86_400, 1)).toBe(samples);
   });
 
   describe("in the database", () => {

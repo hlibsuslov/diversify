@@ -1365,7 +1365,7 @@ export class Executor {
             accept: async (alt) =>
               checked?.assetClass !== "stock" && !belowFloor(alt) && (paysAsMuch(alt, quote) || !(await unpriced(alt))) && (await check(alt)).ok,
           });
-          txs = route.txs;
+          txs = this.noteDirect(e, route.txs);
           if (route.quote !== quote) {
             this.bus.log(
               "info",
@@ -1721,15 +1721,23 @@ export class Executor {
   /** The route of the quote, for the next plan (Store.lastSwapRoutes). */
   private noteRoute(e: ExecutionRow, driver: ChainDriver, quote: SwapQuote, mode?: DeliveryMode): void {
     if (!driver.sharesApprovals) return;
-    // How it is delivered is kept through a quote asked again, and corrected when a direct buy falls back (noteForwarded).
-    const delivery =
-      mode === "direct" || mode === "forward" ? mode : mode === undefined ? swapRouteOf(this.store.getExecution(e.id)!.params)?.delivery : undefined;
+    // A forward is known when it is chosen. A direct delivery only once its swap is built (noteDirect) or has fallen back (noteForwarded):
+    // until then, and through a quote asked again, the buy keeps what it knew.
+    const known = () => swapRouteOf(this.store.getExecution(e.id)!.params)?.delivery;
+    const delivery = mode === "forward" ? mode : mode === "direct" || mode === undefined ? known() : undefined;
     const route: SwapRoute = {
       router: venueOf(quote),
       ...(quote.swapGas !== undefined ? { gas: Number(quote.swapGas) } : {}),
       ...(delivery ? { delivery } : {}),
     };
     this.setParams(e, { swapRoute: route });
+  }
+
+  /** The swap that pays the recipient itself is built: the next plan leaves the send out (Store.lastSwapRoutes). Returns `txs`. */
+  private noteDirect(e: ExecutionRow, txs: PreparedTx[]): PreparedTx[] {
+    const route = swapRouteOf(this.store.getExecution(e.id)!.params);
+    if (route) this.setParams(e, { swapRoute: { ...route, delivery: "direct" } });
+    return txs;
   }
 
   /** A buy planned to be paid to the recipient is sent on after all: the next plan counts the send (Store.lastSwapRoutes). */

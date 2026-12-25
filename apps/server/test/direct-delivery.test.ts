@@ -452,6 +452,19 @@ describe("a route that can't deliver directly follows the owner's policy", () =>
       expect(app.scheduler.state(app.store.getStrategy(s.id)!).waitingReason).toMatch(/Accumulating|pause|Paused|round/i);
     });
 
+    it("a buy refused before its swap was built teaches the plan nothing about its delivery", async () => {
+      const w = await setupWallet();
+      await toBook(COLD);
+      app.chains.mock.sharesApprovals = true;
+      const s = await strategy(w.id, { destination: direct(COLD, "direct_or_forward"), maxFeePct: 10, triggerAssets: [mUSD] });
+      const [e] = await deposit(w.id, mUSD, 2_000_000n);
+      app.chains.mock.feeMultiplier = 10n; // the fee rose tenfold since the plan: refused at the first look, nothing built
+      expect(await app.executor.drive(e!.id)).toMatchObject({ status: "skipped" });
+      const route = app.store.lastSwapRoutes(s.id, w.id).get(mBTC);
+      expect(route?.router).toBeDefined();
+      expect(route?.delivery).toBeUndefined();
+    });
+
     it("is believed for six hours, like the gas of the route", async () => {
       const { w, delivered } = await start(false);
       app.store.db.prepare("UPDATE executions SET updated_at = ?").run(new Date(Date.now() - 7 * 3_600_000).toISOString());
