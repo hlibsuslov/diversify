@@ -1562,11 +1562,13 @@ export class BatchScheduler {
     const driver = this.chains.get(s.chain);
     const vault = this.store.getWallet(s.walletId)?.keySource === "contract";
     const level = s.feeLevel as FeeLevel;
+    // What its swaps were built to pay lately: the executor's check counts the same (one rule, seen-fees.ts).
+    const seen = this.store.seenSwapFees(s.id, s.walletId);
     const out: AssetFee[] = [];
     try {
       for (const [asset, usd] of usdByAsset) {
         // With the send of its output where the strategy forwards it (one rule with the executor's fee check, see plannedTransfers).
-        const fee = await buyFee(driver, level, asset, { vault, transfers: plannedTransfers(s.destination) });
+        const fee = await buyFee(driver, level, asset, { vault, transfers: plannedTransfers(s.destination), seen });
         const feeUsd = await this.prices.valueUsd(s.chain, NATIVE, fee);
         if (feeUsd === null) return `Waiting for a ${CHAINS[s.chain].nativeSymbol} price to check the fee limit`;
         const share = (part: bigint) => (fee === 0n ? 0 : (feeUsd * Number(part)) / Number(fee));

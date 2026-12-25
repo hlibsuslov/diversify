@@ -51,7 +51,7 @@ import {
   sameShare,
   shareTicker,
 } from "@diversify/shared";
-import type { SignedTx } from "../chains/types.ts";
+import type { FeeLevel, SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
 import { noteHdIndex, openLease, releaseLeases } from "./lease-store.ts";
 import { type Db, tx } from "./db.ts";
@@ -1208,6 +1208,21 @@ export class Store {
       if (!out.has(token)) out.set(token, { router, ...(gas !== null && updated_at >= since ? { gas } : {}) });
     return out;
   }
+  /**
+   * The fee each swap of the strategy's latest buys on this wallet was built to pay (params.builtFee), newest first: what a plan counts
+   * in place of the estimate (engine/seen-fees.ts). Only where the chain's transaction names its whole fee.
+   */
+  seenSwapFees(strategyId: string, walletId: string): SeenFee[] {
+    const rows = this.db
+      .prepare(
+        `SELECT status, json_extract(params, '$.builtFee.fee') AS fee, json_extract(params, '$.builtFee.level') AS level,
+                json_extract(params, '$.builtFee.at') AS at, json_extract(params, '$.builtFee.refused') AS refused
+         FROM (SELECT rowid AS n, status, params, wallet_id, created_at FROM executions WHERE strategy_id = ? AND kind = 'auto_buy' ORDER BY created_at DESC, n DESC LIMIT 200)
+         WHERE wallet_id = ? AND fee IS NOT NULL ORDER BY created_at DESC, n DESC`,
+      )
+      .all(strategyId, walletId) as { status: string; fee: string; level: string; at: number; refused: number | null }[];
+    return rows.map((r) => ({ fee: BigInt(r.fee), level: r.level as FeeLevel, at: r.at, paid: r.status === "confirmed", refused: r.refused === 1 }));
+  }
   /** The open buys its batch planned before this one, paid with the same asset from the same wallet, in that order. */
   openBuysAhead(e: ExecutionRow): ExecutionRow[] {
     return (
@@ -1973,6 +1988,19 @@ export interface SwapRoute {
 /** How long a plan believes the gas a route was seen to use: routes change by the hour, and a fresh quote corrects it. */
 export const GAS_SEEN_FOR_MS = 6 * 3_600_000;
 export const swapRouteOf = (params: Record<string, unknown>): SwapRoute | null => (params.swapRoute as SwapRoute | undefined) ?? null;
+
+/** What a buy's swap was built to pay (params.builtFee), on a chain whose transaction names its whole fee (Solana). */
+export interface SeenFee {
+  /** The whole network fee of the built swap, native base units. */
+  fee: bigint;
+  level: FeeLevel;
+  /** Unix ms. */
+  at: number;
+  /** The buy confirmed: the fee was paid. */
+  paid: boolean;
+  /** The fee limit refused it, built twice. */
+  refused: boolean;
+}
 
 /** What the executor keeps of a buy it is trying again after the market refused its swap (params.marketRetry). */
 export interface MarketRetry {

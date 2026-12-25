@@ -1,6 +1,6 @@
 # Solana: fewer and cheaper transactions per buy (research and design, 2026-12-24)
 
-Status: research and proposals. Nothing here is built and no source was changed. Nothing was signed or sent. Live figures were read
+Status: research and proposals; what was built since is marked **Built** under its proposal. Nothing was signed or sent. Live figures were read
 on 2026-12-24 between 23:41 and 23:50 UTC from `api.mainnet-beta.solana.com` (Agave 4.5.1, epoch 1124), `lite-api.jup.ag` and
 CoinGecko, for a public exchange address as the payer; they are single readings of one calm evening. Scripts, raw answers and the two
 tests: `/tmp/claude-0/s/593130167853/scratchpad/solana-fees/` (session scratch: copy what is worth keeping).
@@ -207,6 +207,25 @@ Gain per buy at $61 a SOL. S: under a day; M: days; L: weeks, with an ADR and a 
 - Tests: the scratch test turned round (a 215,000-lamport swap under a 7,000 estimate is refused for a $1 buy at 1%, signed for
   $25); a property test that no signed swap's fee, with what earlier tries paid, exceeds the buy's allowance.
 - Files: `engine/executor.ts`, `engine/buy-checks.ts`, `engine/fees.ts`, `chains/solana/driver.ts`, `chains/types.ts`, `docs/FEES.md`.
+
+**Built (2026-12-25)**, with these differences:
+
+- The exact fee is its own field, `SimulationResult.exactFee`: the larger of the message's own figure and the node's
+  (`getFeeForMessage`), so it is never unknown and never zero for a transaction the wallet pays. EVM is untouched.
+- A swap over the limit is **built once more** after 15 s before the buy is given up: Jupiter's reading swings between two calls.
+- **A refused fee reaches the next plan.** It is kept on the buy (`params.builtFee`, `refused`), and for an hour every plan and check
+  of the strategy counts at least that fee × 1.25. Without it the plan, still on the estimate, would make the same buy again every
+  five minutes.
+- The remembered fees are **per strategy and fee level, not per output token** (`Store.seenSwapFees`, `engine/seen-fees.ts`). The
+  planner has one smallest buy for a batch; a figure per token needs the per-token planning that only EVM chains have (`legNeeds`).
+  A basket with one coin on a busy pool is therefore planned at that coin's fee, or at the estimate.
+- The dearest fee of the 6 hours counts whether it was paid or refused; three **paid** ones are needed before the plan goes below
+  the estimate. Order fills (fee 0) are not remembered.
+- The wallet's SOL budget (`fitRent`, the gas refill), previews of costs and placement still count the estimate.
+- Not done: holding the fee of direct delivery's account-opening transaction to the limit before it is signed. Its 5,000 lamports are
+  in no plan for `direct_or_defer`, so a check there would refuse the smallest buys every time; today the buy that follows is checked
+  with that fee as paid.
+- Tests: `test/solana/built-fee.test.ts` (the scratch test turned round), `test/built-fee-guard.test.ts`, `test/seen-fees.test.ts`.
 
 ### P2. A forward costs its share of the sweep
 

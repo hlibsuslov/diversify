@@ -111,6 +111,8 @@ interface BuyOperation {
   transfers?: number;
   swaps?: number;
 }
+/** What one fee check weighs (checkFee). `swapFee`: the built swap's own fee, in place of the planned one. */
+type FeeGuard = BuyOperation & { usdIn: number; maxFeePct: number; approves: boolean; gas: bigint | undefined; swapFee?: bigint };
 const isApproval = (t: { label: string }): boolean => t.label === "approve" || t.label === "permit2-approve";
 /** Its own approval landed (now or in an earlier try): that fee is paid whether its swap follows or not. */
 const approvalLanded = (e: ExecutionRow): boolean => e.txs.some((t) => isApproval(t) && t.state === "confirmed");
@@ -140,6 +142,8 @@ const GAS_WAIT_MS = 5 * 60_000;
 /** A buy planned on the approval of another one of its batch waits for that one this long in all, and at least this long between two looks. */
 const APPROVAL_WAIT_WINDOW_MS = 3_600_000;
 const APPROVAL_WAIT_MS = 5_000;
+/** Before a swap whose built fee was over the buy's limit is built again: Jupiter prices a route from its last slots (about a minute of them). */
+const FEE_REBUILD_WAIT_MS = 15_000;
 /** How often a transfer that waits for coin above the gas reserve looks again. */
 const RESERVE_WAIT_MS = 5 * 60_000;
 /** The largest network fee for a part of a bought coin, percent of it, where no strategy sets one. */
@@ -834,6 +838,7 @@ export class Executor {
       assetOut,
       approved: approvalLanded(e),
       ...this.knownGas(e, strategy, driver, wallet),
+      seen: this.store.seenSwapFees(strategy.id, wallet.id),
     }).catch(() => null);
     const feeUsd = fee === null ? null : await this.prices.valueUsd(e.chain, NATIVE, fee + BigInt(e.feeNative ?? "0")).catch(() => null);
     if (feeUsd === null) return null;
@@ -1590,15 +1595,17 @@ export class Executor {
    * Holds the buy to its fee limit: the owner's share of it, or its part of the batch's fee budget. `approves`: it sends an approval of
    * its own. A vault's swaps always do, inside themselves. The gas of a buy whose approval landed is not weighed (guardBuiltGas).
    */
-  private async guardFees(
-    e: ExecutionRow,
-    strategy: StrategyRow | null,
-    driver: ChainDriver,
-    i: BuyOperation & { usdIn: number; maxFeePct: number; approves: boolean; gas: bigint | undefined },
-  ): Promise<void> {
+  private async guardFees(e: ExecutionRow, strategy: StrategyRow | null, driver: ChainDriver, i: FeeGuard): Promise<void> {
+    const verdict = await this.feeVerdict(e, strategy, driver, i);
+    if (i.approves && !verdict.ok && verdict.code === "fee_limit") this.waitForApproval(e, strategy);
+    this.applyVerdict(e, strategy, verdict);
+  }
+
+  /** The buy's network fee against its limit (checkFee), with what the strategy's swaps were built to pay lately. */
+  private feeVerdict(e: ExecutionRow, strategy: StrategyRow | null, driver: ChainDriver, i: FeeGuard): ReturnType<typeof checkFee> {
     const vault = this.store.getWallet(e.walletId)?.keySource === "contract";
     const allowanceUsd = e.kind === "auto_buy" && typeof e.params.feeAllowanceUsd === "number" ? e.params.feeAllowanceUsd : undefined;
-    const verdict = await checkFee(
+    return checkFee(
       { prices: this.prices },
       {
         chain: e.chain,
@@ -1612,13 +1619,48 @@ export class Executor {
         // A share of the batch's budget is the same for every buy, whatever its route: the gas of one is not weighed there.
         ...(i.gas !== undefined && !vault && allowanceUsd === undefined && !approvalLanded(e) ? { gas: i.gas } : {}),
         approved: approvalCovered(e, driver) && !vault && !i.approves,
+        ...(strategy ? { seen: this.store.seenSwapFees(strategy.id, e.walletId) } : {}),
+        ...(i.swapFee !== undefined ? { swapFee: i.swapFee } : {}),
         paid: BigInt(e.feeNative ?? "0"),
         maxFeePct: i.maxFeePct,
         usdIn: i.usdIn,
         ...(allowanceUsd !== undefined ? { allowanceUsd } : {}),
       },
     );
-    if (i.approves && !verdict.ok && verdict.code === "fee_limit") this.waitForApproval(e, strategy);
+  }
+
+  /**
+   * The fee limit held to the transaction that is about to be signed, where it names its whole fee (Solana: SimulationResult.exactFee):
+   * the built swap's own fee takes the place of the estimate the buy was planned and first checked with, which is read on another route.
+   * The fee is kept on the buy for the next plan (Store.seenSwapFees). Over the limit, the swap is built once more a little later (the fee
+   * market's reading swings between two calls); over it again, the buy goes back to the pot and the plan remembers the fee that refused
+   * it, so the same buy is not planned again at once. Nothing is signed either way.
+   */
+  private async guardBuiltFee(e: ExecutionRow, driver: ChainDriver, tx: PreparedTx, sim: SimulationResult): Promise<void> {
+    if (sim.exactFee === undefined || tx.label !== "swap" || isTransfer(e) || (e.kind !== "auto_buy" && e.kind !== "manual_buy")) return;
+    const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;
+    const maxFeePct = strategy?.maxFeePct ?? confirmedLimits(e.params)?.maxFeePct ?? null;
+    if (maxFeePct === null || e.usdValue === null) return;
+    // A fill its maker pays for says nothing of what a swap costs: it is checked, and not remembered.
+    const built = sim.exactFee > 0n ? { fee: sim.exactFee.toString(), level: this.feeLevel(e), at: Date.now() } : null;
+    if (built) this.setParams(e, { builtFee: built });
+    const sends: BuyOperation =
+      conversionFor(e) && strategy ? { swaps: 2, transfers: plannedTransfers(strategy.destination) } : e.delivery === "forward" ? { transfers: 1 } : {};
+    const verdict = await this.feeVerdict(e, strategy, driver, {
+      ...sends,
+      usdIn: e.usdValue,
+      maxFeePct,
+      approves: false,
+      gas: undefined,
+      swapFee: sim.exactFee,
+    });
+    if (!verdict.ok && verdict.code === "fee_limit" && built) {
+      if (this.store.getExecution(e.id)!.params.feeRebuilt !== true) {
+        this.setParams(e, { feeRebuilt: true, builtFee: undefined });
+        throw new WaitForWalletError("The swap as built pays more than this buy's fee limit allows; building it once more", FEE_REBUILD_WAIT_MS);
+      }
+      this.setParams(e, { builtFee: { ...built, refused: true } });
+    }
     this.applyVerdict(e, strategy, verdict);
   }
 
@@ -1946,6 +1988,7 @@ export class Executor {
       });
     }
     await this.guardBuiltGas(e, driver, tx, sim);
+    await this.guardBuiltFee(e, driver, tx, sim);
     this.assertLiveAllowed(e);
     // Last look before the key is used: the emergency stop may have been switched on while the quote and simulation ran
     // (or, for the swap after its approval, while the approval was mined). The trade goes back to waiting; nothing is signed.

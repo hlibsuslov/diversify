@@ -1679,7 +1679,7 @@ export class SolanaDriver implements ChainDriver {
       if (proof !== null) return { ok: false, error: `Safety check failed: ${proof}`, fee, amountOut: null, logs: value.logs ?? undefined };
     }
     const logs = value.logs ?? undefined;
-    if (value.err === null) return { ok: true, error: null, fee, amountOut, logs };
+    if (value.err === null) return { ok: true, error: null, fee, ...exactFeeOf(payload, fee), amountOut, logs };
     return {
       ok: false,
       error: describeError(value.err),
@@ -1739,7 +1739,7 @@ export class SolanaDriver implements ChainDriver {
       },
       opensAccounts: verified.opensAccounts,
     });
-    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee: 0n, amountOut: proof.amountOut, logs };
+    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee: 0n, exactFee: 0n, amountOut: proof.amountOut, logs };
   }
 
   /**
@@ -1830,7 +1830,14 @@ export class SolanaDriver implements ChainDriver {
         (own && walletIndex >= 0 && own.lamports !== BigInt(value.preBalances[walletIndex] ?? own.lamports));
       if (moved) throw new Error("The wallet's balance changed while the swap was simulated; trying again");
     }
-    return { ok: proof.ok, error: proof.ok ? null : proof.error, fee, amountOut: proof.amountOut, logs };
+    return {
+      ok: proof.ok,
+      error: proof.ok ? null : proof.error,
+      fee,
+      exactFee: max(messageFeeLamports(unsigned), fee ?? 0n),
+      amountOut: proof.amountOut,
+      logs,
+    };
   }
 
   /**
@@ -2439,6 +2446,15 @@ function readPayload(tx: PreparedTx): TxPayload {
   const parsed = TxPayload.safeParse(tx.payload);
   if (!parsed.success) throw new Error("Prepared transaction has no Solana payload");
   return parsed.data;
+}
+
+/**
+ * What the transaction pays when it lands (SimulationResult.exactFee): what its message says, and no less than the node's word. This is
+ * what a buy's fee limit is held to. A transfer is signed in the variant of its level (variantFor): its fee is not told from here.
+ */
+function exactFeeOf(payload: TxPayload, nodeFee: bigint | null): { exactFee?: bigint } {
+  if (payload.variants) return {};
+  return { exactFee: max(messageFeeLamports(decodeWireTransaction(payload.txBase64)), nodeFee ?? 0n) };
 }
 
 /** The transaction sign() signs at `level`: economy (and swaps, whose priority fee is built in) the plain one, the others their variant. */

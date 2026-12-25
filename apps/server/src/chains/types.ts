@@ -618,6 +618,11 @@ export interface SimulationResult {
   fee: bigint | null;
   /** EVM: the gas behind it. */
   gas?: bigint;
+  /**
+   * Solana: what this very transaction pays when it lands, from its own message (signatures and compute budget); 0 where another signer
+   * pays. Never an estimate: the fee limit is held to it before the signature.
+   */
+  exactFee?: bigint;
   /** Amount of the output asset received, if the simulation can tell. */
   amountOut: bigint | null;
   logs?: string[];
