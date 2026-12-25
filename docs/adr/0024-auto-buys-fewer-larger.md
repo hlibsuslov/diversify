@@ -44,14 +44,14 @@ $0.0288 on Ethereum; limit 2%):
   before: it buys 2 of its 17 a day where it bought 10), Ethereum 20 days (20 before: it buys one token a day either way).
 - 60 random baskets of 55 to 60 tokens, weights up to 20 to 1, $2 to $100 a day varying by half, 120 to 360 days: every pot that
   could pay for one smallest buy bought; what was bought and what is owed add up to each token's share; no token was ever owed more
-  than 1.2 buys worth making (the bound held is 2); none waited longer than 2.1 times what its own share takes to add up to one
-  such buy (the bound held is 3). In days that is up to 330 for a token with a twentieth of the largest weight on a lane that gets
+  than 0.6 buys worth making (the bound held is 2); none waited longer than 1.4 times what its own share takes to add up to one
+  such buy (the bound held is 3). In days that is up to 215 for a token with a twentieth of the largest weight on a lane that gets
   $0.20 a day: its share is a buy's worth once in five months, with this rule or without it.
 - Weights down to 1% (60 random baskets of 2 to 13 tokens, one of them at 1%, a year or as long as its share needs for three
   buys): the 1% token was bought in every run and never owed two buys.
 - With a catch-up speed (10%, 30%, 100% and random ones; 80 random baskets with a 1% token, a year of daily batches, prices moving up
   to 4% a day either way): every batch is the one ADR 0016 makes, leg for leg. ADR 0016 itself, with no ledger, leaves a light token
-  out for the year in some of those runs (its share stays under the smallest buy and the catch-up is gentle): not changed here.
+  out for the year in 8 of those 80 runs (its share stays under the smallest buy and the catch-up is gentle): not changed here.
 - The engine itself, on the simulator with moves between chains (`apps/server/test/scenarios/month.test.ts`): $10 a day from Solana
   into 55 tokens for 20 days, 744 transactions and 1.26% of the deposits in costs before, 607 and 0.69% after; 49 of the 55 tokens
   bought by day 20 where it was 55 (Ethereum's lane gets a transfer every fourth day and buys one of its 11 tokens with it), the
