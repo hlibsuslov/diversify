@@ -1490,6 +1490,14 @@ export class BatchScheduler {
     return to && !sameAddress(s.chain, to, wallet.address) ? [wallet.address, to] : [wallet.address];
   }
 
+  /** A token's rent for every account its buy opens; an account the node can't tell about counts nothing, as before. */
+  private async rentOfToken(s: StrategyRow, wallet: WalletRow, token: string): Promise<bigint> {
+    const driver = this.chains.get(s.chain);
+    let cost = 0n;
+    for (const owner of this.rentPayees(s, wallet)) cost += (await driver.accountSetupCost?.(owner, token).catch(() => 0n)) ?? 0n;
+    return cost;
+  }
+
   /**
    * Keeps the legs whose account rent fits what the wallet's coin can spare: its balance (plus a refill planned in the same batch),
    * less the floor the executor keeps for fees (a quarter of the reserve) and the fees of the batch's swaps. Legs are admitted by
@@ -1524,9 +1532,7 @@ export class BatchScheduler {
       const buying = legs.filter((l) => !l.small);
       for (const l of buying) {
         if (l.token !== CASH && !rent.has(l.token)) {
-          let cost = 0n;
-          for (const owner of this.rentPayees(s, wallet)) cost += await driver.accountSetupCost!(owner, substitutes.get(l.token) ?? l.token).catch(() => 0n);
-          rent.set(l.token, cost);
+          rent.set(l.token, await this.rentOfToken(s, wallet, substitutes.get(l.token) ?? l.token));
         }
       }
       const budget = native + refillNative - reserve / 4n - BigInt(buying.length) * feePerLeg;
