@@ -22660,7 +22660,8 @@
      "enum": [
       "xstocks",
       "ondo",
-      "bstocks"
+      "bstocks",
+      "backpack"
      ],
      "type": "string"
     },
@@ -23349,7 +23350,8 @@
             "enum": [
              "xstocks",
              "ondo",
-             "bstocks"
+             "bstocks",
+             "backpack"
             ],
             "type": "string"
            },
@@ -23997,7 +23999,8 @@
          "enum": [
           "xstocks",
           "ondo",
-          "bstocks"
+          "bstocks",
+          "backpack"
          ],
          "type": "string"
         },
@@ -27975,6 +27978,9 @@
          "boolean",
          "null"
         ]
+       },
+       "ownerPicked": {
+        "type": "boolean"
        },
        "position": {
         "anyOf": [
