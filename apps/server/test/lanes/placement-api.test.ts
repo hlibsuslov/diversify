@@ -237,6 +237,20 @@ describe("POST /api/assets/placement", () => {
   });
 });
 
+describe("a full basket in the editor", () => {
+  it("60 rows asked twice are answered, and a third round in the same minute is refused: the panel asks only for rows in sight", async () => {
+    const tokens = Array.from({ length: 60 }, (_, i) => addr(0x500 + i));
+    tokens.forEach((t, i) => seed("ethereum", t, `W${i}`));
+    const round = async (buyUsd: number) => Promise.all(tokens.map((token) => post<Placement>({ chain: "ethereum", token, buyUsd }).then((r) => r.status)));
+    const started = Date.now();
+    expect(new Set(await round(16.6))).toEqual(new Set([200]));
+    expect(new Set(await round(41.5))).toEqual(new Set([200]));
+    // 120 placements, read from the store: nothing a round of them could overload.
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(new Set(await round(83))).toEqual(new Set([429]));
+  });
+});
+
 describe("moving the money to an option's chain, with two chains on", () => {
   beforeEach(async () => {
     await server.close();

@@ -58,7 +58,6 @@ import { batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, usesBa
 import { copyBasketForm } from "./duplicate";
 import { BasketPlaces } from "./basket-places";
 import { SaveProblem } from "./save-problem";
-import { SameCompany } from "./same-company";
 import { useBasketDeposit } from "./use-basket-deposit";
 import {
   basketBase,
@@ -641,21 +640,15 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                   const placed = !cash && row.token.length >= 20 && !CHAINS[rowChain].testnet;
                   const notes = (placed || lookedAt || flags || alternatives.length > 0) && (
                     <>
-                      {placed && (
+                      {row.token.length >= 20 && (
                         <RowPlacement
                           named={multi}
+                          compared={placed}
+                          home={chain}
                           chain={rowChain}
                           token={row.token}
                           buyUsd={rowBuyUsd(row)}
                           deposit={deposit}
-                          onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
-                        />
-                      )}
-                      {rowChain !== chain && row.token.length >= 20 && (
-                        <SameCompany
-                          token={{ chain: rowChain, address: row.token }}
-                          home={chain}
-                          buyUsd={rowBuyUsd(row)}
                           onUse={(o) => pickRow(i, { chain: o.chain, address: o.address })}
                         />
                       )}

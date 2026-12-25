@@ -372,6 +372,8 @@ Run, not read; each has its test. 30 tokens on Solana, 18 on BNB Smart Chain, 12
 | liquidity measuring (ADR 0007) | first measurement of the basket: 100 minutes without a Jupiter key, 50 with one (Solana's 900 requests set it; the EVM chains' 900 take 45). Four rounds a day of 30 thin Solana stocks are 3,600 of the keyless 4,000: it fits and leaves 400. A token about to be bought is measured next, after at most 4 minutes | `lanes/liquidity-watch.test.ts` |
 | a basket in the editor only | a look queues 10 tokens at a time (ADR 0007), so a new basket of 60 is measured ten by ten while the editor is open; by design, slow | not changed |
 | Jupiter without a key | 30 Solana buys wait about 53 s for the swap builds; the editor says so in one line from 20 Solana tokens | `basket-notes.tsx` |
+| the editor's placements | **fixed 2026-12-25**: opening asked 60 (one per row; 90 with a deposit route, the rows off the basket's chain asking twice), and again for every new batch size; the server answers 120 a minute, so the third round got 429. A row now asks while it is in sight: 3 on opening, 4 for a new batch size at 1280×720. One weight typed was and is one request | `use-on-screen.ts`, `e2e/mock/basket-wide-asks.spec.ts`, `lanes/placement-api.test.ts` |
+| MCP token names | **fixed 2026-12-25**: an answer named 25 tokens and left the rest as addresses; now up to 120 a call, 6 lookups at a time, cached | `apps/mcp/src/toolkit.ts`, `asset-resolver.test.ts` |
 
 Not run: the MCP tools' texts (they list every item, uncapped: `list_baskets` is one line per basket with 60 entries; `get_strategy_readiness`
 carries the 36 kB above), anything on a real chain.
