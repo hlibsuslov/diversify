@@ -83,7 +83,7 @@ test("pot by chain: the cash kept on a lane and the money in transit to one are 
 });
 
 test("a test deposit on a lane's wallet that is not the strategy's first names the strategy, which takes it", async ({ page }) => {
-  await page.goto("/settings/advanced");
+  await page.goto("/settings/deposits");
   await page.getByRole("button", { name: t("activity.sim.trigger") }).click();
   const dialog = page.getByRole("dialog", { name: t("activity.sim.title") });
   await dialog.getByRole("combobox", { name: t("strategies.source.wallet") }).click();

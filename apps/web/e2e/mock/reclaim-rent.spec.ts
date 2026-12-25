@@ -1,10 +1,8 @@
-import { expectCurrentPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
 test("automatic reclaim of Solana account deposits: off by default, on only after a confirmation, off at once", async ({ page }) => {
-  await page.goto("/settings");
-  await expectCurrentPage(page, "settings");
+  await page.goto("/settings/trading#rent");
   const card = page.getByRole("region", { name: t("settings.rent.title") });
   const toggle = card.getByRole("switch", { name: t("settings.rent.label") });
   await expect(toggle).not.toBeChecked();

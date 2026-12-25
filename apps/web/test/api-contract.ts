@@ -24,6 +24,9 @@ import {
   AuthLinkRequest,
   AuthSession,
   DeviceLoginRequest,
+  HostedInvite,
+  HostedInvited,
+  PublicDoor,
   AuthPasswordIfNeeded,
   AuthVerifyRequest,
   Balance,
@@ -241,6 +244,18 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Ok",
     schema: Ok,
     samples: () => [{ path: "/auth/device/approve", body: { userCode: "BCDF-GHJK", password: PASSWORD } }],
+  },
+  "GET /auth/device/door": { declared: "PublicDoor", schema: PublicDoor, samples: () => [{ path: "/auth/device/door" }] },
+  "POST /auth/device/invite": {
+    declared: "HostedInvited",
+    schema: HostedInvited,
+    input: HostedInvite,
+    samples: () => [
+      {
+        path: "/auth/device/invite",
+        body: { client: "chatgpt", key: { name: "ChatGPT", scope: "read", bounds: { expiresAt: "2099-01-01T00:00:00.000Z" } }, password: PASSWORD },
+      },
+    ],
   },
   "GET /auth/sessions": { declared: "z.array(AuthSession)", schema: z.array(AuthSession), samples: () => [{ path: "/auth/sessions" }] },
   "DELETE /auth/sessions/:id": {

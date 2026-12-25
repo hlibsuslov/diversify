@@ -30,6 +30,9 @@ export function assertNotLookalike(chain: ChainKey, address: string): void {
     throw new HttpError(400, "lookalike", `${address} is a known copy with the name of a real token, not the issuer's own`, "Pick the issuer's token.");
 }
 
+/** Without sign-in everyone on this machine is the owner, so there is nobody to let in, and nothing to open to the internet. */
+export const noSignIn = (): HttpError => new HttpError(409, "no_sign_in", "This engine runs without sign-in: there is nothing to log in to");
+
 /** The scopes that may configure: admin and everything above it. */
 export const configures = (scope: Principal["scope"]): boolean => scope === "admin" || scope === "full";
 

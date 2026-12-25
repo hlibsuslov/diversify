@@ -1,5 +1,5 @@
 import type { Execution, Wallet } from "@diversify/shared";
-import { chooseStrategySection, createStrategy, expectCurrentPage, goTo, openAccountMenu } from "../support/app.ts";
+import { chooseStrategySection, createStrategy, expectCurrentPage, goTo, goToSettingsPage, openAccountMenu } from "../support/app.ts";
 import { basketRow, pickToken } from "../support/basket.ts";
 import { t } from "../support/i18n.ts";
 import { finishFirstRun } from "../support/setup.ts";
@@ -23,7 +23,6 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
   await test.step("the first wallet to sign with the setup code becomes the owner", async () => {
     await expect(page.getByRole("heading", { name: t("auth.signIn.setupTitle") })).toBeVisible();
     await page.getByRole("textbox", { name: t("auth.signIn.setupCode") }).fill(realServer.setupCode);
-    await page.getByRole("button", { name: t("common.continue") }).click();
     await page.getByRole("button", { name: OWNER.name }).click();
     await expect(page.getByRole("heading", { name: t("auth.vault.createTitle") })).toBeVisible();
     expect(await api(page, "GET", "/api/auth/session")).toMatchObject({ authenticated: true, setupRequired: false, address: OWNER.address.toLowerCase() });
@@ -35,7 +34,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
   });
 
   await test.step("the default pricing policy of new strategies is stored on the server", async () => {
-    await goTo(page, "settings");
+    await goToSettingsPage(page, "buying");
     const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
     const choose = pricing.getByRole("combobox", { name: t("settings.pricing.defaultLabel") });
     await expect(choose).toContainText(t("strategies.policy.ANY_TIME_DEX.name"));

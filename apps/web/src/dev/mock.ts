@@ -154,7 +154,7 @@ const db = {
     importedWallets: 1,
   },
   settings: seed.buildSettings(),
-  chains: seed.buildChains(),
+  chains: seed.buildChains(flags.has("nodes-ok")),
   wallets: empty ? ([] as Wallet[]) : seed.buildWallets(),
   balances: empty ? {} : seed.buildBalances(),
   // ?mock=bulk adds a catalog the size of a real synced one (about 9,800 tokens), to try sorting and filtering at scale.
@@ -418,7 +418,15 @@ route("POST", "/auth/device/approve", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   if (body.key) {
     const { name, scope, bounds } = body.key;
-    db.apiKeys.unshift({ id: seed.newId("k"), name, scope, createdAt: hoursFromNow(0), lastUsedAt: null, bounds: withBounds(NO_KEY_BOUNDS, bounds ?? {}) });
+    db.apiKeys.unshift({
+      id: seed.newId("k"),
+      name,
+      scope,
+      createdAt: hoursFromNow(0),
+      lastUsedAt: null,
+      bounds: withBounds(NO_KEY_BOUNDS, bounds ?? {}),
+      remote: false,
+    });
     return { ok: true };
   }
   mockSessions = [
@@ -433,6 +441,25 @@ route("POST", "/auth/device/approve", ({ body }) => {
     },
   ];
   return { ok: true };
+});
+/** A new installation has no public name yet. */
+const MOCK_DOOR = empty ? null : "https://mcp.example.com/mcp";
+route("GET", "/auth/device/door", () => ({ mcpUrl: MOCK_DOOR }));
+route("POST", "/auth/device/invite", ({ body }) => {
+  if (!MOCK_DOOR) throw new MockHttpError(409, "no_public_door", "Hosted apps can't reach this engine yet");
+  requireMasterPassword(body.password);
+  const { name, scope, bounds } = body.key;
+  // The app comes for its key at once: here nobody pastes the code.
+  db.apiKeys.unshift({
+    id: seed.newId("k"),
+    name,
+    scope,
+    createdAt: hoursFromNow(0),
+    lastUsedAt: null,
+    bounds: withBounds(NO_KEY_BOUNDS, bounds),
+    remote: true,
+  });
+  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt: hoursFromNow(1 / 6) };
 });
 route("GET", "/auth/sessions", () => mockSessions);
 /** As the server: one that signed in after this browser takes the master password. */
@@ -2660,9 +2687,17 @@ function requireMasterPassword(password: unknown): void {
 }
 route("GET", "/api-keys", () => db.apiKeys);
 route("POST", "/api-keys", ({ body }) => {
-  if (body.scope === "full") requireMasterPassword(body.password);
+  if (body.scope === "full" || body.remote) requireMasterPassword(body.password);
   const bounds = withBounds(NO_KEY_BOUNDS, body.bounds ?? {});
-  const key = { id: seed.newId("k"), name: body.name, scope: body.scope, createdAt: new Date().toISOString(), lastUsedAt: null, bounds };
+  const key = {
+    id: seed.newId("k"),
+    name: body.name,
+    scope: body.scope,
+    createdAt: new Date().toISOString(),
+    lastUsedAt: null,
+    bounds,
+    remote: body.remote ?? false,
+  };
   db.apiKeys.unshift(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
 });
@@ -2670,7 +2705,7 @@ route("PATCH", "/api-keys/:id", ({ params, body }) => {
   const key = db.apiKeys.find((k) => k.id === params.id);
   if (!key) throw new MockHttpError(404, "not_found", "API key not found");
   const bounds = withBounds(key.bounds, body.bounds);
-  if (key.scope === "full" && widensBounds(key.bounds, bounds)) requireMasterPassword(body.password);
+  if ((key.scope === "full" || key.remote) && widensBounds(key.bounds, bounds)) requireMasterPassword(body.password);
   key.bounds = bounds;
   return key;
 });
@@ -2679,7 +2714,7 @@ route("DELETE", "/api-keys/:id", ({ params }) => {
   return { ok: true };
 });
 
-// ---------- Provider settings (Settings › Connections) ----------
+// ---------- Provider settings (Settings › Networks & keys) ----------
 // Masked the way the server masks them: the panel never gets a saved value back. The CoinGecko key sits in the environment, which
 // wins over the panel; saved changes wait for a restart, as on the real server. A key with "bad" in it is refused by its provider,
 // and an RPC URL with "down" in it does not answer.
@@ -3027,7 +3062,13 @@ route("POST", "/integrations/telegram/rebind", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   return mockBind();
 });
+// ?mock=tg-save-fails: the first change of a report is refused, the next goes through (a switch says so in its own row).
+let reportSaveFails = flags.has("tg-save-fails");
 route("PATCH", "/integrations/telegram", ({ body }) => {
+  if (reportSaveFails) {
+    reportSaveFails = false;
+    throw new MockHttpError(503, "unavailable", "Couldn't save the report setting");
+  }
   db.telegram = {
     ...db.telegram,
     ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }),

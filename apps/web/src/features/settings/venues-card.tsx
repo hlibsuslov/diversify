@@ -14,6 +14,7 @@ import { chainName } from "@/lib/chains";
 import { bpsToPct, formatPct } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { venueState, type KeyState } from "./settings-model";
+import { RowStatus, trackRow } from "./row-status";
 import { SettingsGroup, SettingsSection } from "./settings-section";
 
 type VenueKey = keyof Settings["venues"];
@@ -52,9 +53,9 @@ export function VenuesCard({ settings }: { settings: Settings }) {
   };
 
   const set = (key: VenueKey, enabled: boolean) =>
-    mutation
-      .mutateAsync({ venues: { ...venues, [key]: { ...venues[key], enabled } } })
-      .then(() => (enabled ? toast.warning(t("settings.venues.onToast")) : toast.success(t("settings.venues.offToast"))));
+    trackRow(`venue-${key}`, () => mutation.mutateAsync({ venues: { ...venues, [key]: { ...venues[key], enabled } } })).then(() =>
+      enabled ? toast.warning(t("settings.venues.onToast")) : toast.success(t("settings.venues.offToast")),
+    );
 
   const pending = confirming ? VENUES.find((v) => v.key === confirming) : undefined;
 
@@ -75,13 +76,15 @@ export function VenuesCard({ settings }: { settings: Settings }) {
                   </div>
                   <p className="text-sm text-muted-foreground">{t(v.help)}</p>
                 </div>
-                <Switch
-                  id={id}
-                  className="mt-0.5"
-                  checked={venues[v.key].enabled}
-                  disabled={mutation.isPending}
-                  onCheckedChange={(on) => (on ? setConfirming(v.key) : void set(v.key, false))}
-                />
+                <span className="mt-0.5 flex shrink-0 items-center gap-3">
+                  <RowStatus id={id} />
+                  <Switch
+                    id={id}
+                    checked={venues[v.key].enabled}
+                    disabled={mutation.isPending}
+                    onCheckedChange={(on) => (on ? setConfirming(v.key) : void set(v.key, false).catch(() => undefined))}
+                  />
+                </span>
               </div>
               <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
                 <dt className="text-muted-foreground">{t("settings.venues.network")}</dt>
@@ -105,7 +108,7 @@ export function VenuesCard({ settings }: { settings: Settings }) {
                       </span>
                       {key === "missing" && (
                         <Button asChild variant="link" size="sm" className="h-auto px-0 py-0.5">
-                          <Link to={`/settings/connections#provider-${keyItem(v.key)?.id}`} state={{ back: "/settings#venues" }}>
+                          <Link to={`/settings/connections#provider-${keyItem(v.key)?.id}`} state={{ back: "/settings/buying#venues" }}>
                             {t("settings.venues.setUpKey")}
                             <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
                           </Link>

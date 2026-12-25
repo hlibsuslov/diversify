@@ -66,7 +66,7 @@ test("a strategy draft survives a trip to Connections, stays apart from the live
     await expect(dialog).toBeHidden();
     await goTo(page, "settings");
     await page
-      .getByRole("link", { name: t("settings.connections.nav") })
+      .getByRole("link", { name: t("settings.shell.pages.connections") })
       .first()
       .click();
     await expect(page).toHaveURL(/\/settings\/connections$/);

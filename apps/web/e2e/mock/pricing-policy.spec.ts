@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { chooseStrategySection, goTo } from "../support/app.ts";
+import { chooseStrategySection, goTo, goToSettingsPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 import { untranslatedKeys } from "../support/untranslated.ts";
@@ -234,7 +234,7 @@ test("a saved choice is kept, and a policy that needs a share price to check aga
 });
 
 test("a new strategy starts on the default from Settings", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/buying");
   const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
   const choose = pricing.getByRole("combobox", { name: t("settings.pricing.defaultLabel") });
   // Buying at once is the default until the owner changes it.
@@ -275,7 +275,7 @@ test("Settings: apply a policy to existing strategies: the preview first, then t
     await expect(stocksCard.getByText(/session/i)).toHaveCount(0);
   });
 
-  await goTo(page, "settings");
+  await goToSettingsPage(page, "buying");
   const pricing = page.getByRole("region", { name: t("settings.pricing.title") });
   await pricing.getByRole("button", { name: t("settings.pricing.apply") }).click();
   const dialog = page.getByRole("alertdialog", { name: t("settings.pricing.dialog.title") });
@@ -322,7 +322,7 @@ test("Settings: a strategy that has no premium limit is skipped and says so", as
   await save(strategy).click();
   await expect(page.getByText(t("strategies.dialog.updated"))).toBeVisible();
 
-  await goTo(page, "settings");
+  await goToSettingsPage(page, "buying");
   await page
     .getByRole("region", { name: t("settings.pricing.title") })
     .getByRole("button", { name: t("settings.pricing.apply") })
@@ -369,7 +369,7 @@ test("in Ukrainian the cards, the premium example and Settings are translated", 
   expect(await untranslatedKeys(page), "untranslated in the stock section").toEqual([]);
   await page.keyboard.press("Escape");
 
-  await page.goto("/settings");
+  await page.goto("/settings/buying");
   await expect(page.getByRole("region", { name: t("settings.pricing.title", undefined, "uk") })).toBeVisible();
   expect(await untranslatedKeys(page), "untranslated in Settings").toEqual([]);
 });

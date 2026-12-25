@@ -17,7 +17,7 @@ async function requestLive(page: Page, confirmPhrase?: string): Promise<number> 
 }
 
 test("trading mode: live needs the confirmation phrase, then shows everywhere", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/trading");
   await expectCurrentPage(page, "settings");
   const mode = page.getByRole("region", { name: t("settings.mode.title") });
   await expect(mode).toContainText(t("mode.paper"));
@@ -65,7 +65,7 @@ test("trading mode: live needs the confirmation phrase, then shows everywhere", 
 });
 
 test("trading mode: ?mock=live shows the live state", async ({ page }) => {
-  await page.goto("/settings?mock=live");
+  await page.goto("/settings/trading?mock=live");
   const mode = page.getByRole("region", { name: t("settings.mode.title") });
   await expect(mode).toContainText(t("mode.live"));
   await expect(mode.getByRole("button", { name: t("settings.mode.backToPaper") })).toBeVisible();

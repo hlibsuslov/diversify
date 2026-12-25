@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { goTo } from "../support/app.ts";
+import { goToSettingsPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
@@ -154,7 +154,7 @@ test("resolve: the server's refusals show inside the dialog; a deposit picked fr
   });
 
   await test.step("what it held no longer counts against the in-transit cap", async () => {
-    await goTo(page, "settings");
+    await goToSettingsPage(page, "crossChain");
     const card = page.getByRole("region", { name: t("settings.crossChain.title") });
     const inTransit = `${t("settings.crossChain.usageInTransit")}: ${t("settings.crossChain.usageOf", { used: "$120.00", cap: "$500.00" })}`;
     await expect(card.getByRole("progressbar", { name: inTransit })).toBeVisible();
@@ -251,7 +251,7 @@ test("strategy overview: a strategy on one chain lists no transfers", async ({ p
 });
 
 test("settings: the live lane transfers' use of the two caps, counted the way the engine counts them", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/cross-chain");
   const card = page.getByRole("region", { name: t("settings.crossChain.title") });
   const inTransit = (used: string, cap: string) =>
     card.getByRole("progressbar", { name: `${t("settings.crossChain.usageInTransit")}: ${t("settings.crossChain.usageOf", { used, cap })}` });
@@ -275,7 +275,7 @@ test("?mock=empty: nothing moved yet, and no meters while moves are off", async 
   await expect(page.getByText(t("activity.transfers.empty"))).toBeVisible();
   await expect(page.getByText(t("activity.transfers.emptyDesc"))).toBeVisible();
 
-  await goTo(page, "settings");
+  await goToSettingsPage(page, "crossChain");
   await expect(page.getByRole("region", { name: t("settings.crossChain.title") })).toBeVisible();
   await expect(page.getByText(t("settings.crossChain.usage"), { exact: true })).toHaveCount(0);
 });

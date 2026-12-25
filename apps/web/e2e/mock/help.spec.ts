@@ -16,7 +16,7 @@ test("help: a settings link opens short steps, and Back returns to that page", a
 
   await page.getByRole("link", { name: t("common.back") }).click();
   await expect(page).toHaveURL(/\/settings\/connections$/);
-  await expect(page.getByRole("heading", { level: 1, name: t("settings.connections.nav") })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: t("settings.shell.pages.connections") })).toBeVisible();
 });
 
 test("help: the service-key page lists the providers' own sites", async ({ page }) => {

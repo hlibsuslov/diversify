@@ -450,7 +450,7 @@ Found while building, for the owner:
   has been required since 2026-10-02; the live endpoint did not ask for one). Its successor `/quote/v3` **requires an API key**
   (a free key from the Relay dashboard). The client now asks v3 whenever it has a key and normalises the answer (above); the checks
   did not change, and a v2 quote result still carries Relay's `Sunset` header. Without a key, the "keyless" default of this phase
-  ends in February: **set the key (Settings › Connections › Relay API key, or `DIVERSIFY_RELAY_API_KEY`) before 2027-02-23.**
+  ends in February: **set the key (Settings › Networks & keys › Relay API key, or `DIVERSIFY_RELAY_API_KEY`) before 2027-02-23.**
 
 Phase 4, the lane funder. **Built** (`engine/lane-funder.ts`, `engine/bridge-relay.ts`, `engine/lane-holds.ts`; schema v20). All
 transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana legs are phase 5).
@@ -607,7 +607,7 @@ transfers go through Relay (CCTP has no USDC on BNB Smart Chain, and its Solana 
 - **Solana deposits.** The priority fee is priced on the limit the transaction names, else on what the runtime gives it (200,000 units
   per instruction that is not a budget one, at most 1,400,000); each budget instruction and the account-opening instruction may
   appear once.
-- **Relay key.** Optional until 2027-02-23: `DIVERSIFY_RELAY_API_KEY` (wins) or Settings › Connections (owner only, masked, applies
+- **Relay key.** Optional until 2027-02-23: `DIVERSIFY_RELAY_API_KEY` (wins) or Settings › Networks & keys (owner only, masked, applies
   at once), sent only as Relay's header, never logged. It is one entry of the table of service keys (`engine/key-providers.ts`),
   which also checks it: Test sends a small read-only `/quote/v3` request that Relay answers 401 for a bad key. With the key, quotes
   go to `/quote/v3`; `/quote/v2` still answers without one until it is retired.

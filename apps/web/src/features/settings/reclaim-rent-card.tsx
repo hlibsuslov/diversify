@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { useSetReclaimRent } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
+import { RowStatus, trackRow } from "./row-status";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-section";
 
 /**
@@ -19,7 +20,7 @@ export function ReclaimRentCard({ settings }: { settings: Settings }) {
   const on = settings.reclaimRent.enabled;
 
   const set = (enabled: boolean) =>
-    mutation.mutateAsync({ enabled }).then(
+    trackRow("reclaim-rent", () => mutation.mutateAsync({ enabled })).then(
       () => (enabled ? toast.warning(t("settings.rent.onToast")) : toast.success(t("settings.rent.offToast"))),
       () => undefined,
     );
@@ -28,6 +29,7 @@ export function ReclaimRentCard({ settings }: { settings: Settings }) {
     <SettingsSection id="rent" icon={CoinsIcon} title={t("settings.rent.title")}>
       <SettingsGroup>
         <SettingsRow label={t("settings.rent.label")} help={t("settings.rent.help")} htmlFor="reclaim-rent" inline>
+          <RowStatus id="reclaim-rent" />
           <Switch id="reclaim-rent" checked={on} disabled={mutation.isPending} onCheckedChange={(next) => (next ? setConfirming(true) : void set(false))} />
         </SettingsRow>
       </SettingsGroup>

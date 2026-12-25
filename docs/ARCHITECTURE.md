@@ -299,7 +299,7 @@ trigger tokens); a token nobody watches is not noticed there. The coin is not af
 
 Measured 2026-12-22 on BNB Chain: `bsc-rpc.publicnode.com` keeps about 10,000 blocks of logs (75 minutes) and
 `bsc-dataseed.bnbchain.org` serves none, so with the default nodes a longer outage leaves such a range on a wallet whose balance is not
-all in the books. An own RPC with archive logs (`DIVERSIFY_RPC_BSC`, or Settings › Data sources) avoids it.
+all in the books. An own RPC with archive logs (`DIVERSIFY_RPC_BSC`, or Settings › Networks & keys) avoids it.
 
 One wallet that can't be read does not make its chain fail: the other wallets are scanned at the normal pace, and the warning and the
 stuck list name that wallet; it is tried again with growing pauses, which a wake-up (a look that saw a change, an awaited transfer) does not cut short. `/api/ready` still says no, and an on-demand engine doesn't stop, until every wallet is read.

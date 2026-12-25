@@ -87,7 +87,7 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
       patch[provider.field] = value;
     }
     saveProviderSettings(app.store, patch);
-    // RPC endpoints go to the owner's data sources and apply at once (the chain's driver is rebuilt), as Settings › Data sources does.
+    // RPC endpoints go to the owner's data sources and apply at once (the chain's driver is rebuilt), as Settings › Networks & keys does.
     if (Object.keys(rpc).length) {
       const sources = app.store.getSettings().sources;
       const next = { ...sources.rpc };

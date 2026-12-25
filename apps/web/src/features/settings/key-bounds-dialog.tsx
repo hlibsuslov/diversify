@@ -8,9 +8,9 @@ import { useSetKeyBounds } from "@/hooks/use-api-keys";
 import { useT } from "@/lib/i18n";
 import type { ApiKey } from "@/lib/types";
 import { KeyBoundsFields } from "./key-bounds-fields";
-import { type BoundsErrors, changeOf, draftOf } from "./key-bounds-model";
+import { type BoundsErrors, changeOf, draftOf, missingFor } from "./key-bounds-model";
 
-/** Changes what one key is held to. Giving a Full key more takes the master password, as creating one does. */
+/** Changes what one key is held to. Giving a Full key, or one for the internet, more takes the master password, as creating one does. */
 export function KeyBoundsDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
   return (
     <Dialog open={apiKey !== null} onOpenChange={(open) => !open && onClose()}>
@@ -25,7 +25,7 @@ function BoundsForm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }
   const [errors, setErrors] = useState<BoundsErrors>({});
   const [confirming, setConfirming] = useState(false);
   const { change } = changeOf(draft, apiKey.bounds);
-  const asksPassword = apiKey.scope === "full" && widensBounds(apiKey.bounds, withBounds(apiKey.bounds, change));
+  const asksPassword = (apiKey.scope === "full" || apiKey.remote) && widensBounds(apiKey.bounds, withBounds(apiKey.bounds, change));
   const mutation = useSetKeyBounds({ silent: asksPassword });
 
   async function send(password?: string) {
@@ -36,7 +36,7 @@ function BoundsForm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const found = changeOf(draft, apiKey.bounds).errors;
+    const found = { ...(apiKey.remote && missingFor(apiKey.scope, change, apiKey.bounds)), ...changeOf(draft, apiKey.bounds).errors };
     setErrors(found);
     if (Object.keys(found).length > 0 || mutation.isPending) return;
     if (Object.keys(change).length === 0) return onClose();

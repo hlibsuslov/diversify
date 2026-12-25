@@ -173,7 +173,7 @@ export class TransferLogs {
     if (outage) throw new Error(rpcReason(outage), { cause: outage });
     if (gone) throw new LogsGoneError(gone);
     for (const node of this.nodes) node.refusedAt = null; // there is no other to ask: all of them again next time
-    throw new Error("No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Data sources");
+    throw new Error("No configured node serves token transfer logs, so token deposits can't be seen: add another RPC endpoint in Settings › Networks & keys");
   }
 
   private async readFrom(node: LogNode, wallet: Address, from: bigint, to: bigint, token?: Address): Promise<TransferLog[]> {
