@@ -97,6 +97,9 @@ describe("3. a price that was off for a moment holds a lane for its hold, not fo
     expect([held.buys.solana, held.potUsd, askedWhileHeld]).toEqual([0, 50, 10]);
     expect(reason).toMatch(/Quote pays \$4\.75 for \$5\.00, more than 3\.00% below our own prices/);
     expect(reason).not.toMatch(/below the smallest buy/);
+    // Ten tokens held for the same thing are three reasons and a count, not ten.
+    expect(reason).toMatch(/; and 7 more\)$/);
+    expect(reason!.length).toBeLessThan(900);
   });
 
   it("the size a refused buy 'would pass at' is tried again once its hold is over, as any other hold is", async () => {

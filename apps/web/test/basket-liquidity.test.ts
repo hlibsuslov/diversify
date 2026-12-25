@@ -1,8 +1,9 @@
 /** The basket editor's liquidity: which rows are looked at and at what size, the batch to start from, and the one line a row may carry. */
 import { beforeEach, describe, expect, it } from "vitest";
-import { CASH, MAX_BASKET_ITEMS, type LiquidityAdvice, type Strategy } from "@diversify/shared";
+import { CASH, KEYLESS_SLOW_FROM, keylessBuildSeconds, MAX_BASKET_ITEMS, type LiquidityAdvice, type Strategy } from "@diversify/shared";
 import { adviceText, batchLimit, DEFAULT_BATCH_USD, parseBatch, rowAdvice, rowTokens, typicalBatchUsd } from "../src/features/baskets/basket-liquidity.ts";
 import type { WeightRow } from "../src/features/baskets/weight-math.ts";
+import { solanaTokens } from "../src/features/baskets/basket-notes.tsx";
 import {
   asksToMeasure,
   liquidityPollMs,
@@ -272,5 +273,17 @@ describe("what limits the batch", () => {
     expect(limit(closed, { stale: false, grade: "thin", comfortableUsd: null })).toMatchObject({ row: rows[1], severity: "comfort" });
     expect(limit(comfy(1_000), null)).toEqual({ kind: "unmeasured", count: 1 });
     expect(limit(comfy(1_000), { ...comfy(100), stale: true })).toEqual({ kind: "unmeasured", count: 1 });
+  });
+});
+
+describe("a wide basket without a Jupiter key", () => {
+  it("counts the tokens on Solana, whichever chain the basket is on, without the stablecoin share and empty rows", () => {
+    const row = (token: string, chain?: "solana" | "bsc"): WeightRow => ({ token, bps: 100, pinned: 0, ...(chain ? { chain } : {}) });
+    const rows = [row("So1"), row("So2"), row(A, "bsc"), row(CASH), row("")];
+    expect(solanaTokens("solana", rows)).toBe(2);
+    expect(solanaTokens("bsc", [row(A), row("So1", "solana")])).toBe(1);
+  });
+  it("waits for Jupiter's keyless pace: nothing for five buys, 31.5 s for 20, 52.5 s for 30", () => {
+    expect([5, KEYLESS_SLOW_FROM, 30].map(keylessBuildSeconds)).toEqual([0, 31.5, 52.5]);
   });
 });

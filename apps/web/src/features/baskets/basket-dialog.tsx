@@ -84,7 +84,7 @@ import {
 } from "./basket-rows";
 import { notRecommendedText, RowPlacement } from "./row-placement";
 import { useTypicalBatchUsd } from "./use-typical-batch";
-import { StockMixNote } from "./stock-mix-note";
+import { BasketNotes } from "./basket-notes";
 import { allocationColor, WeightBar } from "./weight-bar";
 import {
   addAlternative,
@@ -843,7 +843,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
                 })}
                 selection={{ mode: "single", value: null, onPick: pickAlternative }}
               />
-              <StockMixNote tokens={known} />
+              <BasketNotes chain={chain} rows={rows} tokens={known} />
               {full && <p className="text-sm text-muted-foreground">{t("baskets.dialog.full", { max: MAX_ITEMS })}</p>}
               {!ready && (
                 <p role="status" className="text-sm text-warning">

@@ -201,6 +201,8 @@ const URGENT_LOOK_MS = 2 * 60_000;
  */
 
 const potWaitKey = (lane: string): string => `pot-wait:${lane}`;
+/** The reasons of many tokens as part of one sentence: the first three, the rest counted (a wide basket sets dozens aside at once). */
+const firstReasons = (texts: string[]): string[] => (texts.length > 3 ? [...texts.slice(0, 3), `and ${texts.length - 3} more`] : texts);
 
 export class BatchScheduler {
   private store: Store;
@@ -862,7 +864,7 @@ export class BatchScheduler {
         const figures = { haveUsd: first.haveUsd, needUsd: first.needUsd };
         return this.because(s, `Accumulating for the smallest order of their venue: ${list.join(", ")}${more}`, "size", figures, true);
       }
-      const why = [...holds, ...growing].map((h) => h.text);
+      const why = firstReasons([...holds, ...growing].map((h) => h.text));
       return `Waiting: the pot's money is kept for ${who} until ${waiting.length > 1 ? "they" : "it"} can be bought${why.length ? ` (${why.join("; ")})` : ""}`;
     }
     const legOf = (token: string): Leg => ({
@@ -1126,7 +1128,7 @@ export class BatchScheduler {
     const pooled = pooledFees(s);
     const legPct = legFeePct(s);
     if (basket.items.length > 0 && basket.items.every((i) => exclude.has(i.token) || i.weightBps <= 0)) {
-      return `Waiting: no token of the basket can be bought right now (${setAside.map((a) => a.text).join("; ")})`;
+      return `Waiting: no token of the basket can be bought right now (${firstReasons(setAside.map((a) => a.text)).join("; ")})`;
     }
 
     // Without catch-up the split is by weights alone: no holdings are read (or priced).
@@ -1336,7 +1338,7 @@ export class BatchScheduler {
         return this.because(s, reason, "size", { haveUsd: usd, needUsd, limitPct: feePct });
       }
       const why = [
-        ...setAside.map((a) => a.text),
+        ...firstReasons(setAside.map((a) => a.text)),
         ...(rentWaits.length ? [`${rentWaits.length} token(s) wait for ${CHAINS[s.chain].nativeSymbol} for their accounts`] : []),
         ...(small.length ? [`${small.length} token(s) with a share below the smallest buy`] : []),
       ];

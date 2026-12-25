@@ -2195,6 +2195,7 @@ export const en = {
       stableShare: "Share kept in stablecoins",
       addStable: "Keep a share in stablecoins",
       full: "A basket holds up to {max} items.",
+      keylessSlow: "{count} Solana tokens without a Jupiter key: each batch waits about {seconds} s for Jupiter. Settings › Connections.",
       emptyShare: "Give every row a share, or remove the rows you don't need.",
       saveNeedsShares: "Every row needs a share to save.",
       effectTitle: "What your strategies buy next",

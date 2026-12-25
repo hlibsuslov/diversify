@@ -352,6 +352,26 @@ Open: findings 1, 2 and 4, the editor's warning of point 6, and section 8.*
 7. Operations, not code: a Jupiter key and an own RPC endpoint for more than about 25 Solana tokens (Settings › Connections), since
    the measuring budget above is the first thing a wide basket exhausts.
 
+### Checked at 60 tokens (2026-12-25)
+
+Run, not read; each has its test. 30 tokens on Solana, 18 on BNB Smart Chain, 12 on Ethereum unless said otherwise.
+
+| what | at 60 | where |
+|---|---|---|
+| saving and reading | saved at 60, refused at 61; `GET /api/baskets` 5 kB, a strategy 2 kB, readiness 36 kB in 23 ms, the split preview 12 kB in 61 ms (stubs) | `scenarios/bugs.test.ts` |
+| one deposit of $200 | all 60 bought from any chain: 60 quotes, two transfers, costs under 0.5% | `scenarios/matrix.test.ts` |
+| a scheduler pass | 9 ms with a fresh deposit, 1 ms idle, three lanes (stubs) | `scenarios/bugs.test.ts` (under 50 ms) |
+| the panel | the list and the editor at 1440 px and 360 px: 60 rows, the total and Save stay in sight, nothing scrolls sideways; liquidity chips for all 60 (they stopped at 40) | `e2e/mock/basket-wide.spec.ts`, `basket-wide.mobile.spec.ts`, `?mock=baskets,wide` |
+| a setup file | exported whole (under 10 kB with its strategy), plans to nothing, one changed weight is one step, 61 items are refused | `apps/mcp/test/cli-setup.test.ts` |
+| Telegram | 60 buys of one deposit: the day's card is 3,790 characters and cuts itself at its limit ("… and N earlier"); every screen within 4,096, captions within 1,024 | `telegram/notifications.test.ts` |
+| a reason for many tokens | **fixed**: `waitingReason` listed every token set aside with its whole reason (10 tokens 2.4 kB, 30 about 7 kB, shown on the strategy's card); now the first three and a count | `scheduler.ts` `firstReasons`, `scenarios/bugs.test.ts` |
+| liquidity measuring (ADR 0007) | first measurement of the basket: 100 minutes without a Jupiter key, 50 with one (Solana's 900 requests set it; the EVM chains' 900 take 45). Four rounds a day of 30 thin Solana stocks are 3,600 of the keyless 4,000: it fits and leaves 400. A token about to be bought is measured next, after at most 4 minutes | `lanes/liquidity-watch.test.ts` |
+| a basket in the editor only | a look queues 10 tokens at a time (ADR 0007), so a new basket of 60 is measured ten by ten while the editor is open; by design, slow | not changed |
+| Jupiter without a key | 30 Solana buys wait about 53 s for the swap builds; the editor says so in one line from 20 Solana tokens | `basket-notes.tsx` |
+
+Not run: the MCP tools' texts (they list every item, uncapped: `list_baskets` is one line per basket with 60 entries; `get_strategy_readiness`
+carries the 36 kB above), anything on a real chain.
+
 ## 8. Tokens per buy
 
 "auto" already buys as many tokens as pass the fee limit, so the fee limit is never broken. What it doesn't weigh is that a buy of
@@ -383,6 +403,6 @@ converge as in section 3, with fewer and larger buys. This changes what "auto" m
 - The bridge stepper under these scenarios (replaced by the world); a kill switch or restart between a signature and its confirmation
   is covered only by the existing single-transfer tests.
 - Venue minimums, fixed route costs and thin liquidity for 55 real tokens: the stub fills any size at 5 bps.
-- The panel with 60 rows, the MCP tools and the setup file with more than 20 items: read, not run.
+- The MCP tools' texts with 60 items: read, not run (the panel, the setup file and Telegram were run 2026-12-25, section 7).
 - Calendar schedules, rotations of baskets, forwards to a destination, the stablecoin share, alternatives: not in the matrix.
 - The times of section 6 and the tokens per buy of section 8 are arithmetic, not runs.
