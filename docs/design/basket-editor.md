@@ -1,6 +1,6 @@
 # Basket editor: "Edit basket" / "New basket"
 
-Status: proposed, not built. Scope: the one window `apps/web/src/features/baskets/basket-dialog.tsx` opens, in the panel only. No
+Status: accepted for building 2026-12-25. Scope: the one window `apps/web/src/features/baskets/basket-dialog.tsx` opens, in the panel only. No
 server, contract, money rule or saved field changes: `BasketInput` and what Save sends stay byte for byte.
 
 Mock-up (static HTML, the panel's tokens, light and dark) and before/after screenshots were handed over with this document; they
@@ -462,7 +462,21 @@ is merged), e2e `mobile`, `basket-wide.mobile`, `basket-wide-asks`, the new spec
 Accept: frames `m-list`, `m-open`, `m-summary` match; the row counts of "Goals" are asserted in a spec; the whole e2e set
 (`--project=mock --project=mobile`) is green.
 
-## Open questions for the owner
+## Amendments after the design review (they win over the text and the frames above)
+
+1. The bar is drawn at every width and in every state with a token (the frames `d1024` and `d-problem` miss it).
+2. "Cost of one buy" starts with its own bold line, "This buy, $24 · 0.12%"; the ladder $10 / $100 / $1K / $10K follows plain. No
+   "$100 · this buy $24".
+3. The split line reads "{stays} stays on {chain}, {moves} goes to other chains." / "{stays} лишається в {chain}, {moves} піде в інші
+   мережі." Nobody has to know what "owed" means here.
+4. On a phone a row in warning or danger tone drops the chain's name (icon only, name for screen readers), so that the reason is read whole:
+   "Fee needs a $25+ buy", not "Fee needs …".
+5. When the asset cell is narrow the fallback badge shrinks to "+1" before the issuer's name is cut.
+6. The phone's Summary chevron points up while it is open.
+
+## Choices the owner may still turn
+
+Built as proposed below; each is a small change to turn back.
 
 1. **The row's network select.** It came with the 2026-12-19 refinement and HANDOFF still lists it against ADR 0002 ("the engine
    chooses where"). This design shows the chain as text and keeps the same action as "Other network…" in the row menu.
