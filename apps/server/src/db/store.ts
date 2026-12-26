@@ -82,10 +82,22 @@ const owedLane = (v: unknown): LaneReservation | null => {
   return lane === null || lane.startsWith(RELEASED_LANE) ? null : (lane as LaneReservation);
 };
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+/**
+ * SQL: lets a query for all of a wallet's trades use the index on them. The queries for its open trades leave it out: without statistics
+ * the planner would take that index for them too, and read everything the wallet ever did instead of the few that are open.
+ */
+export const OF_WALLET = "created_at > ''";
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
 const TOP_TAG = "top1000";
 /** SQL: an execution that is not a conversion (engine/conversion.ts): its money is bought and counted when the stock is. */
 export const NOT_CONVERSION = "json_extract(params, '$.convertFor') IS NULL";
+/**
+ * SQL: the confirmed buys, read from an index that holds every column the portfolio needs. In the table `fee_usd` lies behind the
+ * quote and the transactions, so each row there costs several pages. The index is named because without statistics the planner takes the
+ * one on status, and the query must repeat both conditions word for word: the index holds only the rows that meet them.
+ */
+export const CONFIRMED_BUYS = `executions INDEXED BY executions_bought
+  WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')`;
 
 // ---------------- settings ----------------
 
@@ -1312,6 +1324,7 @@ export class Store {
     ] as const) {
       if (val) where.push(`${col} = ?`), args.push(val);
     }
+    if (q.walletId && where.length === 1) where.push(OF_WALLET);
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM executions ${w}`).get(...args) as Row).c);
     const rows = this.db

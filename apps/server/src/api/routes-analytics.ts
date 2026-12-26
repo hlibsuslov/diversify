@@ -3,6 +3,7 @@ import {
   AnalyticsQuery,
   CASH,
   type ChainKey,
+  ExecutionStatus,
   itemChain,
   normalizeAsset,
   toFloat,
@@ -12,21 +13,30 @@ import {
 } from "@diversify/shared";
 import { boughtSince, portfolioModes } from "../engine/portfolio.ts";
 import type { App } from "../app.ts";
-import { NOT_CONVERSION, type StrategyRow } from "../db/store.ts";
+import { CONFIRMED_BUYS, NOT_CONVERSION, type StrategyRow } from "../db/store.ts";
 import type { ZodApi } from "./request.ts";
 import { basketKeepsCash, basketTokens } from "../engine/planner.ts";
 
-/** What each day bought and paid. */
+const NOT_CONFIRMED = ExecutionStatus.options.filter((s) => s !== "confirmed").map((s) => `'${s}'`);
+
+/**
+ * What each day bought and paid: the confirmed buys from their own index, the few others by status. Together and in one order they go into
+ * the same sums: added up apart, the last digits of a fee would depend on which half it was in.
+ */
 function boughtByDay(app: App, since: string, modeFilter: string): Analytics["daily"] {
   return app.store.db
     .prepare(
-      `SELECT substr(created_at, 1, 10) day,
-         SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN 1 ELSE 0 END) buys,
-         COALESCE(SUM(CASE WHEN status = 'confirmed' AND ${NOT_CONVERSION} THEN usd_value END), 0) volumeUsd,
-         COALESCE(SUM(fee_usd), 0) feesUsd,
-         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
-       FROM executions WHERE kind IN ('auto_buy','manual_buy') AND created_at >= ? ${modeFilter}
-       GROUP BY day ORDER BY day`,
+      `SELECT substr(created_at, 1, 10) day, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd,
+         COALESCE(SUM(fee_usd), 0) feesUsd, SUM(failed) failed
+       FROM (
+         SELECT kind, created_at, rowid AS n, usd_value, fee_usd, ${NOT_CONVERSION} AS bought, 0 AS failed
+         FROM ${CONFIRMED_BUYS} AND created_at >= ?1 ${modeFilter}
+         UNION ALL
+         SELECT kind, created_at, rowid, usd_value, fee_usd, 0, status = 'failed'
+         FROM executions INDEXED BY executions_status
+         WHERE status IN (${NOT_CONFIRMED.join(",")}) AND kind IN ('auto_buy','manual_buy') AND created_at >= ?1 ${modeFilter}
+         ORDER BY kind, created_at DESC, n
+       ) GROUP BY day ORDER BY day`,
     )
     .all(since) as { day: string; buys: number; volumeUsd: number; feesUsd: number; failed: number }[];
 }
@@ -45,19 +55,33 @@ type BoughtRow = {
 /**
  * A strategy's rows are read from what was bought (the executions), never from the basket as it is today: a token that left the
  * basket keeps its row, and one that comes back continues it. `cash` marks the conversions of the "keep in stablecoins" share.
+ * Newest first: a strategy's tokens are listed in the order they turn up here.
  */
 function boughtRows(app: App, since: string, modeFilter: string): BoughtRow[] {
   return app.store.db
     .prepare(
       `SELECT strategy_id, mode, chain, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
-       FROM executions WHERE kind = 'auto_buy' AND status = 'confirmed' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}`,
+       FROM ${CONFIRMED_BUYS} AND kind = 'auto_buy' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}
+       ORDER BY created_at DESC, rowid`,
     )
     .all(since) as BoughtRow[];
 }
 
+/** Rows by key, keys and rows in the order they come: every strategy and every token would otherwise look through all of them again. */
+function grouped(rows: readonly BoughtRow[], keyOf: (r: BoughtRow) => string): Map<string, BoughtRow[]> {
+  const out = new Map<string, BoughtRow[]>();
+  for (const r of rows) {
+    const key = keyOf(r);
+    const known = out.get(key);
+    if (known) known.push(r);
+    else out.set(key, [r]);
+  }
+  return out;
+}
+
 /** One strategy: what it bought token by token, worth what the portfolio says, beside the targets of the basket it buys now. */
-async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, all: readonly BoughtRow[], since: string) {
-  const mine = all.filter((r) => r.strategy_id === s.id && (r.mode === "live") === (mode === "live"));
+async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: readonly BoughtRow[], since: string) {
+  const mine = own.filter((r) => (r.mode === "live") === (mode === "live"));
   const active = app.scheduler.state(s).activeBasketId;
   const activeBasket = active ? app.store.getBasket(active) : null;
   // Targets are the CURRENT basket's weights; anything bought that is not in it has a target of 0. Without a basket there is nothing to compare with.
@@ -77,15 +101,18 @@ async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, all: rea
   // left out of the token rows, or the same dollars would count twice.
   const keptUsd = app.store.cashKeptUsdSince(s.id, since, mode === "live");
   const cashUsd = keptUsd + mine.filter((r) => r.cash).reduce((sum, r) => sum + (r.usd_value ?? 0), 0);
-  const bought = mine.filter((r) => !r.cash);
-  const tokens = new Set([...bought.map((r) => keyOf(r.chain, r.asset_out)), ...(targets?.keys() ?? [])]);
+  const bought = grouped(
+    mine.filter((r) => !r.cash),
+    (r) => keyOf(r.chain, r.asset_out),
+  );
+  const tokens = new Set([...bought.keys(), ...(targets?.keys() ?? [])]);
   for (const key of tokens) if (key.slice(key.indexOf(":") + 1) === CASH) tokens.delete(key);
 
   const holdings = await Promise.all(
     [...tokens].map(async (key) => {
       const chain = key.slice(0, key.indexOf(":")) as ChainKey;
       const token = key.slice(key.indexOf(":") + 1);
-      const legs = bought.filter((r) => keyOf(r.chain, r.asset_out) === key);
+      const legs = bought.get(key) ?? [];
       const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
       const meta = app.store.getToken(chain, token);
       // Asked for when it is due, then valued as the portfolio values it.
@@ -183,9 +210,9 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
   const totalsMode = modes?.usual ?? "live";
   const modeOfStrategy = (id: string): PortfolioMode => modes?.of.get(id) ?? totalsMode;
 
-  const rows = boughtRows(app, since, modeFilter);
+  const rows = grouped(boughtRows(app, since, modeFilter), (r) => r.strategy_id);
 
-  const breakdowns = await Promise.all(app.store.listStrategies().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows, since)));
+  const breakdowns = await Promise.all(app.store.listStrategies().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows.get(s.id) ?? [], since)));
 
   // Read after the prices above were asked for. What it cost, what it is worth and the profit come from the portfolio's model alone.
   const booked = new Map<PortfolioMode, ReturnType<typeof boughtSince>>();

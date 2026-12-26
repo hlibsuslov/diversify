@@ -20,7 +20,7 @@ import {
 } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { PriceDaysStore } from "../db/price-days-store.ts";
-import { NOT_CONVERSION, type Store } from "../db/store.ts";
+import { CONFIRMED_BUYS, NOT_CONVERSION, type Store } from "../db/store.ts";
 import { isStable, WRAPPED_NATIVE } from "../chains/coins.ts";
 
 /** Gathers what the portfolio is computed from (packages/shared/src/portfolio.ts): the confirmed buys and the prices. Reads only. */
@@ -40,29 +40,27 @@ interface BuyRow {
   cash: number;
 }
 
-const A_PURCHASE = `AND kind IN ('auto_buy','manual_buy') AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
+const PURCHASES = `${CONFIRMED_BUYS} AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
 /** Who bought in which mode, from one read of the purchases. The kept stablecoin share counts too: a strategy that only kept money so far is real all the same. */
-function countBuys(store: Store): { buys: Portfolio["buys"]; modes: Map<string, PortfolioMode> } {
+function countBuys(store: Store): { buys: Portfolio["buys"]; modes: Map<string, PortfolioMode>; kept: KeptCash } {
   const buys = { live: 0, paper: 0 };
   const modes = new Map<string, PortfolioMode>();
   const note = (id: unknown, mode: PortfolioMode) => {
     if (typeof id === "string" && modes.get(id) !== "live") modes.set(id, mode);
   };
-  const rows = store.db
-    .prepare(`SELECT strategy_id AS id, mode, COUNT(*) AS n FROM executions WHERE status = 'confirmed' ${A_PURCHASE} GROUP BY strategy_id, mode`)
-    .all();
+  const rows = store.db.prepare(`SELECT strategy_id AS id, mode, COUNT(*) AS n FROM ${PURCHASES} GROUP BY strategy_id, mode`).all();
   for (const r of rows) {
     const mode = r.mode === "live" ? "live" : "paper";
     buys[mode] += Number(r.n);
     note(r.id, mode);
   }
+  const kept = keptCash(store);
   for (const mode of ["live", "paper"] as const) {
-    const kept = keptCash(store, mode);
-    buys[mode] += kept.length;
-    for (const t of kept) note(t.strategyId, mode);
+    buys[mode] += kept[mode].length;
+    for (const t of kept[mode]) note(t.strategyId, mode);
   }
-  return { buys, modes };
+  return { buys, modes, kept };
 }
 
 /** A chain's coin and its wrapped token are one asset: a basket buys SOL as wSOL, and it is sold as SOL. */
@@ -88,14 +86,16 @@ function readTrades(store: Store, mode: PortfolioMode, tokenOf: ReturnType<typeo
     const decimals = isCoin(chain, asset) ? CHAINS[chain].nativeDecimals : tokenOf(chain, asset)?.decimals;
     return decimals === undefined || amount === null ? 0 : toFloat(BigInt(amount), decimals);
   };
+  // The order is part of the answer: trades of one moment are counted in it, and an asset is named after its first token here. It is the
+  // one the index on status gave before the purchases had their own.
   const rows = store.db
     .prepare(
       `SELECT kind, created_at, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd,
          COALESCE(json_extract(params, '$.cash'), 0) AS cash
-       FROM executions WHERE status = 'confirmed' AND mode = ? ${A_PURCHASE}`,
+       FROM ${PURCHASES} AND mode = ? ORDER BY next_attempt_at, rowid`,
     )
     .all(mode) as unknown as BuyRow[];
-  const bought = rows.map((r): PortfolioTrade => {
+  return rows.map((r): PortfolioTrade => {
     const base = { at: r.created_at, strategyId: r.strategy_id, walletId: r.wallet_id, chain: r.chain, usd: r.usd_value, feeUsd: r.fee_usd ?? 0 };
     // The stablecoin share of a strategy, turned into the stablecoin it keeps: money kept, not an asset bought.
     if (r.cash) return { ...base, address: CASH, quantity: r.usd_value ?? 0, sold: null };
@@ -115,24 +115,27 @@ function readTrades(store: Store, mode: PortfolioMode, tokenOf: ReturnType<typeo
       sold: byHand ? { address: given, quantity: units(r.chain, given, r.amount_in), stable: isStable(r.chain, given) } : null,
     };
   });
-  return [...bought, ...keptCash(store, mode)];
 }
 
+type KeptCash = Record<PortfolioMode, PortfolioTrade[]>;
+
 /** What batches kept in stablecoins as they were. A batch has no mode of its own (Store.cashKeptUsdSince): one without trades is real. It
- *  stays in the wallet of the lane that kept it. */
-function keptCash(store: Store, mode: PortfolioMode): PortfolioTrade[] {
-  return store.db
+ *  stays in the wallet of the lane that kept it. Read once for both modes: it opens the plan of every batch. */
+function keptCash(store: Store): KeptCash {
+  const kept: KeptCash = { live: [], paper: [] };
+  const rows = store.db
     .prepare(
       `SELECT b.created_at, b.strategy_id, COALESCE(l.wallet_id, s.wallet_id) AS wallet_id, COALESCE(json_extract(b.plan, '$.lane'), s.chain) AS chain,
-         json_extract(b.plan, '$.cashKeptUsd') AS usd
+         json_extract(b.plan, '$.cashKeptUsd') AS usd,
+         CASE WHEN EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = b.id AND x.mode = 'live')
+           OR NOT EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = b.id) THEN 'live' ELSE 'paper' END AS mode
        FROM batches b JOIN strategies s ON s.id = b.strategy_id
          LEFT JOIN strategy_lanes l ON l.strategy_id = s.id AND l.chain = json_extract(b.plan, '$.lane')
-       WHERE json_extract(b.plan, '$.cashKeptUsd') > 0
-         AND ? = CASE WHEN EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = b.id AND x.mode = 'live')
-           OR NOT EXISTS (SELECT 1 FROM executions x WHERE x.batch_id = b.id) THEN 'live' ELSE 'paper' END`,
+       WHERE json_extract(b.plan, '$.cashKeptUsd') > 0`,
     )
-    .all(mode)
-    .map((r) => ({
+    .all();
+  for (const r of rows)
+    kept[r.mode as PortfolioMode].push({
       at: String(r.created_at),
       strategyId: String(r.strategy_id),
       walletId: String(r.wallet_id),
@@ -142,13 +145,14 @@ function keptCash(store: Store, mode: PortfolioMode): PortfolioTrade[] {
       usd: Number(r.usd),
       feeUsd: 0,
       sold: null,
-    }));
+    });
+  return kept;
 }
 
-function gather(app: Pick<App, "store" | "prices">, mode: PortfolioMode): PortfolioInput {
+function gather(app: Pick<App, "store" | "prices">, mode: PortfolioMode, kept: KeptCash = keptCash(app.store)): PortfolioInput {
   const { store } = app;
   const tokenOf = tokenReader(store);
-  const trades = readTrades(store, mode, tokenOf);
+  const trades = [...readTrades(store, mode, tokenOf), ...kept[mode]];
   const history = new PriceDaysStore(store);
   const prices = new Map<string, TokenPrices>();
   const symbols = new Map<string, string>();
@@ -208,7 +212,7 @@ export function boughtSince(app: Pick<App, "store" | "prices">, mode: PortfolioM
 export function portfolio(app: Pick<App, "store" | "prices">, opts: Scope & { groupBy?: PortfolioGroupBy | undefined; days?: number | undefined }): Portfolio {
   const counted = countBuys(app.store);
   const mode = modeAskedFor(opts, counted);
-  const input = gather(app, mode);
+  const input = gather(app, mode, counted.kept);
   const used = new Set(input.trades.map((t) => t.strategyId));
   return {
     generatedAt: new Date(input.now).toISOString(),
@@ -223,5 +227,6 @@ export function portfolio(app: Pick<App, "store" | "prices">, opts: Scope & { gr
 }
 
 export function portfolioAsset(app: Pick<App, "store" | "prices">, opts: Scope & { id: string }): PortfolioAssetHistory {
-  return assetHistory(gather(app, opts.mode ?? modeAskedFor(opts, countBuys(app.store))), opts.id, opts.strategyId);
+  const counted = opts.mode ? null : countBuys(app.store);
+  return assetHistory(gather(app, counted ? modeAskedFor(opts, counted) : opts.mode!, counted?.kept), opts.id, opts.strategyId);
 }

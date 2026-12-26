@@ -2,9 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { App } from "../src/app.ts";
 import { closeDb, openDb, type Db } from "../src/db/db.ts";
 import { runMaintenance } from "../src/db/maintenance.ts";
+import { MarketStore } from "../src/db/market-store.ts";
+import { PriceDaysStore } from "../src/db/price-days-store.ts";
 import { COLUMNS_BUT_QUOTE, Store } from "../src/db/store.ts";
+import { portfolio } from "../src/engine/portfolio.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { unsettledBuys } from "../src/engine/settlement.ts";
 
@@ -18,6 +22,8 @@ const NEW_INDEXES = [
   "deposits_wallet",
   "events_level",
   "events_type",
+  "executions_bought",
+  "executions_wallet",
 ];
 
 let store: Store;
@@ -100,11 +106,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe("schema v6", () => {
+describe("schema", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -197,7 +203,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });
@@ -334,6 +340,23 @@ describe("hot queries use an index", () => {
   it("the activity feed: loose trades from the unbatched index, per-kind views from the kind index", () => {
     expect(plansOf(() => store.activityFeed({ type: "all", limit: 20, offset: 0 })).join("\n")).toContain("executions_unbatched");
     expect(plansOf(() => store.activityFeed({ type: "forward", limit: 20, offset: 0 })).join("\n")).toContain("executions_kind");
+  });
+
+  it("the confirmed purchases are read from their covering index alone, never from the trades themselves", () => {
+    const app = { store, prices: { storedPrice: () => null } } as unknown as App;
+    const plans = plansOf(() => (portfolio(app, {}), new PriceDaysStore(store).bought(), new MarketStore(store).inUse(["solana"])));
+    const purchases = plans.filter((p) => /^(SCAN|SEARCH) executions\b/.test(p));
+    expect(purchases).toHaveLength(4);
+    for (const p of purchases) expect(p).toContain("USING COVERING INDEX executions_bought");
+    expect(portfolio(app, {}).buys).toEqual({ live: 0, paper: 60 });
+  });
+
+  it("all trades of a wallet are read by wallet; its open ones still by status", () => {
+    const plans = plansOf(() => store.listExecutions({ walletId, limit: 20, offset: 0 }));
+    expect(plans.filter((p) => p.includes("executions_wallet (wallet_id=?"))).toHaveLength(2);
+    expect(store.listExecutions({ walletId, limit: 20, offset: 0 })).toMatchObject({ total: 61, items: { length: 20 } });
+    const open = plansOf(() => (store.openBuysFrom(walletId, "USDC", "none"), store.listExecutions({ walletId, status: "pending", limit: 20, offset: 0 })));
+    expect(open.join("\n")).not.toContain("executions_wallet");
   });
 });
 
