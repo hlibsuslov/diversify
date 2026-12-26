@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { normalizeError } from "../lib/errors.ts";
-import { withRpcPriority } from "../lib/rpc-priority.ts";
+import { asScan } from "../lib/rpc-priority.ts";
 import { CHAINS, formatUnits, laneCoinAddress, normalizeAsset, StableCoin, type ChainKey } from "@diversify/shared";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import type { ScanResult } from "../chains/types.ts";
@@ -141,7 +141,10 @@ class WaitsForMove extends Error {
 /** A deposit wallet whose strategies are all off (or closed), with nothing in flight, is scanned at most this often. */
 const IDLE_WALLET_SCAN_MS = 10 * 60_000;
 export class DepositMonitor {
-  private timers = new Map<ChainKey, NodeJS.Timeout>();
+  /** Each chain's next scan and when it is due. */
+  private timers = new Map<ChainKey, { timer: NodeJS.Timeout; dueAt: number }>();
+  /** When each chain's last scan began. */
+  private scanBeganAt = new Map<ChainKey, number>();
   private running = new Set<ChainKey>();
   private readonly steps = new Steps();
   private inflight = new Set<Promise<unknown>>();
@@ -211,7 +214,7 @@ export class DepositMonitor {
 
   stop(): void {
     this.stopped = true;
-    for (const t of this.timers.values()) clearTimeout(t);
+    for (const t of this.timers.values()) clearTimeout(t.timer);
     this.timers.clear();
     if (this.watcher) clearInterval(this.watcher);
     this.watcher = null;
@@ -307,10 +310,7 @@ export class DepositMonitor {
 
   private schedule(chain: ChainKey, delay: number): void {
     if (this.stopped) return;
-    this.timers.set(
-      chain,
-      setTimeout(() => void this.loop(chain), delay),
-    );
+    this.timers.set(chain, { timer: setTimeout(() => void this.loop(chain), delay), dueAt: Date.now() + delay });
   }
 
   private async loop(chain: ChainKey): Promise<void> {
@@ -327,20 +327,41 @@ export class DepositMonitor {
     if (chain === "mock") return 1000;
     const s = this.state(chain);
     const active = Date.now() - s.lastActiveAt < ACTIVE_WINDOW_MS || this.store.activeExecutionCount(chain) > 0;
-    return nextPollDelay({ baseMs: this.pollMs, idleMs: this.pollIdleMs, behind: result.behind, active, errorStreak: s.errorStreak });
+    const delay = nextPollDelay({ baseMs: this.pollMs, idleMs: this.pollIdleMs, behind: result.behind, active, errorStreak: s.errorStreak });
+    const pause = this.scanPause(chain);
+    if (pause > delay)
+      this.bus.logThrottled(
+        `scanslow:${chain}`,
+        24 * 60 * 60_000,
+        "warn",
+        "monitor.slow",
+        `${CHAINS[chain].name}: deposit scans use your own RPC endpoint and run less often to spare its quota: a deposit may take up to 5 minutes to show`,
+        { chain },
+      );
+    return Math.max(delay, pause);
+  }
+
+  private neverScanned(w: WalletRow): boolean {
+    return !this.attempted.has(w.id) && this.store.getCursor(w.id) === null;
+  }
+
+  private scanPause(chain: ChainKey): number {
+    return this.chains.get(chain).scanPauseMs?.(this.scanBeganAt.get(chain) ?? 0) ?? 0;
   }
 
   /**
-   * Brings a chain's next scan forward to now; false when it can't: one is running, or every wallet failed and waits for its next try
-   * (a wake-up must not wear that wait down; the chain's own timer ends with it).
+   * Brings a chain's next scan forward to now, or to when the own endpoint affords it, and never pushes it back: wake-ups come more often
+   * than that pause ends. A wallet never scanned doesn't wait for it. False when it can't: one is running, or every wallet failed and
+   * waits for its next try (a wake-up must not wear that wait down; the chain's own timer ends with it).
    */
   private kick(chain: ChainKey): boolean {
     if (this.stopped || this.running.has(chain) || !this.chains.enabled(chain)) return false;
     const wallets = this.depositWallets(chain);
     if (wallets.length > 0 && wallets.every((w) => (this.failing.get(w.id)?.nextAt ?? 0) > Date.now())) return false;
-    const timer = this.timers.get(chain);
-    if (timer) clearTimeout(timer);
-    this.schedule(chain, 0);
+    const next = this.timers.get(chain);
+    if (next) clearTimeout(next.timer);
+    const pause = wallets.some((w) => this.neverScanned(w)) ? 0 : this.scanPause(chain);
+    this.schedule(chain, Math.min(pause, Math.max(0, (next?.dueAt ?? Infinity) - Date.now())));
     return true;
   }
 
@@ -352,7 +373,7 @@ export class DepositMonitor {
     if (this.stopped) return;
     for (const chain of Object.keys(CHAINS) as ChainKey[]) {
       if (!this.chains.enabled(chain) || this.running.has(chain)) continue;
-      if (this.depositWallets(chain).some((w) => !this.attempted.has(w.id) && this.store.getCursor(w.id) === null)) this.kick(chain);
+      if (this.depositWallets(chain).some((w) => this.neverScanned(w))) this.kick(chain);
     }
   }
 
@@ -395,6 +416,7 @@ export class DepositMonitor {
       Object.assign(state, { behind: false, lag: 0n, caughtUp: true, error: null, errorStreak: 0 });
       return { ok: true, behind: false };
     }
+    this.scanBeganAt.set(chain, Date.now());
     // Before the chain counts as running: if this read failed after it, no later tick would scan the chain.
     this.held ??= new Set(
       (this.store.db.prepare("SELECT id FROM deposits WHERE status = 'pending' AND note = ?").all(HELD_NOTE) as { id: string }[]).map((r) => r.id),
@@ -418,7 +440,7 @@ export class DepositMonitor {
         ]);
       }
       // Background like the scan it bounds: the monitor's timer asks, nobody waits.
-      const safe = await this.steps.take(`${chain}:height`, () => withRpcPriority(2, () => driver.getSafeHeight()));
+      const safe = await this.steps.take(`${chain}:height`, () => asScan(() => driver.getSafeHeight()));
       if (safe === undefined) throw new Error("The question for the newest block does not return");
       this.chains.reportOk(chain, safe);
       state.told = null;

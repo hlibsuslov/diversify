@@ -75,6 +75,8 @@ export interface ChainDriver {
    * every token (EVM on public RPCs that reject unfiltered log queries) watch at least these.
    */
   setWatchedTokens?(assets: string[]): void;
+  /** How long the next scan has to wait for the owner's own endpoint to afford it, when one since `since` needed it; 0 or absent: not at all. */
+  scanPauseMs?(since: number): number;
   /**
    * One cheap request: did anything change on these wallets since the last look? Only a reason to scan sooner (engine/deposit-watch.ts),
    * never proof of a deposit. False while the node is rate limiting.

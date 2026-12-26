@@ -262,6 +262,11 @@ export const EVENTS: ServerTextTable = [
   ],
   ["{chain} deposit scan: {why:say}", "{chain}: не вдалося перевірити депозити. {why}", "{chain}: deposits could not be checked. {why}"],
   [
+    "{chain}: deposit scans use your own RPC endpoint and run less often to spare its quota: a deposit may take up to 5 minutes to show",
+    "{chain}: депозити перевіряє ваш власний вузол RPC, рідше, щоб зберегти його ліміт. Депозит може з'явитися із затримкою до 5 хвилин",
+    "{chain}: your own node checks for deposits, less often to spare its quota. A deposit may take up to 5 minutes to show",
+  ],
+  [
     "{wallet} waits for transfer {_} ({from} to {to}): it may have been paid in blocks {_} to {_}, which no node keeps any more. If the transfer has stopped, open it to see why. Or add a node that keeps older blocks.",
     "{wallet} чекає на переказ {from} → {to}: він міг надійти в блоках, яких вузли вже не зберігають. Якщо переказ зупинився, відкрийте його й перевірте причину. Або додайте вузол зі старими блоками.",
     "{wallet} waits for the transfer {from} → {to}: it may have arrived in blocks the nodes no longer keep. If it has stopped, open it to see why. Or add a node that keeps older blocks.",

@@ -8,8 +8,8 @@ import { buildServer } from "../../src/api/http.ts";
 import { createApp } from "../../src/app.ts";
 import { RpcPool } from "../../src/chains/solana/driver.ts";
 import { loadConfig } from "../../src/config.ts";
-import { withRpcPriority, type RpcPriority } from "../../src/lib/rpc-priority.ts";
-import { addr, driver, json, parsedMint, parsedTokenAccount, rpcContext, USDC } from "./helpers.ts";
+import { asScan, withRpcPriority, type RpcPriority } from "../../src/lib/rpc-priority.ts";
+import { addr, driver, json, parsedMint, parsedTokenAccount, parsedTx, rpcContext, sig, sigInfo, USDC } from "./helpers.ts";
 
 /** An own endpoint (a metered key) beside public ones: who is asked first, by how urgent the request is. */
 
@@ -104,7 +104,8 @@ describe("an own endpoint beside public ones", () => {
 });
 
 /** The whole engine over one own and two public endpoints, with `strategies` pots that wait. */
-async function engine(strategies: number) {
+async function engine(strategies: number, o: { env?: Record<string, string>; blocked?: (host: string, method: string) => boolean } = {}) {
+  const payments: { to: string; slot: number; signature: string }[] = [];
   const hosts = new Map<string, Map<string, number>>();
   const answers: Record<string, (params: unknown[]) => unknown> = {
     getSlot: () => 1_000 + Math.floor((Date.now() % 1e9) / 400),
@@ -114,7 +115,15 @@ async function engine(strategies: number) {
       const { mint } = filter as { mint?: string };
       return rpcContext(mint === USDC ? [{ pubkey: addr(30), account: parsedTokenAccount({ mint, owner: addr(1), amount: 10n ** 9n }) }] : []);
     },
-    getSignaturesForAddress: () => [],
+    getSignaturesForAddress: ([address, config]) => {
+      const all = payments.filter((p) => p.to === address).reverse();
+      const known = all.findIndex((p) => p.signature === (config as { until?: string }).until);
+      return (known < 0 ? all : all.slice(0, known)).map((p) => sigInfo(p.signature, p.slot));
+    },
+    getTransaction: ([signature]) => {
+      const p = payments.find((x) => x.signature === signature)!;
+      return parsedTx({ slot: p.slot, blockTime: Math.floor(Date.now() / 1000), signers: [addr(2)], others: [p.to], pre: [10e9, 0], post: [9e9, 1e9 - 5_000] });
+    },
     getMultipleAccounts: ([list]) => rpcContext((list as string[]).map(() => null)),
     getAccountInfo: () => rpcContext(parsedMint()),
     getMinimumBalanceForRentExemption: () => 2_039_280,
@@ -126,6 +135,7 @@ async function engine(strategies: number) {
     const methods = hosts.get(url.href) ?? new Map<string, number>();
     methods.set(body.method, (methods.get(body.method) ?? 0) + 1);
     hosts.set(url.href, methods);
+    if (o.blocked?.(url.href, body.method)) return json({ jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "Request blocked" } }, 403);
     const result = answers[body.method]?.(body.params ?? []);
     return json({ jsonrpc: "2.0", id: body.id, ...(result === undefined ? { error: { code: -32601, message: "not faked" } } : { result }) });
   });
@@ -138,6 +148,7 @@ async function engine(strategies: number) {
       DIVERSIFY_AUTH: "none",
       DIVERSIFY_RPC_SOLANA: [OWN, PUB, PUB2].join(","),
       DIVERSIFY_LOG_LEVEL: "error",
+      ...o.env,
     }),
   );
   const server = await buildServer(app);
@@ -186,7 +197,8 @@ async function engine(strategies: number) {
     app.stop();
     rmSync(dir, { recursive: true, force: true });
   };
-  return { app, hosts, end };
+  const pay = (to: string) => payments.push({ to, slot: 1_000 + Math.floor((Date.now() % 1e9) / 400), signature: sig(40 + payments.length) });
+  return { app, hosts, pay, end };
 }
 
 describe("an idle engine with an own endpoint beside the public ones", () => {
@@ -234,6 +246,46 @@ describe("an idle engine with an own endpoint beside the public ones", () => {
       await end();
     }
   });
+});
+
+describe("deposit scans that no public node carries", () => {
+  it.each([
+    ["the token accounts only", (host: string, method: string) => host !== OWN && method === "getTokenAccountsByOwner", 45_000],
+    ["everything", (host: string) => host !== OWN, 90_000],
+  ])(
+    "slow down on the own one and never stop: %s refused for 2 h, 3 wallets, a scan every 4 s",
+    async (_name, blocked, within) => {
+      const { app, hosts, pay, end } = await engine(3, { blocked, env: { DIVERSIFY_POLL_IDLE_MS: "4000" } });
+      try {
+        vi.useFakeTimers({ now: Date.now(), toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+        const wallets = app.store.listWallets().filter((w) => w.role === "deposit");
+        const found = () => app.store.listDeposits({ limit: 100, offset: 0 }).items.length;
+        app.monitor.start();
+        const from = Date.now();
+        await vi.advanceTimersByTimeAsync(60_000);
+        const took: number[] = [];
+        for (let i = 0; Date.now() - from < 2 * 3_600_000; i++) {
+          pay(wallets[i % 3]!.address);
+          const paid = Date.now();
+          while (found() <= i && Date.now() - paid < 10 * 60_000) await vi.advanceTimersByTimeAsync(500);
+          took.push(Date.now() - paid);
+          await vi.advanceTimersByTimeAsync(3 * 60_000 + i * 1_700);
+        }
+        const own = [...(hosts.get(OWN)?.values() ?? [])].reduce((a, b) => a + b, 0);
+        expect(took.length).toBeGreaterThan(20);
+        expect(Math.max(...took)).toBeLessThan(within);
+        expect(own).toBeLessThan(200 + 2 * 600 + 100);
+        expect(app.store.listEvents({ type: "monitor.slow", limit: 10 })).toHaveLength(1);
+        // One the owner asks for does not wait.
+        const rescan = app.monitor.rescan(wallets[0]!);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await rescan).toBe(true);
+      } finally {
+        await end();
+      }
+    },
+    60_000,
+  );
 });
 
 const HELIUS_PER_SECOND = 10;
@@ -491,20 +543,93 @@ describe("a rate limit costs no more than it has to", () => {
     await limit;
   });
 
-  it("scans take at most 2 requests a second of the own one, and 600 an hour", async () => {
+  const publicBlocked = () => network((host) => (host === "own.example" ? undefined : json({ error: "Request blocked" }, 403)));
+  const ownTimes = (calls: { host: string; at: number }[]) => calls.filter((c) => c.host === "own.example").map((c) => c.at);
+
+  it("background requests to the own one leave half a second apart", async () => {
     vi.useFakeTimers({ now: 1_000_000 });
-    const calls = network((host) => (host === "own.example" ? undefined : json({ error: "x" }, 503)));
+    const calls = publicBlocked();
     const d = tieredDriver();
-    const own = () => calls.filter((c) => c.host === "own.example");
-    const scans = Promise.all(Array.from({ length: 700 }, () => withRpcPriority(2, () => rpcAsk(d, "getSlot")).catch(() => null)));
-    await vi.advanceTimersByTimeAsync(10_000);
-    const buy = rpcAsk(d, "getBalance");
+    const all = Promise.all(Array.from({ length: 10 }, () => withRpcPriority(2, () => rpcAsk(d, "getSlot"))));
+    await vi.advanceTimersByTimeAsync(20_000);
+    await all;
+    const at = ownTimes(calls);
+    expect(at).toHaveLength(10);
+    expect(Math.min(...at.slice(1).map((t, i) => t - at[i]!))).toBeGreaterThanOrEqual(490);
+  });
+
+  it("other background work takes 200 an hour of the own one, 30 requests in a row at least; a scan is not refused with it", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const calls = publicBlocked();
+    const d = tieredDriver();
+    const answered: boolean[] = [];
+    for (let i = 0; i < 1_800; i++) {
+      void withRpcPriority(2, () => rpcAsk(d, "getSlot")).then(
+        () => answered.push(true),
+        () => answered.push(false),
+      );
+      await vi.advanceTimersByTimeAsync(2_000);
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ownTimes(calls).length).toBeLessThanOrEqual(260);
+    const runs = answered
+      .map((a) => (a ? "y" : "n"))
+      .join("")
+      .match(/ny{30,}/g);
+    expect(runs?.length).toBeGreaterThan(2);
+    expect((await asScan(() => rpcAsk(d, "getSlot"))).result).toBe("own.example");
+  });
+
+  it("one endpoint asked alone counts too, and only a scan leaves a limited method alone there", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    let limitedNow = true;
+    const calls = network((host) =>
+      host === "api.mainnet-beta.solana.com" && limitedNow ? refuse({ "retry-after": "10", "x-ratelimit-method-remaining": "0" }) : undefined,
+    );
+    const d = tieredDriver();
+    const alone = (i: number) => d.rpcPool.single(i, Date.now() + 30_000)({ payload: { jsonrpc: "2.0", id: "1", method: "getSlot", params: [] } } as never);
+    await expect(alone(2)).rejects.toThrow();
+    limitedNow = false;
+    await expect(asScan(() => alone(2))).rejects.toThrow(/rate limiting getSlot/);
+    const proof = withRpcPriority(2, () => alone(2)); // it takes any answer it can get
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(proof).resolves.toBeDefined();
+    const before = calls.length;
+    const many = asScan(async () => {
+      for (let i = 0; i < 230; i++) await alone(0);
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await many;
+    expect(calls.length - before).toBe(230);
+    expect(d.scanPauseMs(0)).toBeGreaterThan(0);
+    // Nothing of the own one was needed since: the public ones carry the scans again.
+    expect(d.scanPauseMs(Date.now())).toBe(0);
+  });
+
+  it("a refused send leaves the own one's other methods alone", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    network((host, method) => (host === "own.example" && method === "sendTransaction" ? refuse() : undefined));
+    const d = tieredDriver();
+    const sent = send(d, false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await sent).result).not.toBe("own.example");
+    const read = rpcAsk(d, "getBalance");
     await vi.advanceTimersByTimeAsync(300);
-    expect((await buy).result).toBe("own.example");
-    expect(own().length).toBeLessThanOrEqual(23);
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
-    expect((await scans).filter((r) => r === null).length).toBe(100);
-    expect(own()).toHaveLength(601);
+    expect((await read).result).toBe("own.example");
+  });
+
+  it("a clock set back does not hold sends up", async () => {
+    vi.useFakeTimers({ now: 10_000_000 });
+    network();
+    const d = tieredDriver();
+    const first = send(d, false);
+    await vi.advanceTimersByTimeAsync(500);
+    await first;
+    vi.setSystemTime(Date.now() - 600_000);
+    let result: unknown = null;
+    void send(d, false).then((x) => (result = x.result));
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(result).toBe("own.example");
   });
 
   it("sends held up by the endpoint's queue still leave a second apart", async () => {

@@ -15,3 +15,14 @@ export function withRpcPriority<T>(priority: RpcPriority, fn: () => Promise<T>):
 export function currentRpcPriority(): RpcPriority {
   return store.getStore() ?? 1;
 }
+
+const scans = new AsyncLocalStorage<true>();
+
+/** A deposit scan's requests: the pool never refuses them for its budget, the scans themselves start less often (ChainDriver.scanPauseMs). */
+export function asScan<T>(fn: () => Promise<T>): Promise<T> {
+  return scans.run(true, () => withRpcPriority(2, fn));
+}
+
+export function inScan(): boolean {
+  return scans.getStore() === true;
+}
