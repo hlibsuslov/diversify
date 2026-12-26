@@ -58,6 +58,7 @@ import type { FeeLevel, SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
 import { noteHdIndex, openLease, releaseLeases } from "./lease-store.ts";
 import { type Db, tx } from "./db.ts";
+import { HttpError } from "../lib/http-error.ts";
 import { ASSET_GROUP_KEY, searchOrderBy, sortValueSql, tokenOrderBy } from "../tokens/order.ts";
 import { exactAddress, heldSql, matchFilterSql, matchTierSql, stablecoinCondition, trustedCondition, trustTierSql, type SqlPart } from "../tokens/search.ts";
 
@@ -1149,8 +1150,18 @@ export class Store {
 
   // ---------------- executions ----------------
 
+  /**
+   * Nothing is queued on a wallet without a key any more. Whoever queues has read the wallet and then waited for the chain, and it can be
+   * removed meanwhile, so it is looked at again in the write itself (here and in insertBridgeOp).
+   */
+  assertNotRemoved(...walletIds: string[]): void {
+    for (const id of walletIds)
+      if (this.db.prepare("SELECT 1 FROM wallets WHERE id = ? AND removed_at IS NOT NULL").get(id))
+        throw new HttpError(409, "wallet_removed", "This wallet was removed; nothing was queued");
+  }
   /** Insert-if-absent; the unique indexes make planning idempotent across restarts and rescans. */
   insertExecution(e: NewExecution): ExecutionRow | null {
+    this.assertNotRemoved(e.walletId);
     const id = randomUUID();
     const t = now();
     const res = this.db
