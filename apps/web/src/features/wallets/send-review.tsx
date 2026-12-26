@@ -64,6 +64,8 @@ function Line({ label, children, className }: { label: string; children: ReactNo
 
 interface Props {
   facts: ReviewFacts;
+  /** Symbols the recipient's strategies don't buy with: said, never blocked. */
+  notBought: string[];
   live: boolean;
   newAddress: NewAddress;
   /** Per asset, the part of the plan that is strategies' money (ADR 0006): taken only after the owner's explicit choice. */
@@ -88,6 +90,7 @@ interface Props {
  */
 export function SendReview({
   facts,
+  notBought,
   live,
   newAddress,
   committed,
@@ -146,6 +149,8 @@ export function SendReview({
         )}
         {totalUsd !== null && <p className="text-sm text-muted-foreground tabular-nums">≈ {formatUsd(totalUsd)}</p>}
       </div>
+
+      {notBought.length > 0 && <Notice tone="warning" title={t("wallets.transfer.notBought", { symbols: notBought.join(", ") })} />}
 
       <dl className="flex flex-col divide-y rounded-xl border bg-card text-sm">
         {!single && (

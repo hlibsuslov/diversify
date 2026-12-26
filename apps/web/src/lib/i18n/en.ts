@@ -2849,6 +2849,7 @@ export const en = {
       saveAs: "Save to the address book as (optional)",
       retryThis: "Retry this one",
       someNotQueued: "Not every transfer was queued.",
+      notBought: "No strategy there buys with {symbols}: it stays on the wallet.",
       sweepNote: "Moves what this address holds to a strategy's wallet or a saved address.",
       lanePotNote: "The pot of {name} is on this wallet: what you send leaves the strategy.",
       stepsLabel: "Steps of the transfer",

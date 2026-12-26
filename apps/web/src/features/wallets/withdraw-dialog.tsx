@@ -7,7 +7,9 @@ import { ErrorState } from "@/components/common/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DIALOG_FOOTER_ACTIONS, DIALOG_FOOTER_HALVES } from "@/components/ui/dialog";
+import { useBaskets } from "@/hooks/use-baskets";
 import { useSettings } from "@/hooks/use-settings";
+import { useStrategies } from "@/hooks/use-strategies";
 import { useBalancesOf, usePrimaryWallets, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
 import { formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -19,7 +21,9 @@ import {
   canGo,
   committedOf,
   entryText,
+  investedFirst,
   MAX,
+  notInvested,
   plain,
   rowStatus,
   sendableOf,
@@ -361,6 +365,18 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     };
   });
   const plan = rows.flatMap((r) => (r.planned ? [r.planned] : []));
+  const strategies = useStrategies().data ?? [];
+  const baskets = useBaskets().data ?? [];
+  const leftBy = (d: Destination) =>
+    d.walletId
+      ? notInvested(
+          strategies,
+          baskets,
+          { id: d.walletId, chain: wallet.chain },
+          plan.map((p) => p.asset),
+        )
+      : null;
+  const left = dest ? (leftBy(dest) ?? []) : [];
   // What is free must be known first (or unreadable: the server checks it either way).
   const ready = plan.length > 0 && !residuals.isPending && rows.every((r) => !r.planned || canGo(r.status));
   // Per asset, the part that is strategies' money.
@@ -493,7 +509,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
           <SendRecipient
             wallet={wallet}
             sweep={sweep}
-            own={own}
+            own={investedFirst(own, leftBy)}
             saved={saved}
             value={dest?.address}
             onPick={(address) => {
@@ -521,6 +537,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
       {step === "review" && facts && (
         <SendReview
           facts={facts}
+          notBought={plan.filter((p) => left.includes(p.asset)).map((p) => p.symbol)}
           live={live}
           newAddress={newAddress}
           committed={committed}
