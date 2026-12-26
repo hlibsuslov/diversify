@@ -34,6 +34,9 @@ test("picker liquidity: the badge opens the details beside it, and the list stay
   await expect(row).toContainText("xStocks");
   await expect(row).toContainText("BNB Chain");
 
+  // Measured now: while the details are open, the list behind them is hidden from the accessibility tree.
+  const other = await pickerOption(picker, "NVDAon").first().boundingBox();
+
   await test.step("pressing it shows what the row no longer says, and picks nothing", async () => {
     await badge(picker, "NVDAx").click();
     const window = details(page);
@@ -45,7 +48,6 @@ test("picker liquidity: the badge opens the details beside it, and the list stay
   });
 
   await test.step("a press outside closes only the details, even on another row", async () => {
-    const other = await pickerOption(picker, "NVDAon").first().boundingBox();
     if (!other) throw new Error("the NVDAon row has no box");
     await page.mouse.click(other.x + 120, other.y + other.height / 2);
     await expect(details(page)).toBeHidden();
