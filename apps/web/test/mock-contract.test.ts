@@ -44,6 +44,7 @@ const FLAGS = [
   "tg-waiting",
   "proposal",
   "lanes-off",
+  "no-https",
   "errors",
 ];
 
