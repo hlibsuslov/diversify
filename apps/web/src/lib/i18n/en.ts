@@ -3322,6 +3322,7 @@ export const en = {
         stopOn: "Emergency stop is on: no buy runs",
         zeroLimit: "A spending limit of $0 stops every buy",
         liveNoLimit: "Live trading has no spending limit",
+        relayKey: "Add a Relay key: without it transfers between chains slow down on 2027-01-09 and stop on 2027-02-23",
         venueKey: "{count} venue is on without its key | {count} venues are on without their keys",
         providerMissing: "{count} required connection has no value | {count} required connections have no value",
         restart: "Saved connections wait for a restart",
@@ -3506,7 +3507,7 @@ export const en = {
         relay: {
           label: "Relay API key",
           purpose: "Transfers between your own chains.",
-          removed: "Transfers go back to Relay's keyless endpoint, which closes on 2027-02-23.",
+          removed: "Transfers go back to Relay's keyless endpoint: slower from 2027-01-09, closed on 2027-02-23.",
         },
         pyth: {
           label: "Pyth (Hermes) API key",

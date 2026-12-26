@@ -84,6 +84,16 @@ describe("needs attention", () => {
     expect(uncheckedPages(unknown)).toEqual(["connections"]);
   });
 
+  it("asks for the Relay key only while transfers between chains are on and there is none", () => {
+    const on = { crossChain: { enabled: true, autoLanes: true } } as Partial<Settings>;
+    const items = (over: Partial<Settings>, source: "none" | "panel") =>
+      attentionItems(input({ settings: got(settings(over)), providers: got(providers([{ id: "relay", source, required: false }])) })).map((i) => i.id);
+    expect(items(on, "none")).toEqual(["relay-key"]);
+    expect(items(on, "panel")).toEqual([]);
+    expect(items({ crossChain: { enabled: true, autoLanes: false } } as Partial<Settings>, "none")).toEqual([]);
+    expect(items({ crossChain: { enabled: false, autoLanes: true } } as Partial<Settings>, "none")).toEqual([]);
+  });
+
   it("puts the emergency stop first, whatever else is wrong", () => {
     const items = attentionItems(input({ settings: got(settings({ killSwitch: true, globalDailyCapUsd: 0 })), vault: got(vault({ seedBackedUp: false })) }));
     expect(items.map((i) => i.id)).toEqual(["stop", "zero-limit", "seed"]);

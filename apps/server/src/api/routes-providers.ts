@@ -1,7 +1,7 @@
 import { CHAINS, ProviderSettingsUpdate, ProviderSettingsView, ProviderTestRequest, ProviderTestResult, type ChainKey } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { loadConfig } from "../config.ts";
-import { KEY_PROVIDERS, type KeyField, keyProvider } from "../engine/key-providers.ts";
+import { KEY_PROVIDERS, type KeyField, type KeyProbe, keyProvider } from "../engine/key-providers.ts";
 import { RPC_CHAINS, applyProviderSettings, maskKey, maskUrl, providerSettings, saveProviderSettings, validRpcUrl } from "../engine/providers.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import { HttpError, requireOwner, type ZodApi } from "./request.ts";
@@ -13,6 +13,16 @@ import { HttpError, requireOwner, type ZodApi } from "./request.ts";
  *   PUT  /api/providers        save (owner only); each setting says whether it applies at once or at the next start
  *   POST /api/providers/test   one request to the provider with the given or the configured value (owner only); nothing is saved
  */
+
+/** A key's test, its answer read as the engine would: one it can't use fails the test, though the provider took the key. */
+async function judged<T extends { ok: boolean; message: string }>(probe: KeyProbe, ask: (read: (res: Response) => Promise<boolean>) => Promise<T>): Promise<T> {
+  let problem: string | null = null;
+  const result = await ask(async (res) => {
+    if (res.ok && probe.unreadable) problem = probe.unreadable(await res.json().catch(() => null));
+    return res.ok;
+  });
+  return problem === null ? result : { ...result, ok: false, message: problem };
+}
 
 export function registerProviderRoutes(r: ZodApi, app: App): void {
   // The environment as it is, to tell what it set apart from what the panel saved.
@@ -169,7 +179,7 @@ export function registerProviderRoutes(r: ZodApi, app: App): void {
     const key = req.body.value ?? (e.fromEnv[k.field] ? e[k.field] : saved[k.field]);
     if (!key) throw new HttpError(400, "not_set", `${k.label} is not set`, "Enter a key to test it.");
     const probe = k.probe(key, { pythUrl: e.pythUrl });
-    const result = await timed(probe.target, () => fetch(probe.url, { ...probe.init, signal: signal() }));
+    const result = await judged(probe, (read) => timed(probe.target, () => fetch(probe.url, { ...probe.init, signal: signal() }), read));
     return { id, ok: result.ok, results: [result] };
   });
 }

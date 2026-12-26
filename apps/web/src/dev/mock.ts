@@ -2765,7 +2765,7 @@ const PROVIDER_KEYS = {
   },
   relay: {
     label: "Relay API key",
-    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
+    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key Relay slows them from 2027-01-09 and stops them on 2027-02-23.",
     freeTier: "Free key, self-serve",
     getItAt: "https://dashboard.relay.link",
     host: "api.relay.link",
@@ -2795,7 +2795,7 @@ type ProviderKeyId = keyof typeof PROVIDER_KEYS;
 const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
 // RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
-const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
+const providerSaved = { keys: (flags.has("nodes-ok") ? { relay: "relay-demo-key-4c1d" } : {}) as Partial<Record<ProviderKeyId, string>> };
 // Jupiter, Uniswap and Relay keys apply at once (the drivers are rebuilt, the Relay client takes the key); Kyber, Pyth and CoinGecko wait for a restart, as on the server.
 const restartKeys = () => JSON.stringify([providerSaved.keys.kyber, providerSaved.keys.pyth, providerSaved.keys.coingecko]);
 const providerAtStart = restartKeys();

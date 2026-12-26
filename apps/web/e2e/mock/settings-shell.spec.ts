@@ -95,7 +95,11 @@ test("settings overview: read-only state; nothing is called a fault unless the d
 
   await test.step("a node that doesn't answer is named, by the health the panel already asks for", async () => {
     await page.goto("/settings");
-    await expect(attention.getByRole("listitem")).toHaveCount(1);
+    await expect(attention.getByRole("listitem")).toHaveCount(2);
+    await expect(attention.getByRole("link", { name: new RegExp(t("settings.shell.attention.relayKey")) })).toHaveAttribute(
+      "href",
+      "/settings/connections#keys",
+    );
     await expect(attention).toContainText(t("settings.shell.attention.nodeDown", { chain: "BNB Smart Chain" }));
     await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.connections")}`) })).toContainText(
       t("settings.shell.overview.answering", { ok: 2, total: 3 }),
