@@ -1,6 +1,16 @@
 import type { ConnectInfo } from "./api.ts";
 import { publicMcpUrl } from "./hosted-clients.ts";
-import { MCP_CLIENT_FILES, mcpClientEntry, overSsh, remoteLine, SSH_DESTINATION, sshWords, type McpClientId, type McpLaunch } from "./mcp-clients.ts";
+import {
+  forcedCommand,
+  MCP_CLIENT_FILES,
+  mcpClientEntry,
+  overSsh,
+  remoteLine,
+  SSH_DESTINATION,
+  sshWords,
+  type McpClientId,
+  type McpLaunch,
+} from "./mcp-clients.ts";
 
 /**
  * What the owner pastes to connect an AI client or a terminal, written out in full (ADR 0030). The engine mostly runs on a server and the
@@ -24,6 +34,11 @@ export interface ConnectLines {
   ask: PasteLine;
   /** Tells the client about diversify; null: `ask` did it, or printed what to paste. */
   add: PasteLine | null;
+  /**
+   * What stands before the computer's public key in the server's authorized_keys to hold that key to this one connection; null: no SSH. Without it
+   * whoever can use the SSH key can run anything on the server, whatever access the AI was given.
+   */
+  restrict: PasteLine | null;
 }
 
 /** The code is good for this long; without a terminal of its own the command would give up after 50 seconds. */
@@ -31,6 +46,13 @@ const PATIENCE = ["--timeout", "10m"];
 
 const terminal = (text: string): PasteLine => ({ text, file: null });
 const more = (launch: McpLaunch, ...args: string[]): McpLaunch => ({ ...launch, args: [...launch.args, ...args] });
+
+/** An address as the browser names it: https, no path. Anything else would send the key, or fetch the program, where others can reach in. */
+const HTTPS_ORIGIN = /^https:\/\/(\[[\da-f:.]+\]|[a-z\d.-]+)(:\d{1,5})?$/i;
+function assertRoute(route: ConnectRoute): void {
+  if (route.via === "ssh" && !validDestination(route.destination)) throw new Error("Not an SSH destination.");
+  if (route.via === "https" && !HTTPS_ORIGIN.test(route.url)) throw new Error("Not an https address.");
+}
 
 export const validDestination = (value: string): boolean => SSH_DESTINATION.test(value) && !/[@:]$/.test(value);
 
@@ -58,26 +80,28 @@ const installLine = (url: string, info: ConnectInfo): PasteLine | null => {
 };
 
 export function connectLines(client: McpClientId, route: ConnectRoute, profile: string, info: ConnectInfo): ConnectLines {
+  assertRoute(route);
   if (route.via === "https")
     return {
       install: installLine(route.url, info),
       ask: terminal(`diversify agent setup ${client} --url ${route.url} --profile ${profile}`),
       add: null,
+      restrict: null,
     };
-  if (route.via === "ssh" && !validDestination(route.destination)) throw new Error("Not an SSH destination.");
   const serve = more(info.launch, "mcp", "serve", "--profile", profile);
   const launch = route.via === "ssh" ? overSsh(route.destination, serve) : serve;
   return {
     install: null,
     ask: onServer(route, more(info.launch, "connect", "--profile", profile, ...PATIENCE)),
     add: { text: mcpClientEntry(client, launch, "diversify", client === "claude-code" ? "user" : undefined), file: MCP_CLIENT_FILES[client] },
+    restrict: route.via === "ssh" ? { text: forcedCommand(serve), file: "~/.ssh/authorized_keys" } : null,
   };
 }
 
 /** Signing a person's own terminal in as the owner. */
 export function terminalLines(route: ConnectRoute, info: ConnectInfo): { install: PasteLine | null; login: PasteLine } {
+  assertRoute(route);
   if (route.via === "https") return { install: installLine(route.url, info), login: terminal(`diversify login --url ${route.url}`) };
-  if (route.via === "ssh" && !validDestination(route.destination)) throw new Error("Not an SSH destination.");
   const [first, ...rest] = info.launch.args;
   const launch = info.launch.command === "docker" && first === "exec" ? { ...info.launch, args: [first, "-t", ...rest] } : info.launch;
   const line = onServer(route, more(launch, "login"));
