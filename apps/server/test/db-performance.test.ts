@@ -8,6 +8,7 @@ import { runMaintenance } from "../src/db/maintenance.ts";
 import { MarketStore } from "../src/db/market-store.ts";
 import { PriceDaysStore } from "../src/db/price-days-store.ts";
 import { COLUMNS_BUT_QUOTE, Store } from "../src/db/store.ts";
+import { errorReport } from "../src/engine/error-report.ts";
 import { portfolio } from "../src/engine/portfolio.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { unsettledBuys } from "../src/engine/settlement.ts";
@@ -342,6 +343,40 @@ describe("hot queries use an index", () => {
     expect(plansOf(() => store.activityFeed({ type: "forward", limit: 20, offset: 0 })).join("\n")).toContain("executions_kind");
   });
 
+  it("the feed's failed view goes from the trades that failed to their batches, never from every batch to them", () => {
+    for (const id of ["bought", "sent", "fine"])
+      db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES (?, ?, '{}', ?)").run(id, strategyId, new Date().toISOString());
+    addExecution({ batchId: "bought", status: "failed" });
+    // The buy went through and the transfer after it did not: the batch counts as failed too.
+    const buy = addExecution({ batchId: "sent" });
+    db.prepare("UPDATE executions SET parent_id = ? WHERE id = ?").run(buy, addExecution({ kind: "forward", status: "failed" }));
+    addExecution({ batchId: "fine" });
+    const loose = addExecution({ status: "failed" });
+    const failed = (limit: number, offset: number) => store.activityFeed({ type: "failed", limit, offset });
+    const plans = plansOf(() => failed(20, 0));
+    expect(plans.join("\n")).toContain("SEARCH b USING INDEX sqlite_autoindex_batches_1 (id=?)");
+    expect(plans.join("\n")).not.toContain("SCAN b");
+    expect(
+      failed(20, 0)
+        .items.map((i) => i.id)
+        .sort(),
+    ).toEqual(["bought", loose, "sent"].sort());
+  });
+
+  it("a page of the feed counts everything in the same read, and a page past the end still says how much there is", () => {
+    const page = (offset: number) => store.activityFeed({ type: "all", limit: 20, offset });
+    const reads = (fn: () => unknown) => {
+      const prepared = vi.spyOn(db, "prepare");
+      fn();
+      const { length } = prepared.mock.calls;
+      prepared.mockRestore();
+      return length;
+    };
+    expect(reads(() => page(0))).toBe(1);
+    expect(page(0)).toMatchObject({ total: 61, items: { length: 20 } });
+    expect(page(1000)).toEqual({ items: [], total: 61 });
+  });
+
   it("the confirmed purchases are read from their covering index alone, never from the trades themselves", () => {
     const app = { store, prices: { storedPrice: () => null } } as unknown as App;
     const plans = plansOf(() => (portfolio(app, {}), new PriceDaysStore(store).bought(), new MarketStore(store).inUse(["solana"])));
@@ -357,6 +392,27 @@ describe("hot queries use an index", () => {
     expect(store.listExecutions({ walletId, limit: 20, offset: 0 })).toMatchObject({ total: 61, items: { length: 20 } });
     const open = plansOf(() => (store.openBuysFrom(walletId, "USDC", "none"), store.listExecutions({ walletId, status: "pending", limit: 20, offset: 0 })));
     expect(open.join("\n")).not.toContain("executions_wallet");
+  });
+
+  it("what succeeded since the errors is bounded by time, not by status", () => {
+    const plans = plansOf(() => errorReport({ store } as App, { days: 7 }));
+    expect(plans.join("\n")).toContain("SEARCH executions USING INDEX executions_created (created_at>?)");
+    expect(plans.join("\n")).not.toContain("executions_status");
+  });
+
+  it("a page of tokens is ordered by keys alone, then its tokens are read by address, and its assessments in one read", () => {
+    for (let i = 0; i < 30; i++) {
+      const address = `T${String(i).padStart(2, "0")}`;
+      store.upsertTokenSeed({ chain: "solana", address, symbol: address, name: "n", decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });
+      store.setKv(`tradability:solana:${address}`, { sizes: [], maxTradableUsd: null, status: "NO_ROUTE", checkedAt: "2026-12-26T00:00:00.000Z" });
+    }
+    const plans = plansOf(() => store.queryTokens({ sort: "symbol", limit: 5, offset: 20 } as Parameters<Store["queryTokens"]>[0]));
+    expect(plans.join("\n")).toContain("SEARCH tokens USING INDEX sqlite_autoindex_tokens_1 (chain=? AND address=?)");
+    const page = store.queryTokens({ sort: "symbol", limit: 5, offset: 20 } as Parameters<Store["queryTokens"]>[0]);
+    expect(page.items.map((t) => t.address)).toEqual(["T20", "T21", "T22", "T23", "T24"]);
+    expect(page.total).toBe(30);
+    expect(plansOf(() => store.tradabilitySummaries(page.items)).filter((p) => /\bsettings\b/.test(p))).toHaveLength(1);
+    expect(Object.keys(store.tradabilitySummaries(page.items))).toEqual(page.items.map((t) => `solana:${t.address}`));
   });
 });
 

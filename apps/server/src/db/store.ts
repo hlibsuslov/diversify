@@ -87,6 +87,8 @@ const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
  * the planner would take that index for them too, and read everything the wallet ever did instead of the few that are open.
  */
 export const OF_WALLET = "created_at > ''";
+/** How much there is in all. The page carries the count (`total_rows`); a page past the end has no row to carry it. */
+const totalOf = (page: Row[], offset: number, count: () => number) => (page.length ? Number(page[0]?.total_rows) : offset === 0 ? 0 : count());
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
 const TOP_TAG = "top1000";
 /** SQL: an execution that is not a conversion (engine/conversion.ts): its money is bought and counted when the stock is. */
@@ -500,7 +502,8 @@ export class Store {
     if (q.chain) where.push("chain = ?"), args.push(q.chain);
     if (q.mainnet) {
       const mainnets = ChainKey.options.filter((c) => !CHAINS[c].testnet);
-      where.push(`chain IN (${mainnets.map(() => "?").join(",")})`), args.push(...mainnets);
+      // +chain: nearly the whole catalog, faster read as it lies than chain by chain through an index.
+      where.push(`+chain IN (${mainnets.map(() => "?").join(",")})`), args.push(...mainnets);
     }
     // Computed per token below, so filtered on the outside; everything else narrows the rows before they are scored.
     const outer: string[] = [];
@@ -534,11 +537,9 @@ export class Store {
     const trust = text ? trustTierSql() : { sql: "0", args: [] };
     const held = text ? heldSql(q.held) : { sql: "1", args: [] };
     const grouped = Boolean(text) || q.relevance;
-    // Grouped, the order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows,
-    // market data and all, was most of a search's time.
-    const columns = grouped
-      ? `chain, address, symbol, liquidity_usd, mcap_rank, coingecko_id, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
-      : "*";
+    // The order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows, market data
+    // and all, was most of a page's time.
+    const columns = `chain, address, symbol, liquidity_usd, mcap_rank, coingecko_id, asset_class, stock, ${sortValueSql(sort)} AS sort_value${grouped ? `, ${ASSET_GROUP_KEY} AS group_key` : ""}`;
     // Materialized: a flattened subquery would work out each tier again wherever the order and the filters name it.
     const scored = {
       sql: `(SELECT ${columns}, ${tier.sql} AS match_tier, ${trust.sql} AS trust_tier, ${held.sql} AS held FROM tokens AS t ${where.length ? `WHERE ${where.join(" AND ")}` : ""})`,
@@ -561,10 +562,12 @@ export class Store {
              ${from(outer)}
            ) ORDER BY group_pos, pos LIMIT ? OFFSET ?
          ) AS r JOIN tokens ON tokens.chain = r.chain AND tokens.address = r.address ORDER BY r.group_pos, r.pos`
-      : `${withScored} SELECT *, COUNT(*) OVER () AS total_rows ${from(outer)} ORDER BY ${tokenOrderBy(sort, q.dir)} LIMIT ? OFFSET ?`;
+      : `${withScored} SELECT tokens.*, r.total_rows FROM (
+           SELECT chain AS on_chain, address AS at_address, COUNT(*) OVER () AS total_rows ${from(outer)}
+           ORDER BY ${tokenOrderBy(sort, q.dir, "sort_value")} LIMIT ? OFFSET ?
+         ) AS r JOIN tokens ON tokens.chain = r.on_chain AND tokens.address = r.at_address ORDER BY ${tokenOrderBy(sort, q.dir)}`;
     const rows = this.db.prepare(sql).all(...scored.args, ...outerArgs, q.limit, q.offset) as Row[];
-    // The page carries the count; a page past the end has no row to carry it.
-    const total = rows.length ? Number(rows[0]?.total_rows) : q.offset === 0 ? 0 : count(outer, outerArgs);
+    const total = totalOf(rows, q.offset, () => count(outer, outerArgs));
     const page = { items: rows.map(tokenRow), total };
     return q.trusted && !q.untrusted && text ? { ...page, hidden: count(all.where, all.args) - total } : page;
   }
@@ -573,10 +576,16 @@ export class Store {
    * result was never assessed (the key is `chain:address`).
    */
   tradabilitySummaries(tokens: readonly Pick<Token, "chain" | "address">[]): Record<string, TradabilitySummary> {
+    const keys = tokens.map((t) => `${t.chain}:${t.address}`);
+    const rows = this.db
+      .prepare("SELECT key, value FROM settings WHERE key IN (SELECT 'tradability:' || value FROM json_each(?))")
+      .all(JSON.stringify(keys)) as Row[];
+    const stored = new Map(rows.map((r) => [String(r.key).slice("tradability:".length), String(r.value)]));
     const out: Record<string, TradabilitySummary> = {};
-    for (const t of tokens) {
-      const summary = tradabilitySummary(this.getKv<Tradability>(`tradability:${t.chain}:${t.address}`));
-      if (summary) out[`${t.chain}:${t.address}`] = summary;
+    for (const key of keys) {
+      const value = stored.get(key);
+      const summary = value === undefined ? null : tradabilitySummary(JSON.parse(value) as Tradability);
+      if (summary) out[key] = summary;
     }
     return out;
   }
@@ -1562,8 +1571,10 @@ export class Store {
       if (q.chain) where.push("COALESCE(json_extract(b.plan, '$.lane'), s.chain) = ?"), p.push(q.chain);
       if (q.strategyId) where.push("b.strategy_id = ?"), p.push(q.strategyId);
       if (q.type === "failed")
+        // From the few that failed to their batches: asked batch by batch, every one read all that ever failed.
         where.push(
-          "EXISTS (SELECT 1 FROM executions x WHERE x.status = 'failed' AND (x.batch_id = b.id OR x.parent_id IN (SELECT id FROM executions WHERE batch_id = b.id)))",
+          `b.id IN (SELECT x.batch_id FROM executions x WHERE x.status = 'failed'
+             UNION ALL SELECT pe.batch_id FROM executions x JOIN executions pe ON pe.id = x.parent_id WHERE x.status = 'failed')`,
         );
       add(`SELECT 'batch' AS kind, b.id AS id, b.created_at AS at FROM batches b JOIN strategies s ON s.id = b.strategy_id WHERE ${where.join(" AND ")}`, p);
     }
@@ -1613,9 +1624,15 @@ export class Store {
       add(`SELECT 'execution' AS kind, e.id AS id, e.created_at AS at FROM executions e WHERE ${where.join(" AND ")}`, p);
     }
 
-    const union = selects.join(" UNION ALL ");
-    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM (${union})`).get(...args) as Row).c);
-    const rows = this.db.prepare(`SELECT kind, id, at FROM (${union}) ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
+    return this.feedPage(selects.join(" UNION ALL "), args, q, flat);
+  }
+  /** A grouped view reads everything to order it, so its page counts along. A flat one stops after the page, and is counted apart. */
+  private feedPage(union: string, args: (string | number)[], q: { limit: number; offset: number }, flat: boolean): { items: FeedRef[]; total: number } {
+    const count = () => Number((this.db.prepare(`SELECT COUNT(*) c FROM (${union})`).get(...args) as Row).c);
+    const rows = this.db
+      .prepare(`SELECT kind, id, at${flat ? "" : ", COUNT(*) OVER () AS total_rows"} FROM (${union}) ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...args, q.limit, q.offset) as Row[];
+    const total = flat ? count() : totalOf(rows, q.offset, count);
     return { items: rows.map((r) => ({ kind: r.kind as FeedRef["kind"], id: String(r.id), at: String(r.at) })), total };
   }
 

@@ -98,7 +98,7 @@
     "apps/server/src/chains/solana/swap-guard.ts assertSafeSweepTx": 36,
     "apps/server/src/db/store.ts activityFeed": 45,
     "apps/server/src/db/store.ts lifecycleOf": 84,
-    "apps/server/src/db/store.ts queryTokens": 33,
+    "apps/server/src/db/store.ts queryTokens": 30,
     "apps/server/src/engine/asset-readiness.ts assets": 81,
     "apps/server/src/engine/asset-readiness.ts strategyReadiness": 42,
     "apps/server/src/engine/bridge.ts resolveLane": 28,
