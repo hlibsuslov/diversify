@@ -37,7 +37,7 @@ import {
 import { queueWithdrawal } from "../engine/withdrawals.ts";
 import { inAddressBook, isOwnWallet } from "../engine/address-book.ts";
 import { asHttp, modeOf, spendersNote } from "./convert-preview.ts";
-import { walletTurn } from "./funding.ts";
+import { recipientsNow, walletTurn } from "./funding.ts";
 import { keyTransaction } from "./key-reach.ts";
 import { HttpError, requireSender, type ZodApi } from "./request.ts";
 import { roomOf } from "./routes-trading.ts";
@@ -236,6 +236,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/send/execute", { config: LIMIT, schema: { body: SendExecuteRequest, response: { 200: SendResult } } }, async (req) => {
     const { keyId, keyName } = requireSender(req);
+    const assertKept = recipientsNow(app);
     const { idempotencyKey, confirm: _confirm, acknowledgeLive, planHash, ...plan } = req.body;
     const w = keySource(app, plan.walletId);
     const groupId = keyOperationId(keyId, idempotencyKey);
@@ -292,7 +293,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
         return keyTransaction(app, req, () => {
           const raced = existing();
           if (raced) return { id: raced.id, repeated: true };
-          app.store.assertDestinationKept(w.chain, now.to.address, previewedAt(plan.expiresAt));
+          assertKept([now.to.address], w.chain, previewedAt(plan.expiresAt));
           assertKeySendLimit(app.store, keyId, plan.mode, usd);
           // It becomes a strategy's deposit: a funding, so it counts toward the limit for buying as well.
           const funds = fundsStrategy(app.store, keyId, w.chain, now.to.address, now.asset, BigInt(plan.amount));

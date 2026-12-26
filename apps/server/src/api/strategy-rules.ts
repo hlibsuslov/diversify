@@ -2,6 +2,7 @@ import {
   addressFamily,
   CHAINS,
   type ChainKey,
+  destinationAddresses,
   destinationOn,
   itemChain,
   NATIVE,
@@ -15,12 +16,14 @@ import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { assertNotLookalike, HttpError, isOwner, requireOwner } from "./request.ts";
+import { recipientsNow } from "./funding.ts";
+import { walletsFor } from "./key-reach.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { basketTokens, type OverAllocation, overAllocations } from "../engine/planner.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { openLeases } from "../db/lease-store.ts";
 import { ensureLaneWallets } from "../engine/lane-wallets.ts";
-import { type LeaseFacts, takeWallet } from "../engine/wallet-pool.ts";
+import { leaseFacts, type LeaseFacts, takeWallet } from "../engine/wallet-pool.ts";
 import { toHttp } from "./routes-keys.ts";
 import { strategyChains } from "../engine/lanes.ts";
 import { sameDestination } from "../engine/delivery.ts";
@@ -232,6 +235,20 @@ export function assertDestinationAllowed(
       "owner_required",
       "Owner session required: only the owner can change a strategy's destination address or delivery policy. An API key can't, whatever its scope.",
     );
+}
+
+/**
+ * What saving a strategy reads from the network, and the check of where it sends what it buys: asked right before the save, also for a wallet
+ * of ours that was removed while the network answered.
+ */
+export async function saveFacts(app: App, req: FastifyRequest, chains: readonly ChainKey[]) {
+  const assertKept = recipientsNow(app);
+  const facts = await leaseFacts(app, chains, walletsFor(app, req));
+  const assertDestination = (chain: ChainKey, before: StrategyInput["destination"], after: StrategyInput["destination"]): void => {
+    assertDestinationAllowed(req, chain, before, after);
+    assertKept(destinationAddresses(after));
+  };
+  return { facts, assertDestination };
 }
 
 export const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({

@@ -541,7 +541,7 @@ export const REFUSALS: ServerTextTable = [
     "Wait until it lands, or cancel it in Activity while nothing was sent.",
     "Зачекайте, доки він надійде, або скасуйте його в «Активності», якщо ще нічого не надіслано.",
   ],
-  ["This wallet was removed; nothing was queued", "Цей гаманець видалено, тож нічого не поставлено в чергу", "This wallet was removed, so nothing was queued"],
+  ["This wallet was removed; nothing was changed", "Цей гаманець видалено, тож нічого не змінено", "This wallet was removed, so nothing was changed"],
   ["Settle it in Books: say there what the explorer shows.", "Закрийте це в «Обліку»: там укажіть, що показує оглядач блоків."],
   ["A trade or transfer of this strategy has not been settled yet", "Купівлю або переказ цієї стратегії ще не завершено"],
   [
