@@ -452,6 +452,11 @@ export const EVENTS: ServerTextTable = [
     "Гаманець «{wallet}»: ви підтвердили, що жодна з припинених транзакцій уже не пройде: {hashes}",
     "Wallet '{wallet}': you confirmed that none of the transactions given up can still land: {hashes}",
   ],
+  [
+    "Not sent on: {amount:name} stays on the wallet that bought it, because the wallet it was for ({address:short}) was removed",
+    "{amount} не надіслано далі: гаманець-отримувач {address} уже видалено. Куплене лишилося на гаманці, з якого його купили.",
+    "{amount} was not sent on: the wallet it was for ({address}) is removed. It stays on the wallet that bought it.",
+  ],
   ["Wallet '{wallet}' removed ({address:short}){_}", "Гаманець «{wallet}» видалено ({address})", "Wallet '{wallet}' removed ({address})"],
   ["Imported {token} on {chain} (risk: {_})", "Імпортовано {token} у мережі {chain}", "{token} imported on {chain}"],
   ["Withdrawal to a new address refused: wrong master password", "Виведення на нову адресу відхилено: неправильний головний пароль"],

@@ -681,6 +681,11 @@ export const ENGINE: ServerTextTable = [
   ["Its API key has expired", "термін дії API-ключа минув", "The API key has expired"],
   ["Its API key may no longer send from this wallet", "API-ключ більше не може надсилати з цього гаманця", "The API key may no longer send from this wallet"],
   ["its API key was revoked", "API-ключ відкликано", "the API key was revoked"],
+  [
+    "Bought, but not sent on: it stays on the wallet. Its recipient was removed.",
+    "Куплено, але не переслано: лишилося на гаманці, бо гаманець-отримувач видалено.",
+    "Bought, but not sent on: it stays on the wallet, because the wallet it was for was removed.",
+  ],
   ["Bought, but not sent on: it stays on the wallet. {why:say}", "Куплено, але не переслано: лишилося на гаманці. {why}"],
 
   // ---- where money of a pot came from or went back

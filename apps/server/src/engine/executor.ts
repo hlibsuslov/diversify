@@ -36,6 +36,7 @@ import type { EventBus } from "../db/events.ts";
 import { inAddressBook, isAllowedTransferDestination } from "./address-book.ts";
 import { buildDirectRoute, V3_DEXES } from "./direct-route.ts";
 import { chooseDelivery, plannedTransfers, sameAddress, shortAddress, type DeliveryChoice } from "./delivery.ts";
+import { coinText } from "./coin-text.ts";
 import { conversionFor, creditConversion } from "./conversion.ts";
 import { beatsBy, venueOf } from "../chains/venue.ts";
 import { SwapSimulationError, type ProgramFailure } from "../chains/solana/program-error.ts";
@@ -2729,6 +2730,7 @@ export class Executor {
   private createForward(e: ExecutionRow): ExecutionRow | null {
     if ((e.kind !== "auto_buy" && e.kind !== "manual_buy") || !e.toAddress || !e.actualOut || BigInt(e.actualOut) <= 0n) return null;
     if (e.delivery === "direct" || e.delivery === "none") return null;
+    if (this.stopsHere(e, receivedAsset(e.assetOut!), BigInt(e.actualOut))) return null;
     const { sum: carried, ids: carries } = this.takeWaitingRests(e);
     const note = carried > 0n ? { carries, note: `Includes ${coinAmount(e.chain, carried)} kept earlier for network fees` } : {};
     const groupId = typeof e.params.groupId === "string" ? { groupId: e.params.groupId } : {};
@@ -2761,6 +2763,10 @@ export class Executor {
       this.noteKept(e, "sent");
       return;
     }
+    if (this.stopsHere(e, NATIVE, rest)) {
+      this.setParams(e, { note: keptNote(e.chain, rest, "stays") });
+      return;
+    }
     this.store.insertExecution({
       kind: "forward",
       mode: e.mode,
@@ -2778,6 +2784,23 @@ export class Executor {
       error: `Waiting for more ${CHAINS[e.chain].nativeSymbol}: what was bought is within the gas reserve`,
       nextAttemptAt: Date.now() + RESERVE_WAIT_MS,
     });
+  }
+
+  /**
+   * Whether the wallet of ours that `e` was for was removed since, and its key with it (ADR 0029): a trade given up on can turn up after
+   * that. Nothing more is sent there; what was bought stays on its wallet and the owner is told. Never throws: the trade has landed, and
+   * its confirmation is written in this transaction.
+   */
+  private stopsHere(e: ExecutionRow, asset: string, amount: bigint): boolean {
+    if (!this.store.removedDestination(e.chain, e.toAddress, e.createdAt)) return false;
+    this.setParams(e, { recipientRemoved: true });
+    this.bus.log(
+      "warn",
+      "forward.recipient_removed",
+      `Not sent on: ${coinText(this.store, e.chain, asset, amount)} stays on the wallet that bought it, because the wallet it was for (${e.toAddress}) was removed`,
+      { executionId: e.id, strategyId: e.strategyId, walletId: e.walletId, chain: e.chain, to: e.toAddress },
+    );
+    return true;
   }
 
   /**

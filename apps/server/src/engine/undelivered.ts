@@ -50,7 +50,7 @@ function recipientStands(store: Store, buy: ExecutionRow): boolean {
   const s = buy.strategyId ? store.getStrategy(buy.strategyId) : null;
   if (!s || isClosed(s)) return false;
   const to = destinationOn(s.destination, s.chain, buy.chain);
-  return to !== null && sameAddress(buy.chain, to, buy.toAddress!);
+  return to !== null && sameAddress(buy.chain, to, buy.toAddress!) && !store.removedDestination(buy.chain, to, buy.createdAt);
 }
 
 /** The owner looked at one that is listed and it needs nothing more: not listed again. False when it isn't listed. */
