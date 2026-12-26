@@ -70,11 +70,11 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     await expect(topOnly).toHaveAttribute("aria-checked", "true");
   });
 
-  await test.step("rows carry no details to open: the arrows move and Enter picks", async () => {
+  await test.step("a row holds no control of its own: the arrows move and Enter picks", async () => {
     await search.fill("cake");
     const cake = pickerOption(picker, "CAKE");
     await expect(picker.getByRole("option").first()).toHaveAccessibleName(/^CAKE /);
-    await expect(picker.getByRole("button", { name: /details/i })).toHaveCount(0);
+    await expect(cake.getByRole("button")).toHaveCount(0);
     await search.press("Enter");
     await expect(cake).toHaveAttribute("aria-selected", "true");
   });

@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (choosing an asset)
+
+- The token list shows liquidity as one short badge (Deep, OK, Thin, N/A); pressing it opens the details: measured depth, pools, price against the share,
+  last measured. A popover on a desktop, a sheet on a phone; it never picks the row. Names have the width the numbers took.
+
 ### Changed (Strategies toolbar)
 
 - Strategies and Baskets are one sliding switch in the centre of the page, Tokens is a search button beside it, "New strategy" and "New basket" stand in
