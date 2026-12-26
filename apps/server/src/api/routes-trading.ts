@@ -20,6 +20,7 @@ import {
   TokenPatch,
   TokenQuery,
   Wallet,
+  WalletRemove,
   WalletUpdate,
   Withdraw,
   WithdrawalGroup,
@@ -88,6 +89,21 @@ function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void 
   }
 }
 
+function logRemoval(app: App, w: WalletRow, { erased, unproven }: ReturnType<typeof removeWallet>): void {
+  if (unproven.length)
+    app.bus.log(
+      "warn",
+      "wallets.unproven",
+      `Wallet '${w.label}': the owner checked that nothing given up on can still land: ${unproven.map((t) => t.hash).join(", ")}`,
+      { walletId: w.id, transactions: unproven },
+    );
+  app.bus.log(
+    "warn",
+    "wallets",
+    `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}${erased ? "; its history was erased" : ""}`,
+  );
+}
+
 type Status = Execution["status"];
 
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
@@ -124,16 +140,11 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return publicWallet(wallet(req.params.id));
   });
 
-  r.delete("/api/wallets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
+  r.delete("/api/wallets/:id", { schema: { params: IdParam, body: WalletRemove, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
     requireOwner(req, "removing a wallet");
     const w = wallet(req.params.id);
-    const { erased } = removeWallet(app.store, w);
-    app.bus.log(
-      "warn",
-      "wallets",
-      `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}${erased ? "; its history was erased" : ""}`,
-    );
+    logRemoval(app, w, removeWallet(app.store, w, req.body?.transactionsChecked));
     return { ok: true as const };
   });
 

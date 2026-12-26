@@ -65,6 +65,12 @@ export function spendState(e: Pick<ExecutionRow, "kind" | "status" | "amountIn" 
   return { kind: "spent", amount: 0n };
 }
 
+/** The transactions that leave it uncertain (spendState): still open, landed without a confirmed trade, or given up on without proof. */
+export const unknownTxs = (e: Pick<ExecutionRow, "kind" | "txs">): ExecutionRow["txs"] =>
+  e.txs.filter(
+    (t) => t.state === "signed" || t.state === "submitted" || (movesMoney(e, t) && (t.state === "confirmed" || (t.state === "expired" && !t.neverLanded))),
+  );
+
 /** What the pot handed this buy: recorded when it was planned, or (older rows) its amount before anything changed it. */
 export function potAmount(e: Pick<ExecutionRow, "params" | "amountIn">): bigint {
   const planned = e.params.potAmountIn;
@@ -78,7 +84,8 @@ export function unbackedAmount(e: Pick<ExecutionRow, "params">): bigint {
 
 /**
  * Pot buys that ended without anybody knowing whether their swap landed, and whose money was not returned: it is not the pot's any
- * more, and not free either (it may be back, or gone). Per wallet, or of every wallet.
+ * more, and not free either (it may be back, or gone). Per wallet, or of every wallet. Not of a removed one: the owner looked at them
+ * then, and nothing can come back to a wallet without a key (ADR 0029).
  */
 export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
   // +kind: found by status, the few that failed. By kind SQLite would read every buy ever made.
@@ -90,7 +97,7 @@ export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
     .all(...(walletId ? [walletId] : [])) as { id: string }[];
   return rows
     .map((r) => store.getExecution(r.id)!) // read in the same synchronous call: the row can't be gone
-    .filter((e) => e.params.simulated !== true && spendState(e).kind === "uncertain" && !store.hasReturnedCredit(e.id));
+    .filter((e) => e.params.simulated !== true && spendState(e).kind === "uncertain" && !store.hasReturnedCredit(e.id) && store.getWallet(e.walletId));
 }
 
 export interface Settlement {

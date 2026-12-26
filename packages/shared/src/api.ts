@@ -297,6 +297,8 @@ export const WalletCreate = z.discriminatedUnion("mode", [
 ]);
 export type WalletCreate = z.infer<typeof WalletCreate>;
 export const WalletUpdate = z.object({ label: z.string().min(1).max(64).optional(), enabled: z.boolean().optional() });
+/** `transactionsChecked`: the owner looked at the transactions a `wallet_unproven` refusal listed, and none of them can still land (ADR 0029). */
+export const WalletRemove = z.object({ transactionsChecked: z.boolean().optional() }).nullish();
 
 export const Balance = z.object({
   asset: z.string(),
@@ -2091,6 +2093,8 @@ export const ErrorAbout = z.object({
   strategies: z.array(z.object({ id: Id, name: z.string() })).optional(),
   /** The strategy sends on what it buys and has no address for what it would buy on this chain. */
   missingAddressOn: ChainKey.optional(),
+  /** Transactions the owner has to look at first: nothing proves whether they landed. */
+  transactions: z.array(z.object({ chain: ChainKey, hash: z.string(), url: z.string() })).optional(),
 });
 export type ErrorAbout = z.infer<typeof ErrorAbout>;
 
