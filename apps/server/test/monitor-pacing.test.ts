@@ -221,6 +221,37 @@ describe("scan position persistence", () => {
   });
 });
 
+describe("scans that wait for the own endpoint's quota", () => {
+  const PAUSE = 5 * 60_000;
+  const start = async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const pausing = Object.assign(h.driver, { scanPauseMs: () => PAUSE });
+    h.monitor.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.driver.scanCalls).toHaveLength(1);
+    return { ...h, pausing };
+  };
+
+  it("wake-ups never push the next scan back", async () => {
+    const { monitor, driver } = await start();
+    for (let at = 0; at < 2 * PAUSE + 10_000; at += 3_000) {
+      monitor.boost("ethereum");
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+    monitor.stop();
+    expect(driver.scanCalls).toHaveLength(3);
+  });
+
+  it("a wallet just added is scanned at once: its first scan fixes the point deposits count from", async () => {
+    const { store, monitor, driver } = await start();
+    store.insertWallet({ id: "w2", chain: "ethereum", address: `0x${"3".repeat(40)}`, label: "New", role: "deposit", secret: null });
+    await vi.advanceTimersByTimeAsync(5_000);
+    monitor.stop();
+    expect(driver.scanCalls.filter((c) => c === null)).toHaveLength(2);
+  });
+});
+
 describe("driver probe", () => {
   it("is handed back with the cursor it was returned with, and stored with that cursor", async () => {
     const { store, monitor, driver } = harness({ maxStep: 5n });

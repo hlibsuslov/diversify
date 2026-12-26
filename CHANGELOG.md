@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (RPC nodes)
+
+- Solana: when the public nodes don't carry the deposit scans, your own endpoint does all of them, less often to spare its quota, instead of refusing them for
+  the rest of the hour. Activity says so; a deposit may then take up to 5 minutes to show. A wallet just added is scanned at once.
+- A computer clock set back no longer holds up sends to your own Solana endpoint.
+- Ethereum and BNB Smart Chain: a node that refused a request is not asked the same again beside the nodes that were only slow.
+
 ### Fixed (after the review of the old branches)
 
 - A manual buy could pay its network fee with coin credited to strategies. The estimated fee (approval, swap, delivery, opened token accounts) must now fit in the

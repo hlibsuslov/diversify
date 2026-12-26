@@ -847,10 +847,15 @@ describe("POST /api/withdraw", () => {
     const limited = () => new SolanaError(SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR, { headers: new Headers(), message: "Too Many Requests", statusCode: 429 });
     const balance = vi.spyOn(app.chains.mock, "getBalance");
     for (let i = 0; i < 6; i++) balance.mockRejectedValueOnce(limited());
+    let firstWait = 0;
     for (let i = 0; i < 6; i++) {
       app.store.updateExecution(queued.id, { nextAttemptAt: 0 });
       await app.executor.drive(queued.id, 1);
+      if (i === 0) firstWait = app.store.getExecution(queued.id)!.nextAttemptAt - Date.now();
     }
+    // The provider named no wait: about 15 s, not the 30 s the message guesses.
+    expect(firstWait).toBeGreaterThan(5_000);
+    expect(firstWait).toBeLessThan(20_000);
     const waiting = publicExecutionOf(queued.id);
     expect(waiting).toMatchObject({
       status: "pending",

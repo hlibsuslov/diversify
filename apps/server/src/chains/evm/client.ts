@@ -50,6 +50,8 @@ const QUICK_MS = 2_000;
 /** A node that took longer is asked after the others for this long. */
 const SLOW_MEMORY_MS = 60_000;
 
+const cutShort = (err: unknown) => err instanceof BaseError && err.walk((e) => e instanceof TimeoutError) !== null;
+
 /**
  * The nodes in order, the next one when one fails. A node that hangs costs a request QUICK_MS, and only the first request: each step of a
  * buy is several requests, and each waited 10 s for it (2026-12-23: 21 s to confirm an approval on BNB Smart Chain). One that was cut
@@ -57,17 +59,29 @@ const SLOW_MEMORY_MS = 60_000;
  */
 function nodesInTurn(rpcUrls: readonly string[]): Transport {
   const slowUntil = new Map<string, number>();
+  /** `failed`: why each node did not answer this request. */
   const quick =
-    (url: string): Transport =>
+    (url: string, failed: Map<string, unknown>): Transport =>
     (config) => {
       const node = http(url, { timeout: QUICK_MS })(config);
       const request: typeof node.request = async (...args) => {
         try {
           return await node.request(...args);
         } catch (err) {
-          if (err instanceof BaseError && err.walk((e) => e instanceof TimeoutError)) slowUntil.set(url, Date.now() + SLOW_MEMORY_MS);
+          failed.set(url, err);
+          if (cutShort(err)) slowUntil.set(url, Date.now() + SLOW_MEMORY_MS);
           throw err;
         }
+      };
+      return { ...node, request };
+    };
+  const again =
+    (url: string, failed: Map<string, unknown>): Transport =>
+    (config) => {
+      const node = http(url)(config);
+      const request: typeof node.request = async (...args) => {
+        if (!cutShort(failed.get(url))) throw failed.get(url);
+        return node.request(...args);
       };
       return { ...node, request };
     };
@@ -76,7 +90,8 @@ function nodesInTurn(rpcUrls: readonly string[]): Transport {
       const slow = (url: string) => (slowUntil.get(url) ?? 0) > Date.now();
       const order = [...rpcUrls.filter((u) => !slow(u)), ...rpcUrls.filter(slow)];
       const first = order.slice(0, -1);
-      const turns = [...first.map(quick), ...[...order.slice(-1), ...first].map((url) => http(url))];
+      const failed = new Map<string, unknown>();
+      const turns = [...first.map((u) => quick(u, failed)), ...order.slice(-1).map((u) => http(u)), ...first.map((u) => again(u, failed))];
       return fallback(turns, { retryCount: 1 })(config).request(...args);
     };
     return { ...fallback(rpcUrls.map((url) => http(url)))(config), request };

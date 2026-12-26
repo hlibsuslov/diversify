@@ -79,6 +79,19 @@ describe("a node that hangs, before one that answers", () => {
     expect(await driver.getTxStatus(signed)).toMatchObject({ state: "failed" });
   }, 60_000);
 
+  it("asks again only the node that was cut short, not one that refused", async () => {
+    const signed = await signedTx();
+    const limited = await node({
+      eth_getTransactionReceipt: () => {
+        throw new HttpFailure({ status: 429, body: "Too many requests" });
+      },
+    });
+    const driver = new EvmDriver({ chain: "bsc", rpcUrls: [limited.url, "http://127.0.0.1:1"], confirmations: 3 });
+    await expect(driver.getTxStatus(signed)).rejects.toThrow();
+    // Once in each of the two rounds, as before there was a time limit.
+    expect(limited.calls).toHaveLength(2);
+  }, 60_000);
+
   it("still waits for a slow node when the others fail", async () => {
     const signed = await signedTx();
     const http = await import("node:http");

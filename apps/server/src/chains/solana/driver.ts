@@ -91,7 +91,7 @@ import {
 } from "./balances.ts";
 import { decodeCursor, encodeCursor, type ScanCursor } from "./cursor.ts";
 import { isPublicRpc } from "../../lib/public-rpc.ts";
-import { currentRpcPriority, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
+import { asScan, currentRpcPriority, inScan, withRpcPriority, type RpcPriority } from "../../lib/rpc-priority.ts";
 import { normalizeError } from "../../lib/errors.ts";
 import {
   assertDeliverableMint,
@@ -527,7 +527,11 @@ export class SolanaDriver implements ChainDriver {
 
   async scanDeposits(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
     // Background work: a withdrawal or a confirmation waiting for the same endpoint goes first.
-    return withRpcPriority(2, () => this.scan(wallet, fromCursor, toHeight));
+    return asScan(() => this.scan(wallet, fromCursor, toHeight));
+  }
+
+  scanPauseMs(since: number): number {
+    return this.rpcPool.scanPauseMs(since);
   }
 
   private async scan(wallet: string, fromCursor: string | null, toHeight: bigint): Promise<ScanResult> {
@@ -2614,10 +2618,16 @@ const LIMITED_PACE_MS = 110;
 const COOLDOWN_WAIT_MS: Record<RpcPriority, number> = { 0: 15_000, 1: 8_000, 2: 2_000, 3: 0 };
 /**
  * What background requests may take of an own endpoint beside public ones, which they reach only when no public one answers: two a second,
- * so that buys keep the rest of its 9, and this many an hour: at most 432,000 of the 1M requests a free plan has a month.
+ * so that buys keep the rest of its 9, and an hourly rate, with `burst` requests at once: 800 an hour together, 576,000 of the 1M
+ * requests a free plan has a month. Past it, scans start less often and are never refused: api.mainnet-beta may deny their
+ * getTokenAccountsByOwner for half an hour, and publicnode always does (2026-12-23). Three wallets then take 6 requests every 36 s.
  */
 const OWN_BACKGROUND_GAP_MS = 500;
-const OWN_BACKGROUND_PER_HOUR = 600;
+const OWN_SCANS = { perHour: 600, burst: 200 };
+/** Everything else in the background is refused past its burst until half of it is free again, so that work of several requests gets through. */
+const OWN_OTHERS = { perHour: 200, burst: 60 };
+/** The longest a scan waits for that, however many requests the last one took (a long history to catch up with). */
+const SCAN_PAUSE_MAX_MS = 5 * 60_000;
 /** A method an endpoint answered 403 for is not asked of it again for this long. */
 const DENIED_MS = 30 * 60_000;
 /**
@@ -2682,8 +2692,13 @@ interface Endpoint {
   cooldownUntil: number;
   /** Methods it rate limited alone, and until when they are not asked of it: its other methods still answer. */
   methodCooldowns: Map<string, number>;
-  /** Background requests to an own endpoint beside public ones, in the hour that began at `since`. */
-  background: { since: number; count: number };
+  /** What background requests took of an own endpoint beside public ones and time has not given back yet (OWN_SCANS, OWN_OTHERS). */
+  scansSpent: { used: number; at: number };
+  /** When a deposit scan last asked it, beside public ones. */
+  scannedAt: number;
+  othersSpent: { used: number; at: number; over: boolean };
+  /** Sends waiting for their room. */
+  sendsWaiting: number;
   /** When it last rate limited (0: never): see LIMITED_BACKGROUND_GAP_MS. */
   limitedAt: number;
   /** The earliest start of the next background request, and how many of them are waiting for it. */
@@ -2765,7 +2780,10 @@ export class RpcPool {
       urgentWaiting: 0,
       cooldownUntil: 0,
       methodCooldowns: new Map(),
-      background: { since: 0, count: 0 },
+      scansSpent: { used: 0, at: 0 },
+      scannedAt: 0,
+      othersSpent: { used: 0, at: 0, over: false },
+      sendsWaiting: 0,
       limitedAt: 0,
       nextBackgroundAt: 0,
       backgroundWaiting: 0,
@@ -2911,7 +2929,7 @@ export class RpcPool {
         }
         const queued = Date.now();
         if (priority >= 2 && this.tiered && endpoint.own && !this.takeBackgroundRoom(endpoint)) {
-          last ??= new Error(`HTTP error (429): the hour's background requests to ${endpoint.label} are used up`);
+          last ??= new Error(`HTTP error (429): ${endpoint.label} has no room for background requests now`);
           continue;
         }
         const room = send !== null && endpoint.own ? this.sendRoom(endpoint) : null;
@@ -2950,33 +2968,60 @@ export class RpcPool {
       const e = this.endpoints[i]!;
       if (!e.own) return false;
       if (send === "resend") return true;
-      if (send === "first") return e.nextSendAt - now > OWN_SEND_MAX_WAIT_MS;
+      if (send === "first") return this.nextSend(e, now) - now > OWN_SEND_MAX_WAIT_MS;
       return priority <= 1 && e.nextFreeAt - now > OWN_QUEUE_MAX_MS;
     };
     return [...order.filter((i) => !yields(i)), ...order.filter(yields)];
   }
 
-  /** Counts one background request to an own endpoint; false when the hour's are used up (OWN_BACKGROUND_PER_HOUR). */
-  private takeBackgroundRoom({ background }: Endpoint): boolean {
-    const now = Date.now();
-    if (Math.abs(now - background.since) >= 3_600_000) Object.assign(background, { since: now, count: 0 });
-    return background.count++ < OWN_BACKGROUND_PER_HOUR;
+  /** Counts one background request to an own endpoint; false when it has to be left out (never a scan's). */
+  private takeBackgroundRoom(endpoint: Endpoint): boolean {
+    if (inScan()) {
+      giveBack(endpoint.scansSpent, OWN_SCANS.perHour);
+      endpoint.scansSpent.used++;
+      endpoint.scannedAt = Date.now();
+      return true;
+    }
+    const spent = endpoint.othersSpent;
+    giveBack(spent, OWN_OTHERS.perHour);
+    spent.over = spent.used >= (spent.over ? OWN_OTHERS.burst / 2 : OWN_OTHERS.burst);
+    if (spent.over) return false;
+    spent.used++;
+    return true;
+  }
+
+  /** How long until the own endpoint affords the next deposit scan; 0 without one, or when no scan has needed it from `since` on. */
+  scanPauseMs(since: number): number {
+    if (!this.tiered) return 0;
+    const pauses = this.endpoints.map(({ own, scansSpent, scannedAt }) => {
+      if (!own || scannedAt < since) return 0;
+      giveBack(scansSpent, OWN_SCANS.perHour);
+      return Math.ceil(((scansSpent.used - OWN_SCANS.burst) * 3_600_000) / OWN_SCANS.perHour);
+    });
+    return Math.min(SCAN_PAUSE_MAX_MS, Math.max(0, ...pauses));
+  }
+
+  /** When the endpoint takes one more send. Never later than the sends waiting explain: a time further ahead means the clock went back. */
+  private nextSend(endpoint: Endpoint, now: number): number {
+    return Math.min(Math.max(now, endpoint.nextSendAt), now + (endpoint.sendsWaiting + 1) * OWN_SEND_GAP_MS);
   }
 
   /** The endpoint's room for one more send, taken at once so that sends made together queue up. */
   private sendRoom(endpoint: Endpoint): number {
-    const at = Math.max(Date.now(), endpoint.nextSendAt);
+    const at = this.nextSend(endpoint, Date.now());
     endpoint.nextSendAt = at + OWN_SEND_GAP_MS;
+    endpoint.sendsWaiting++;
     return at;
   }
 
   /** Waits for that room, and for a send that the endpoint's queue held up past its own: the two would leave together. */
   private async sendSlot(endpoint: Endpoint, room: number): Promise<void> {
     const now = Date.now();
-    const at = Math.max(now, room, endpoint.lastSendAt + OWN_SEND_GAP_MS);
+    const at = Math.min(Math.max(now, room, endpoint.lastSendAt + OWN_SEND_GAP_MS), now + endpoint.sendsWaiting * OWN_SEND_GAP_MS);
     endpoint.lastSendAt = at;
-    endpoint.nextSendAt = Math.max(endpoint.nextSendAt, at + OWN_SEND_GAP_MS);
+    endpoint.nextSendAt = Math.max(Math.min(endpoint.nextSendAt, now + endpoint.sendsWaiting * OWN_SEND_GAP_MS), at + OWN_SEND_GAP_MS);
     if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+    endpoint.sendsWaiting--;
   }
 
   /**
@@ -3056,7 +3101,12 @@ export class RpcPool {
       const method = String((config.payload as { method?: unknown } | undefined)?.method ?? "");
       if (endpoint.cooldownUntil > Date.now()) throw new Error(`HTTP error (429): ${endpoint.label} is rate limiting requests`);
       if ((endpoint.denied.get(method) ?? 0) > Date.now()) throw new Error(`${endpoint.label} refuses ${method}`);
-      // Its deadline is short and its questions are rare: no pace of the scans' for it.
+      // A scan asks again anyway; a proof that a transaction never landed takes whatever answer it can get.
+      if (inScan() && (endpoint.methodCooldowns.get(method) ?? 0) > Date.now())
+        throw new Error(`HTTP error (429): ${endpoint.label} is rate limiting ${method}`);
+      // Counted, never refused: each endpoint has to answer for itself.
+      if (currentRpcPriority() >= 2 && this.tiered && endpoint.own && !this.takeBackgroundRoom(endpoint)) endpoint.othersSpent.used++;
+      // Its deadline is short and its questions are rare: no pace of the scans' for it. A look for lost history is about 35 requests in 30 s.
       await this.pace(endpoint, currentRpcPriority(), 0);
       const left = deadline - Date.now();
       if (left <= 0) throw new Error(`${endpoint.label} did not answer in time`);
@@ -3107,6 +3157,13 @@ export class RpcPool {
       };
     });
   }
+}
+
+/** Gives back what the time since the last look is worth, at `perHour`. A clock that went back gives nothing. */
+function giveBack(spent: { used: number; at: number }, perHour: number): void {
+  const now = Date.now();
+  spent.used = Math.max(0, spent.used - (Math.max(0, now - spent.at) * perHour) / 3_600_000);
+  spent.at = now;
 }
 
 /** The host only: RPC URLs often carry an API key in their path or query, which must never be shown. */
