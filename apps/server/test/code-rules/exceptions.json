@@ -131,7 +131,7 @@
     "apps/server/src/engine/liquidity-watch.ts queueBaskets": 43,
     "apps/server/src/engine/monitor.ts rows": 66,
     "apps/server/src/engine/monitor.ts runTick": 50,
-    "apps/server/src/engine/monitor.ts scanWallet": 29,
+    "apps/server/src/engine/monitor.ts scanWallet": 26,
     "apps/server/src/engine/monitor.ts syncStatus": 26,
     "apps/server/src/engine/reconcile.ts reconcileStrategy": 52,
     "apps/server/src/engine/reconcile.ts repairOrphans": 49,

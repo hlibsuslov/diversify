@@ -551,17 +551,8 @@ export class DepositMonitor {
     const ignoreSenders = wallet.keySource === "contract" && wallet.vault ? [wallet.vault.operator] : [];
     const compare = this.uncomparedGap(wallet.id) !== undefined;
     const result = await driver.scanDeposits(wallet.address, cursor, safe, { ignoreSenders, probe, ...(compare ? { compare } : {}) });
-    const move = result.unchecked && openMoveOn(this.store, wallet.id);
-    if (move)
-      throw move.kind === "lane"
-        ? new WaitsForMove(
-            `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.`,
-            "lane",
-          )
-        : new WaitsForMove(
-            `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, open it to see why. Or add a node that keeps older blocks.`,
-            "own",
-          );
+    if (!this.store.getWallet(wallet.id)) return 0n; // removed while the chain was read
+    this.assertNoOpenMove(wallet, result);
     const nextProbe = result.probe ?? null;
     if (result.behind)
       this.failing.set(wallet.id, {
@@ -746,6 +737,21 @@ export class DepositMonitor {
         : `${wallet.label} (${wallet.address}): ${chain.name} blocks ${range.from} to ${range.to} were not checked for deposits, no node keeps them any more. If you sent money in that time, look at the wallet and use 'Use wallet balance' to invest it.`,
       { walletId: wallet.id, address: wallet.address, chain: wallet.chain, from: range.from, to: range.to, above: amounts },
     );
+  }
+
+  /** Blocks nobody can read are not left out while a transfer of ours may have been paid in them. */
+  private assertNoOpenMove(wallet: WalletRow, result: ScanResult): void {
+    const move = result.unchecked && openMoveOn(this.store, wallet.id);
+    if (move)
+      throw move.kind === "lane"
+        ? new WaitsForMove(
+            `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, mark it as lost: what did arrive is then listed in the Books window. Or add a node that keeps older blocks.`,
+            "lane",
+          )
+        : new WaitsForMove(
+            `${wallet.label} waits for transfer ${move.id} (${CHAINS[move.sourceChain].name} to ${CHAINS[move.destChain].name}): it may have been paid in blocks ${result.unchecked!.from} to ${result.unchecked!.to}, which no node keeps any more. If the transfer has stopped, open it to see why. Or add a node that keeps older blocks.`,
+            "own",
+          );
   }
 
   /** Coin that arrived without a visible transfer is never credited as a deposit: the owner is told, and can invest it by hand. */
