@@ -32,14 +32,19 @@
      doubt: the chain's proof, money returned to its pot, a repair in Books. The wallet pool does not go by verdicts and stays as strict as
      it was. For the rest nobody but the owner can tell, so the refusal (`wallet_unproven`) lists the transactions with their explorer
      links, and the owner's session repeats the request with `transactionsChecked`: they looked, and nothing is on its way. That is asked
-     last and lifts nothing else; the event log keeps it with the hashes.
+     last and lifts nothing else; the event log keeps it with the hashes, and the wallet's own trades keep the answer (`ownerChecked` in their
+     params), so its key added again brings no claim back. A proof that one landed still wins, and the wallet pool never goes by the answer.
    - A strategy: money went through it and it is not archived yet, or one of its trades or transfers is not settled. A draft leaves
      nothing and is deleted for real.
    - A basket: a strategy that is not archived uses it. One that is closing still counts: its last buys settle by it.
    Everything that queues on a wallet reads the chain first, and the wallet can be removed meanwhile. So the row itself is refused in the
    same write (`Store.assertNotRemoved`: trades, withdrawals, sends, conversions, moves between chains, retries). So is one paid to a wallet
    of ours that was removed after it was asked for or previewed (`Store.assertDestinationKept`), also when the address book has the address.
-   A forward needs no second look: it is written with the end of its buy, and until then the open buy keeps its recipient from being removed.
+   Within one request it is the wallet itself that is looked for again, not the time, since a clock can be set back; the time decides only
+   for what was asked in an earlier request (a preview, a retry). Saving a strategy that sends what it buys looks the same way.
+   The engine's own transfers get that look too. An open buy keeps its recipient from being removed, but one given up on does not once the
+   owner checked it, and its swap can turn up after all. Then the buy is confirmed, nothing is sent on, what it bought stays on its wallet,
+   and the owner is told (an event, and Books lists it as not delivered). The same for the rest of a transfer that the gas reserve kept.
    Blocks the scan left out do not refuse: the wallet's notes about them go with it, since nobody looks at that address any more.
    **Every refusal has a way out.** None advises a retry that is refused, or one that could send money a second time.
 
@@ -56,7 +61,7 @@
    | Wallet | `wallet_unproven`: given up without proof | Check the listed transactions and confirm it |
    | Strategy | `not_closed` | Close it |
    | Strategy | `strategy_unsettled`: something has not ended | Activity, as for a wallet |
-   | Strategy | `strategy_unsettled`: not settled in the books | Books, as for a wallet. A buy whose wallet was removed no longer counts: nothing can come back to its pot |
+   | Strategy | `strategy_unsettled`: not settled in the books | Books, as for a wallet. A buy the owner answered for when they removed its wallet no longer counts |
    | Strategy | `counted_in_limits` | As for a wallet |
    | Basket | `in_use`: a strategy buys it | Give the strategy another basket, or close it and let its last buys settle |
    | Any | 403 for an API key | The owner's own session |
