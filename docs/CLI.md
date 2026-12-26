@@ -66,7 +66,7 @@ The sign-in is kept in a file only you can read (~/.config/diversify). diversify
 ```text
 connect: ask the owner for an API key; nobody types or copies it
 
-  Shows a code and a link. The owner compares the code in the panel, chooses the access and its limits, and approves.
+  Shows a code and where to approve it. The owner compares the code in the panel, chooses the access and its limits, and approves.
   The key is saved here in a file only you can read, and never shown.
 
   --profile <name>    save it under this name (agent). Then: --profile <name>, or DIVERSIFY_PROFILE
@@ -93,6 +93,7 @@ agent: give an AI agent all it needs, in one command
 
   --access <level>    the access to ask for: read, control, admin or full (full). The owner decides
   --profile <name>    the name the key is saved under; the client's when left out
+  --url <url>         the engine's address, when it runs somewhere else; as for connect. The entry keeps it
   --name <entry>      what the client calls the server (diversify)
   --scope <scope>     Claude Code's: user (every project, the default), local (this folder) or project
   --skill-dir <dir>   where skills are kept (~/.claude/skills); --no-skill writes none
@@ -112,6 +113,7 @@ mcp: connect an AI client (claude-code, claude-desktop, cursor, vscode, codex, g
   --access <level>      the access to ask for then: read, control, admin or full (full)
   --name <entry>        what the client calls the server (diversify)
   --scope <scope>       with add claude-code: local (this folder, the default), user (every project) or project
+  --url <url>           with add and config: the engine's address, as for connect. The entry keeps it
   --via-ssh <me@host>   with config: for a client on another machine, which starts the server here over SSH. Nothing new listens
 
 The key stays in a file only you can read (~/.config/diversify), never in the client's settings.

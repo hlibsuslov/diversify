@@ -25,6 +25,8 @@ const CONTROL = "CONTROLKEYabc123";
 
 /** An engine that knows a few keys. `hold` keeps the answer of a path until it is let go. */
 const seen: { method: string; url: string; key: string | undefined; cookie: string | undefined }[] = [];
+/** The User-Agent of each of them. */
+const agents: (string | undefined)[] = [];
 const held = new Map<string, Promise<void>>();
 function hold(path: string): () => void {
   let go!: () => void;
@@ -45,6 +47,7 @@ const whoami = (scope: string) => ({
 const engine: Server = createServer(async (req, res) => {
   const key = req.headers.authorization?.replace("Bearer ", "");
   seen.push({ method: req.method!, url: req.url!, key, cookie: req.headers.cookie });
+  agents.push(req.headers["user-agent"]);
   const answer = (status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
@@ -398,5 +401,37 @@ describe("places for work at once", () => {
     expect(slots.take("c", 3)).not.toBeNull();
     b();
     expect(slots.take("a", 2)).not.toBeNull();
+  });
+});
+
+describe("how the MCP server names itself to the engine", () => {
+  const named = expect.stringMatching(/^diversify-mcp\/\d+\.\d+\.\d+$/);
+
+  it("over HTTP", async () => {
+    const before = seen.length;
+    const named0 = agents.length;
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(server.url, { requestInit: { headers: { authorization: `Bearer ${READ}` } } }));
+    await client.callTool({ name: "get_permissions", arguments: {} });
+    await client.close();
+    expect(seen.length).toBeGreaterThan(before);
+    for (const agent of agents.slice(named0)) expect(agent).toEqual(named);
+  });
+
+  it("over stdio", async () => {
+    const before = seen.length;
+    const named0 = agents.length;
+    const child = spawn(process.execPath, [MAIN], { env: { PATH: process.env.PATH ?? "", DIVERSIFY_URL: engineUrl(), DIVERSIFY_API_KEY: READ } });
+    children.push(child);
+    let log = "";
+    await new Promise<void>((done) =>
+      child.stderr.on("data", (d) => {
+        log += d;
+        if (/ready, talking to /.test(log)) done();
+      }),
+    );
+    expect(seen.slice(before).map((c) => c.url)).toEqual(["/api/whoami"]);
+    expect(agents.slice(named0)).toEqual([named]);
+    child.kill();
   });
 });

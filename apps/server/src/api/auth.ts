@@ -85,6 +85,8 @@ export class Auth {
     { message: string; kind: Admin["kind"]; address: string; host: string; network: string; expires: number; purpose: Purpose; by: string | null }
   >();
   private setupCode: string | null = null;
+  /** When an AI client's MCP server last called, by key id. In memory: a restart forgets. A sign of progress that decides nothing (ADR 0030). */
+  private agents = new Map<string, string>();
   private store: Store;
   private config: Config;
 
@@ -337,6 +339,15 @@ export class Auth {
     );
     this.store.db.prepare("DELETE FROM sessions WHERE address = ? AND kind = ?").run(target.address, target.kind);
     return target;
+  }
+
+  /** Told of every accepted request with a key: the MCP server names itself in its User-Agent. */
+  noteAgent(keyId: string, userAgent: string | undefined): void {
+    if (userAgent?.startsWith("diversify-mcp/")) this.agents.set(keyId, new Date().toISOString());
+  }
+
+  agentSeenAt(keyId: string): string | null {
+    return this.agents.get(keyId) ?? null;
   }
 
   /** `door`: the request came in from the internet, where only a key made for it counts (ADR 0023). */

@@ -3,7 +3,7 @@ import { createClient, DiversifyApiError, isInsecureRemote, parseBaseUrl } from 
 import { safeText } from "../format.ts";
 import { type Credentials, resolveCredentials, savedProfiles } from "./credentials.ts";
 import { CliError, EXIT, jsonText, usageError } from "./exit.ts";
-import { loginWithKey, pairKey } from "./login.ts";
+import { howToConfirm, loginWithKey, pairKey } from "./login.ts";
 import { forgetRequest, pendingRequest } from "./pending.ts";
 import type { CliIo } from "./run.ts";
 import { parseDuration } from "./watch.ts";
@@ -11,7 +11,7 @@ import { parseDuration } from "./watch.ts";
 /** `diversify connect`: an API key for this machine that the owner approves in the panel (docs/design/connect.md, agent-access.md). */
 export const CONNECT_HELP = `connect: ask the owner for an API key; nobody types or copies it
 
-  Shows a code and a link. The owner compares the code in the panel, chooses the access and its limits, and approves.
+  Shows a code and where to approve it. The owner compares the code in the panel, chooses the access and its limits, and approves.
   The key is saved here in a file only you can read, and never shown.
 
   --profile <name>    save it under this name (agent). Then: --profile <name>, or DIVERSIFY_PROFILE
@@ -99,10 +99,10 @@ async function ask(io: CliIo, c: Credentials, o: KeyAsked): Promise<string> {
     patience: o.patience,
     fetch: io.fetch,
     wait: io.wait,
-    show: ({ userCode, url, expiresAt }) => {
-      const [code, link] = [safeText(userCode, 20), safeText(url, 500)];
-      if (o.json) line(io, { status: "pending", profile: o.profile, userCode: code, link, expiresAt });
-      io.err(`Open ${link}\nand approve the code ${code}. Waiting…\n`);
+    show: (login) => {
+      const { userCode, url, expiresAt } = login;
+      if (o.json) line(io, { status: "pending", profile: o.profile, userCode: safeText(userCode, 20), link: safeText(url, 500), expiresAt });
+      io.err(howToConfirm(login, "Approve it in the panel: Settings > Agents & API keys."));
     },
   });
   if (paired) return paired.scope;
