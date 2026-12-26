@@ -6,7 +6,7 @@ import { useTokenLookups } from "@/hooks/use-tokens";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { basketFacts } from "./basket-facts";
-import { classMix } from "./stock-mix-note";
+import { classMix } from "./class-mix";
 import { useTypicalBatchUsd } from "./use-typical-batch";
 
 /**

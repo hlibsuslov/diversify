@@ -290,9 +290,3 @@ export function normalizeAsset(chain: ChainKey, asset: string): string {
   if (asset === NATIVE) return NATIVE;
   return CHAINS[chain].kind === "solana" ? asset : asset.toLowerCase();
 }
-
-/** The pinned stablecoin `asset` is on `chain`, or null. `asset` in any case; compared as normalizeAsset gives it. */
-export function stableOf(chain: ChainKey, asset: string): ChainStable | null {
-  const id = normalizeAsset(chain, asset);
-  return CHAIN_STABLES[chain].find((s) => s.address === id) ?? null;
-}

@@ -13,9 +13,6 @@ export const segmentColor = (index: number, count: number) =>
 
 /** Soft, distinct allocations in either theme. */
 const ALLOCATION_HUES = [285, 165, 235, 65, 330, 195, 25, 120, 305, 85] as const;
-export const allocationColor = (index: number) =>
-  `color-mix(in oklab, oklch(76% 0.14 ${ALLOCATION_HUES[index % ALLOCATION_HUES.length]}) ${index < ALLOCATION_HUES.length ? 44 : 65}%, var(--card))`;
-
 /** A chain's tint by its place in the basket's list of chains; `strong` is the second tone neighbours of one chain alternate with. */
 export const chainTint = (place: number, strong = false) =>
   `color-mix(in oklab, oklch(76% 0.14 ${ALLOCATION_HUES[place % ALLOCATION_HUES.length]}) ${strong ? 62 : 44}%, var(--card))`;

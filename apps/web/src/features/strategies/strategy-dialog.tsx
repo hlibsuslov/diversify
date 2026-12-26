@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
-import { classMix } from "@/features/baskets/stock-mix-note";
+import { classMix } from "@/features/baskets/class-mix";
 import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";

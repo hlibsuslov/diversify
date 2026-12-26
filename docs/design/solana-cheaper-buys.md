@@ -279,7 +279,7 @@ both accounts for stay owed, as before for the wallet's own.
 ### P4. A maker-paid fill is counted at no fee
 
 - `SwapQuote.networkFee?: bigint`: the order venue sets `0n` (`order-venue.ts:199`); Metis leaves it unset.
-- `chooseQuote` (`driver.ts:913`): where the caller prices the coin in the output (`types.ts:484`), compare outputs net of the
+- `chooseAmong` (`driver.ts:913`): where the caller prices the coin in the output (`types.ts:484`), compare outputs net of the
   fee, as ADR 0008 point 5 says. Without that rate, as today.
 - `guardFees` uses a quote's `networkFee` as the swap part. The planner plans a paid swap, except for a token whose last three buys
   were fills: the forward's fee only.

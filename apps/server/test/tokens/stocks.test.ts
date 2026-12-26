@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchXStockMultiplier, fetchXStockReferencePrice, fetchXStocks } from "../../src/tokens/providers/xstocks.ts";
-import { fetchOndoReferencePrice, fetchOndoStocks } from "../../src/tokens/providers/ondo.ts";
+import { fetchOndoStocks } from "../../src/tokens/providers/ondo.ts";
 import { errorCollector, json, mockFetch, requestedUrls } from "./mockFetch.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -255,19 +255,5 @@ describe("fetchOndoStocks", () => {
     expect(seeds.map((s) => s.chain)).toEqual(["solana"]);
     expect(errors).toEqual(["ondo: HTTP 502"]);
     expect(requestedUrls(fetchMock)).toContain(JUP);
-  });
-});
-
-describe("fetchOndoReferencePrice", () => {
-  it("uses the xStocks price of the same ticker and skips tickers xStocks does not list", async () => {
-    const fetchMock = mockFetch(() => json({ quote: 133.4375 }));
-    expect(await fetchOndoReferencePrice("NVDA", FAST)).toBe(133.4375);
-    expect(requestedUrls(fetchMock)).toEqual([`${XS}/api/v2/public/assets/NVDAx/price-data`]);
-
-    fetchMock.mockClear();
-    const known = new Set(["TSLAx"]);
-    expect(await fetchOndoReferencePrice("IWN", { ...FAST, xStockSymbols: known })).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(await fetchOndoReferencePrice("TSLA", { ...FAST, xStockSymbols: known })).toBe(133.4375);
   });
 });

@@ -165,7 +165,7 @@ Top to bottom; a block with nothing to say is not drawn.
 
 1. **Total.** "Total **100%** ✓" (`aria-live="polite"`; success tone only when every row has a share). On the right "Pinned
    27%" and, in warning tone, "2 rows at 0%". Under it, when it applies, "Unpinned to make room: AAVE".
-2. **Bar.** 12 px high, one segment per row, grouped and tinted by chain (`allocationColor` of the chain's place in the list,
+2. **Bar.** 12 px high, one segment per row, grouped and tinted by chain (`chainTint` of the chain's place in the list,
    alternating 44% / 62% so neighbours part), stablecoins grey. Pointing at a segment tints its row, a click moves the focus to
    its weight, as today. No numbers inside: the list below has them.
 3. **Chains** (what "By chain" showed): per chain a swatch, icon, name, the cost note ("home chain", "~$0.09 to move", "priced
@@ -376,7 +376,7 @@ New: the empty state, "Find in basket", "need a look", arrow keys between weight
 ## Components
 
 Reused as they are: `Modal`, `DraftNotice`, `DraftStatusLine`, `ConfirmDialog`, `AssetPicker`, `AssetFinderDialog`,
-`WeightInput`, `PinButton`, `Alternatives`, `IssuerFallbacks`, `ChainComparison`, `SameCompany`, `BasketEffect`, `StockMixNote`,
+`WeightInput`, `PinButton`, `Alternatives`, `IssuerFallbacks`, `ChainComparison`, `SameCompany`, `BasketEffect`,
 `BasketNotes`, `SaveProblem`, `SegmentedControl`, `Slider`, `Skeleton`, `RetryLine`, `weight-math.ts`, `by-chain.ts`,
 `basket-liquidity.ts`, `add-tokens.ts`, `use-typical-batch.ts`, `use-basket-deposit.ts`.
 

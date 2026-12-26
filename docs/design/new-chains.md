@@ -283,7 +283,8 @@ against the commit before it. What differs from the text below, which is left as
 
 - **`coin-text.ts` does not call `stableOf`.** It keeps its exact comparison (`s.address === asset`) and takes `stable.decimals` from the
   row. `stableOf` lower-cases an EVM address first, so a message about a mixed-case address would name the coin where today it says
-  "an unknown amount of 0x…": a change of text, so not Phase 0's. `stableOf` is exported and tested, and has no caller yet.
+  "an unknown amount of 0x…": a change of text, so not Phase 0's. Nothing came to call `stableOf`, and it was removed on
+  2026-12-26.
 - **Step 3**: the slugs are an exported `ChainSlugs` interface; `asset-tools.ts` builds the three-chain enum once as `MainnetChain`
   (the line was too long otherwise); `key-providers.ts` has one helper, `pinnedOn(routers)`, for both router tables; `BLOCK_TIME_MS`
   stays an exported record, derived from `blockTimeMs`. The two places the plan was unsure of were checked first: the MCP contract

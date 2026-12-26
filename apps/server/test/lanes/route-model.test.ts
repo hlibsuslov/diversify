@@ -10,13 +10,18 @@ import {
   planOwed,
   relayRouteParts,
   routeCostUsd,
-  routePartsCostUsd,
   type ChainKey,
   type CoinPrice,
   type LaneAsset,
   type LaneGasNow,
+  type LaneRouteParts,
   type StableCoin,
 } from "@diversify/shared";
+
+/** What a quote of this size is expected to cost on the route, the day's price between the coins counted as it is (gain or loss). */
+function routePartsCostUsd(p: LaneRouteParts, usd: number): number {
+  return p.flatUsd + p.originUsd + p.destinationUsd + (usd * (p.serviceBps + p.priceBps)) / 10_000;
+}
 
 const SHORT: Record<string, ChainKey> = { eth: "ethereum", bsc: "bsc", sol: "solana" };
 interface Row {
