@@ -143,7 +143,6 @@
     "apps/server/src/engine/stock-waits.ts stockWaits": 32,
     "apps/server/src/engine/stuck.ts stuckOperations": 112,
     "apps/server/src/engine/token-accounts.ts tokensInUse": 55,
-    "apps/server/src/engine/tradability.ts assessTradability": 42,
     "apps/server/src/engine/wallet-balances.ts walletBalances": 39,
     "apps/server/src/engine/wallet-work.ts nextSteps": 42,
     "apps/server/src/engine/withdrawals.ts created": 34,

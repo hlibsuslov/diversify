@@ -37,12 +37,21 @@ export function measureCost(stock: boolean, sizes: number): number {
   return (quotes + 1) * sizes;
 }
 
+/** Requests one quick check costs at most: a buy and the way back; a token its own venue fills (Ondo on Solana) is asked for both there too. */
+export const quickCost = (ownVenue: boolean): number => (ownVenue ? 4 : 2);
+
 /**
  * How much of a day looks and catalog pages may see spent before they wait for the next one. The rest is for the baskets of strategies
  * and tokens about to be bought: one reader of the catalog used up a whole day, and a buy's token then waited 19.6 hours (2026-12-22).
  * What is kept is 2,000 EVM requests: ten thin stocks, measured four times a day at four sizes each, take 960.
  */
 export const LOOKED_SHARE = 0.6;
+
+/**
+ * How far ahead of the pace a person's check may start: they wait for the answer, the background measurements behind them don't. It still
+ * spends the pace, so what comes after waits the longer and the average holds. Ten minutes is 90 keyless requests: about 45 quick checks.
+ */
+export const CLICK_AHEAD_MS = 10 * 60_000;
 
 interface Ledger {
   /** UTC day ("2026-12-19") the counts are for. */
@@ -87,10 +96,10 @@ export class MeasureBudget {
   }
 
   /** How long before a measurement costing `cost` requests may start on `provider`; 0: now. */
-  waitMs(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean } = {}): number {
+  waitMs(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean; aheadMs?: number } = {}): number {
     const spent = this.spentUntil(provider, cost, now, opts);
     if (spent !== null) return spent - now;
-    return Math.max(0, (this.ledger(now).freeAt[provider] ?? 0) - now);
+    return Math.max(0, (this.ledger(now).freeAt[provider] ?? 0) - (opts.aheadMs ?? 0) - now);
   }
 
   /** A measurement on `provider` spent `cost` requests. */

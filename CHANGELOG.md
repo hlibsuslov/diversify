@@ -9,6 +9,19 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (availability of a token)
+
+- Press a token's availability to check it now: one usual buy and the way back, in a few seconds, ahead of background measuring and always behind real buys. Its
+  details measure every size, each shown as it is answered. API: `POST` and `GET /api/tokens/:chain/:address/check`, open to every key scope.
+
+### Changed (availability of a token)
+
+- Looking through the asset finder (`GET /api/assets/catalog`, `browse_assets`) no longer queues measurements. An asset is measured when it is opened.
+
+### Fixed (availability of a token)
+
+- `POST /api/tradability` replaced a token's measured sizes with the ones it asked about, answered or not. It now adds to them and keeps each size's own time.
+
 ### Fixed (RPC nodes)
 
 - Solana: when the public nodes don't carry the deposit scans, your own endpoint does all of them, less often to spare its quota, instead of refusing them for

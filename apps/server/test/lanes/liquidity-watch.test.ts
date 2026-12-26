@@ -20,11 +20,11 @@ import {
   MAX_LOOKED,
   MAX_OWN_SIZES,
   MAX_QUEUE,
-  mergeMeasurement,
   PRIORITY,
   YIELD_MS,
   type LiquidityWatchDeps,
 } from "../../src/engine/liquidity-watch.ts";
+import { mergeMeasurement } from "../../src/engine/measurements.ts";
 import { previewPlacement, type PlacementDeps } from "../../src/engine/placement.ts";
 import { assessTradability, buysDue, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
 

@@ -14,7 +14,6 @@ import {
   sameShare,
   shareTicker,
   type Token,
-  type Tradability,
   TokenQuery,
   normalizeAsset,
   stockCompany,
@@ -23,6 +22,7 @@ import {
 } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 import { representations } from "./execution-mode.ts";
+import { storedRecord } from "./measurements.ts";
 import { lastTradability } from "./tradability.ts";
 
 /** The tokens of one underlying share: never treated as one asset, each keeps its issuer, chain, multiplier and its own last assessment. */
@@ -49,12 +49,13 @@ export function wrongTokens(store: Store, chain: ChainKey, item: Pick<BasketItem
   return [...own, ...(item.alternatives ?? []).flatMap((a) => wrongAlternative(store, chain, item.token, a) ?? [])];
 }
 
-/** A token's last assessment as a representation carries it: the raw status and the catalog's reading of it. */
-function representationTradability(last: Tradability | null) {
+/** A token's last assessment, or its quick check alone, as a representation carries it: the raw status and the catalog's reading of it. */
+function representationTradability(store: Store, t: Pick<Token, "chain" | "address">) {
+  const last = lastTradability(store, t.chain, t.address) ?? storedRecord(store, t.chain, t.address);
   const summary = tradabilitySummary(last);
   if (!last || !summary) return null;
   const { status: tradingStatus, ...rest } = summary;
-  return { status: last.status, tradingStatus, ...rest };
+  return { status: last.sizes[0]?.status ?? last.quick?.status ?? last.status, tradingStatus, ...rest };
 }
 
 /** Before an issuer's token is added as a fallback: how it is bought (only what the engine knows for sure). */
@@ -81,7 +82,7 @@ export function basketAlternatives(store: Store, basket: Pick<Basket, "id" | "ch
       .sameShare(token, chain)
       .filter((t) => !taken.has(normalizeAsset(chain, t.address)) && t.stock && basketHold(t) === null && !isOwnerPicked(t))
       .map((t) => {
-        const tradability = representationTradability(lastTradability(store, t.chain, t.address));
+        const tradability = representationTradability(store, t);
         return {
           token: normalizeAsset(t.chain, t.address),
           symbol: t.symbol,
@@ -139,7 +140,7 @@ export function representationsOf(store: Store, query: string): AssetRepresentat
       multiplier: stock.multiplier,
       halted: stock.halted,
       liquidityUsd: t.market?.liquidityUsd ?? null,
-      tradability: representationTradability(lastTradability(store, t.chain, t.address)),
+      tradability: representationTradability(store, t),
     });
   }
   return groups.map(({ group }) => group);

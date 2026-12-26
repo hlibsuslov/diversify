@@ -12,7 +12,7 @@ import { useT } from "@/lib/i18n";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import type { TokenPage } from "@/lib/types";
-import { TradingStatusBadge } from "./availability";
+import { AvailabilityCell } from "./availability";
 import type { SortDir, SortKey } from "./use-token-filters";
 
 interface SortableHeadProps {
@@ -165,17 +165,16 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                       <span className="mt-1 flex flex-wrap gap-1 @min-[820px]:hidden">
                         <ChainBadge chain={tk.chain} />
                       </span>
-                      <span className="mt-1 @min-[640px]:hidden">
-                        <TradingStatusBadge summary={availability?.[key]} />
-                      </span>
                     </span>
                   </button>
+                  {/* As wide as the column is without it. */}
+                  <AvailabilityCell token={tk} summary={availability?.[key]} className="mt-1 w-0 min-w-full @min-[640px]:hidden" />
                 </TableCell>
                 <TableCell className="hidden @min-[820px]:table-cell">
                   <ChainBadge chain={tk.chain} />
                 </TableCell>
                 <TableCell className="hidden @min-[640px]:table-cell">
-                  <TradingStatusBadge summary={availability?.[key]} />
+                  <AvailabilityCell token={tk} summary={availability?.[key]} className="min-w-34 @min-[1020px]:w-48" />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   <MarketValue
