@@ -2725,6 +2725,7 @@ export const en = {
       saveAs: "Save to the address book as (optional)",
       retryThis: "Retry this one",
       someNotQueued: "Not every transfer was queued.",
+      notBought: "No strategy there buys with {symbols}: it stays on the wallet.",
       sweepNote: "Moves what this address holds to a strategy's wallet or a saved address.",
       lanePotNote: "The pot of {name} is on this wallet: what you send leaves the strategy.",
       stepsLabel: "Steps of the transfer",
@@ -4049,6 +4050,17 @@ export const en = {
         DELIVERED: "Delivered",
         RECOVERY_REQUIRED: "Needs you",
         FAILED: "Failed",
+      },
+      resume: {
+        action: "Continue",
+        title: "Continue this transfer?",
+        next: {
+          send: "The engine sends it from {chain}.",
+          check: "The engine checks the transaction on {chain} again.",
+          deliver: "The engine finishes delivering it to {chain}.",
+          finish: "The money is on {chain}: the engine finishes the transfer.",
+        },
+        done: "Transfer continues",
       },
       resolve: {
         action: "Resolve",

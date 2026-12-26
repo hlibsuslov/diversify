@@ -12,7 +12,8 @@ import { ErrorLine, Facts, STACK } from "./activity-details";
 import { FeedRow } from "./feed-row";
 import { FeedLine, StatusTag, type StatusLook } from "./feed-parts";
 import { moveCost, movePhase, moveSeconds, type MovePhase } from "./move-model";
-import { canResolve } from "./transfer-model";
+import { ResumeTransfer } from "./resume-transfer";
+import { canResolve, canResume } from "./transfer-model";
 import { RouteName } from "./route-name";
 import { RouteMark } from "./transfer-row";
 
@@ -213,11 +214,14 @@ function MoveDetails({ move, lookups, onResolve }: { move: ActivityMove; lookups
           ))}
         </p>
       )}
-      {canResolve(op) && (
-        <div className="flex justify-end">
-          <Button size="sm" onClick={() => onResolve(op)}>
-            {t("activity.transfers.resolve.action")}
-          </Button>
+      {(canResolve(op) || canResume(op)) && (
+        <div className="flex justify-end gap-2">
+          {canResolve(op) && (
+            <Button size="sm" variant={canResume(op) ? "outline" : "default"} onClick={() => onResolve(op)}>
+              {t("activity.transfers.resolve.action")}
+            </Button>
+          )}
+          {canResume(op) && <ResumeTransfer op={op} />}
         </div>
       )}
     </div>

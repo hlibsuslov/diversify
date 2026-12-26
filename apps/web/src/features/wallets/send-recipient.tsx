@@ -23,6 +23,8 @@ export interface Destination {
   address: string;
   label: string;
   own: boolean;
+  /** Own wallets only. */
+  walletId?: string;
   /** The primary wallet of this chain: where the owner said money goes back to. */
   primary: boolean;
   /** Strategies that use this wallet (own wallets only). */
@@ -72,6 +74,7 @@ export function useDestinations(wallet: Wallet, sweep: boolean): { own: Destinat
         address: w.address,
         label: w.label,
         own: true,
+        walletId: w.id,
         primary: w.address.toLowerCase() === primary,
         strategies: (strategies.data ?? []).filter((s) => usesWallet(s, w.id)).map((s) => s.name),
         balance: usd !== null ? formatUsd(usd) : coin ? `${formatUnits(coin.amount, coin.decimals, 6)} ${chain.nativeSymbol}` : null,

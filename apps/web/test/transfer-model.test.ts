@@ -3,7 +3,7 @@
  */
 import type { BridgeOp } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { canResolve, splitTransfers, strategyTransfers } from "../src/features/activity/transfer-model";
+import { canResolve, canResume, resumeStep, splitTransfers, strategyTransfers } from "../src/features/activity/transfer-model";
 
 const NOW = Date.parse("2026-12-18T12:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -68,5 +68,32 @@ describe("what the owner can settle", () => {
     expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED", kind: "manual", resumeState: "SOURCE_SUBMITTED" }))).toBe(true);
     expect(canResolve(op({ id: "x", state: "RECOVERY_REQUIRED", kind: "manual", resumeState: "BRIDGE_PENDING" }))).toBe(false);
     expect(canResolve(op({ id: "x", state: "BRIDGE_PENDING" }))).toBe(false);
+  });
+});
+
+describe("canResume", () => {
+  const stopped = (p: Partial<BridgeOp> = {}) => op({ id: "a", kind: "manual", state: "RECOVERY_REQUIRED", resumeState: "BRIDGE_PENDING", ...p });
+
+  it("offers it for the owner's own transfer that asked for recovery and knows where it stopped", () => {
+    expect(canResume(stopped())).toBe(true);
+    expect(canResume(stopped({ mode: "paper" }))).toBe(true);
+  });
+
+  it("does not offer it in another state, without a step to return to, or for the engine's lane transfer", () => {
+    expect(canResume(stopped({ state: "REQUOTE_REQUIRED" }))).toBe(false);
+    expect(canResume(stopped({ state: "BRIDGE_PENDING" }))).toBe(false);
+    expect(canResume(stopped({ resumeState: null }))).toBe(false);
+    expect(canResume(stopped({ kind: "lane" }))).toBe(false);
+  });
+});
+
+describe("resumeStep", () => {
+  it("says what the engine does next from the state it returns to", () => {
+    expect(resumeStep("APPROVED")).toBe("send");
+    expect(resumeStep("SOURCE_SUBMITTED")).toBe("check");
+    expect(resumeStep("SOURCE_CONFIRMED")).toBe("deliver");
+    expect(resumeStep("BRIDGE_PENDING")).toBe("deliver");
+    expect(resumeStep("DESTINATION_RECEIVED")).toBe("finish");
+    expect(resumeStep("DESTINATION_EXECUTION")).toBe("finish");
   });
 });

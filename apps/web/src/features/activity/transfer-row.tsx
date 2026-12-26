@@ -15,7 +15,8 @@ import { ErrorLine, Facts, STACK, Summary } from "./activity-details";
 import { FeedRow } from "./feed-row";
 import { RouteName } from "./route-name";
 import { FeedLine, SignedAmount, StatusTag, type StatusLook } from "./feed-parts";
-import { canResolve, isLaneTransfer, transferPhase, type TransferPhase } from "./transfer-model";
+import { ResumeTransfer } from "./resume-transfer";
+import { canResolve, canResume, isLaneTransfer, transferPhase, type TransferPhase } from "./transfer-model";
 
 const LOOK: Record<TransferPhase, Pick<StatusLook, "tone" | "icon">> = {
   stopped: { tone: "warning", icon: TriangleAlertIcon },
@@ -149,11 +150,14 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
           </ul>
         </ExpandableDetails>
       )}
-      {canResolve(op) && (
-        <div className="flex justify-end">
-          <Button size="sm" onClick={() => onResolve(op)}>
-            {t("activity.transfers.resolve.action")}
-          </Button>
+      {(canResolve(op) || canResume(op)) && (
+        <div className="flex justify-end gap-2">
+          {canResolve(op) && (
+            <Button size="sm" variant={canResume(op) ? "outline" : "default"} onClick={() => onResolve(op)}>
+              {t("activity.transfers.resolve.action")}
+            </Button>
+          )}
+          {canResume(op) && <ResumeTransfer op={op} />}
         </div>
       )}
     </div>

@@ -49,6 +49,18 @@ export function useResolveTransfer() {
   });
 }
 
+/** Owner only: a transfer that asked for recovery goes on from the step it stopped at. A refusal is shown by the default toast. */
+export function useResumeTransfer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (op: BridgeOp) => {
+      markOwn(`move:${op.id}`);
+      return api.post<BridgeOp>(`/crosschain/bridges/${encodeURIComponent(op.id)}/resume`);
+    },
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: qk.bridges }), qc.invalidateQueries({ queryKey: qk.overview })]),
+  });
+}
+
 /** A strategy's first lane transfer waiting for the owner (ADR 0005): a live lane transfer still PLANNED. */
 export const isLaneProposal = (op: BridgeOp): boolean => op.kind === "lane" && op.mode === "live" && op.state === "PLANNED";
 
