@@ -20,7 +20,7 @@ import {
 } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { PriceDaysStore } from "../db/price-days-store.ts";
-import { CONFIRMED_BUYS, NOT_CONVERSION, type Store } from "../db/store.ts";
+import { PURCHASES, type Store } from "../db/store.ts";
 import { isStable, WRAPPED_NATIVE } from "../chains/coins.ts";
 
 /** Gathers what the portfolio is computed from (packages/shared/src/portfolio.ts): the confirmed buys and the prices. Reads only. */
@@ -39,8 +39,6 @@ interface BuyRow {
   fee_usd: number | null;
   cash: number;
 }
-
-const PURCHASES = `${CONFIRMED_BUYS} AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
 /** Who bought in which mode, from one read of the purchases. The kept stablecoin share counts too: a strategy that only kept money so far is real all the same. */
 function countBuys(store: Store): { buys: Portfolio["buys"]; modes: Map<string, PortfolioMode>; kept: KeptCash } {

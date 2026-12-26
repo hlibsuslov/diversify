@@ -126,7 +126,7 @@ middle round, with the spread of the rounds' medians. All of it blocks the event
 | Tokens, 50 from the 5,000th | 302 (293-306), 310 ms | 20 (20-23), 22 ms |
 | A wallet's trades (asked per wallet on Wallets) | 26-40 ms | 1.4-1.6 ms |
 
-* Migration 33, two indexes, +13.4 MB and 1.3 s on this file with the copy made before it. `executions_bought` holds every column the portfolio
+* Migration 34, two indexes, +13.4 MB and 1.3 s on this file with the copy made before it. `executions_bought` holds every column the portfolio
   reads of a confirmed buy; in the table `fee_usd` lies behind the quote and the transactions, so each row cost several pages. It is written once per
   buy, `executions_wallet` once per trade: a buy's six commits take 3.92-3.95 ms before, 3.99-4.00 ms after.
 * Without statistics the planner takes neither well by itself. `executions_bought` is named in the query (`CONFIRMED_BUYS`). `executions_wallet` has a

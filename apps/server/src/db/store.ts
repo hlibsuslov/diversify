@@ -102,6 +102,8 @@ export const NOT_CONVERSION = "json_extract(params, '$.convertFor') IS NULL";
  */
 export const CONFIRMED_BUYS = `executions INDEXED BY executions_bought
   WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')`;
+/** SQL: of those, the ones that bought something: what the portfolio is made of. */
+export const PURCHASES = `${CONFIRMED_BUYS} AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
 // ---------------- settings ----------------
 
