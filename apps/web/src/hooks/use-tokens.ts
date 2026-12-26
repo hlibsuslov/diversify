@@ -217,9 +217,9 @@ export function usePlacement(asked: PlacementRequest | null) {
   });
 }
 
-/** While a row waits for a measurement the open list looks again: each look also asks for the next rows (5 at a time, within the budget). */
+/** While a row waits for a measurement somebody asked for, the open list looks again. Looking asks for none. */
 export const catalogPollMs = (page: AssetCatalog | undefined): number | false =>
-  page?.rows.some((r) => (r.queued && r.wait?.why !== "budget") || r.wait?.why === "queue_full") ? 30_000 : false;
+  page?.rows.some((r) => r.queued && r.wait?.why !== "budget") ? 30_000 : false;
 
 /** The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`. Read-only. */
 export function useAssetCatalog(asked: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {

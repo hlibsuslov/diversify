@@ -1784,7 +1784,7 @@
   {
    "name": "browse_assets",
    "title": "Browse assets by kind and theme",
-   "description": "What can be bought here, by kind (crypto, stock, etf, commodity) and theme (funds: bonds, broad, tech, regions, ...; commodities: gold, silver, copper, oil_gas, uranium, ...). Each asset says what it follows, what stands behind it (the metal itself, futures that drift from the spot price, or shares of miners, which are not the metal), its unit, and the issuer and chain the placement rules rank first for one buy of buyUsd, or why none passes. Leveraged and inverse funds are listed only with theme leveraged. An asset not measured yet says so and a few per page are queued: ask again in a minute or two. Read-only; recommend_asset_placement compares one asset's options.",
+   "description": "What can be bought here, by kind (crypto, stock, etf, commodity) and theme (funds: bonds, broad, tech, regions, ...; commodities: gold, silver, copper, oil_gas, uranium, ...). Each asset says what it follows, what stands behind it (the metal itself, futures that drift from the spot price, or shares of miners, which are not the metal), its unit, and the issuer and chain the placement rules rank first for one buy of buyUsd, or why none passes. Leveraged and inverse funds are listed only with theme leveraged. An asset not measured yet says so: a list measures nothing. Read-only; recommend_asset_placement compares one asset's options and has them measured.",
    "inputSchema": {
     "type": "object",
     "properties": {
