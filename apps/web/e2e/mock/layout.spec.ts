@@ -17,7 +17,7 @@ test("the shared header keeps just the privacy and account buttons at desktop an
   }
 });
 
-for (const width of [1440, 1920]) {
+for (const width of [1440, 1920, 3440]) {
   test(`at ${width}px every page column is centered`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     for (const path of PAGES) {
@@ -32,3 +32,18 @@ for (const width of [1440, 1920]) {
     }
   });
 }
+
+test("on a 21:9 screen a wide page uses the width, on the same axis as the header", async ({ page }) => {
+  await page.setViewportSize({ width: 3440, height: 1440 });
+  for (const path of ["/", "/portfolio", "/strategies", "/strategies/baskets", "/strategies/tokens", "/wallets"]) {
+    await page.goto(path);
+    const column = page.locator("main > *").first();
+    await expect(column).toBeVisible();
+    const widths = await Promise.all(
+      [column, page.getByRole("banner").locator("> div")].map((el) => el.evaluate((node) => node.getBoundingClientRect().width)),
+    );
+    expect(widths[0], `${path} is wide`).toBeGreaterThan(3000);
+    // The header box includes its gutters, the page column does not.
+    expect(widths[1], `${path} shares the frame`).toBeGreaterThanOrEqual(widths[0] ?? 0);
+  }
+});
