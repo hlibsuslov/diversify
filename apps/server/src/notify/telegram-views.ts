@@ -374,7 +374,7 @@ export class BotViews {
       amount: this.amount(d.chain, d.asset, d.amount),
       symbol: this.symbol(d.chain, d.asset),
       usdValue: d.usdValue,
-      wallet: this.deps.store.getWallet(d.walletId)?.label ?? "wallet",
+      wallet: this.deps.store.walletRecord(d.walletId)?.label ?? "wallet",
       txUrl: explorerUrl(d.chain, "tx", d.txHash),
       simulated: d.simulated,
       pending: d.status === "pending",
@@ -426,7 +426,7 @@ export class BotViews {
   // ------------------------------------------------------------------ pieces
 
   strategyName(e: ExecutionRow): string | null {
-    return e.strategyId ? (this.deps.store.getStrategy(e.strategyId)?.name ?? null) : null;
+    return e.strategyId ? (this.deps.store.strategyRecord(e.strategyId)?.name ?? null) : null;
   }
 
   private openStrategies(): StrategyRow[] {
@@ -566,7 +566,7 @@ export class BotViews {
   transferItem(op: BridgeOpRow): TransferItem {
     const { store } = this.deps;
     return {
-      strategy: op.kind === "lane" ? (store.getStrategy(op.strategyId ?? "")?.name ?? "A deleted strategy") : null,
+      strategy: op.kind === "lane" ? (store.strategyRecord(op.strategyId ?? "")?.name ?? "A deleted strategy") : null,
       amount: this.amount(op.sourceChain, op.sourceAsset, op.amount),
       symbol: this.symbol(op.sourceChain, op.sourceAsset),
       destSymbol: this.symbol(op.destChain, op.destAsset),

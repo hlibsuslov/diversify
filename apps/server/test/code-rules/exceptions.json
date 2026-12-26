@@ -60,7 +60,6 @@
     "apps/server/src/api/routes-assets.ts venues": 35,
     "apps/server/src/api/routes-convert.ts queued": 58,
     "apps/server/src/api/routes-convert.ts r.post(\"/api/convert/execute\", { schema: { body: ConvertExecuteRequest, response": 39,
-    "apps/server/src/api/routes-keys.ts r.post(\"/api/wallets\", { schema: { body: WalletCreate, response: { 200: Wallet }": 35,
     "apps/server/src/api/routes-lifecycle.ts (req) => {": 75,
     "apps/server/src/api/routes-providers.ts r.post(\"/api/providers/test\", { schema: { body: ProviderTestRequest, response: {": 26,
     "apps/server/src/api/routes-providers.ts r.put(\"/api/providers\", { schema: { body: ProviderSettingsUpdate, response: { 20": 30,

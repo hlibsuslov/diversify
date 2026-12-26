@@ -159,6 +159,7 @@ function strategyTotals(b: Breakdown, positions: Positions): Analytics["strategi
   return {
     strategyId: s.id,
     name: s.name,
+    ...(s.removedAt ? { removed: true } : {}),
     chain: s.chain,
     mode,
     buys,
@@ -185,7 +186,7 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
 
   const rows = boughtRows(app, since, modeFilter);
 
-  const breakdowns = await Promise.all(app.store.listStrategies().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows, since)));
+  const breakdowns = await Promise.all(app.store.strategyRecords().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows, since)));
 
   // Read after the prices above were asked for. What it cost, what it is worth and the profit come from the portfolio's model alone.
   const booked = new Map<PortfolioMode, ReturnType<typeof boughtSince>>();
@@ -194,7 +195,8 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
     booked.set(mode, known);
     return known;
   };
-  const strategies = breakdowns.map((b) => strategyTotals(b, bookedIn(b.mode).positions));
+  // A removed strategy is still here for what it bought.
+  const strategies = breakdowns.map((b) => strategyTotals(b, bookedIn(b.mode).positions)).filter((s) => !s.removed || s.buys > 0 || s.investedUsd > 0);
   const everything = bookedIn(totalsMode);
   const total = rollup(everything.positions);
   const nothing = everything.positions.length === 0;

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { VAULT_BACKUP_FORMAT, type ChainKey, type ChainKind, type VaultBackup } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
@@ -407,7 +407,8 @@ export class Vault {
           continue;
         }
         taken.add(slot);
-        const id = ids.has(bw.id) ? randomUUID() : bw.id;
+        // One that was removed comes back under the id its history has.
+        const id = store.idForAddress(bw.chain, bw.address, ids.has(bw.id) ? undefined : bw.id);
         ids.add(id);
         let secret: Buffer | null = null;
         if (bw.secret !== null) {

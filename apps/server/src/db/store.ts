@@ -6,6 +6,7 @@ import {
   CHAINS,
   DEFAULT_CROSS_CHAIN,
   DEFAULT_KEY_BUYS,
+  DEFAULT_HISTORY,
   DEFAULT_RECLAIM_RENT,
   DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
@@ -106,6 +107,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     keySends: { ...DEFAULT_KEY_SENDS },
     keyBuys: { ...DEFAULT_KEY_BUYS },
     reclaimRent: { ...DEFAULT_RECLAIM_RENT },
+    history: { ...DEFAULT_HISTORY },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
@@ -176,14 +178,31 @@ export class Store {
   }
 
   // ---------------- wallets ----------------
+  // A removed wallet, strategy or basket keeps its row for the history (ADR 0029): list…/get… never return it, …Record(s) do.
 
   listWallets(): WalletRow[] {
-    return (this.db.prepare("SELECT * FROM wallets ORDER BY created_at").all() as Row[]).map(walletRow);
+    return (this.db.prepare("SELECT * FROM wallets WHERE removed_at IS NULL ORDER BY created_at").all() as Row[]).map(walletRow);
   }
   getWallet(id: string): WalletRow | null {
+    const row = this.db.prepare("SELECT * FROM wallets WHERE id = ? AND removed_at IS NULL").get(id) as Row | undefined;
+    return row ? walletRow(row) : null;
+  }
+  /** For the history alone: every wallet there is or was. Nothing that reads a chain, signs or credits may use it. */
+  walletRecords(): WalletRow[] {
+    return (this.db.prepare("SELECT * FROM wallets ORDER BY removed_at IS NOT NULL, created_at").all() as Row[]).map(walletRow);
+  }
+  /** The wallet, removed or not, for the history that names it. */
+  walletRecord(id: string): WalletRow | null {
     const row = this.db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) as Row | undefined;
     return row ? walletRow(row) : null;
   }
+  /** The id a wallet with this address must get, since its key is sealed under it: its own again when it was removed (insertWallet), else `wanted` if free. */
+  idForAddress(chain: ChainKey, address: string, wanted: string = randomUUID()): string {
+    const row = this.db.prepare("SELECT id FROM wallets WHERE chain = ? AND address = ? AND removed_at IS NOT NULL").get(chain, address) as Row | undefined;
+    if (row) return String(row.id);
+    return this.walletRecord(wanted) ? randomUUID() : wanted;
+  }
+  /** Adds a wallet. One that was removed comes back with its history when it has its former id (idForAddress). */
   insertWallet(w: {
     id: string;
     chain: ChainKey;
@@ -196,11 +215,15 @@ export class Store {
     hdIndex?: number | null;
   }): WalletRow {
     const keySource = w.keySource ?? (w.secret ? "standalone" : "watch");
-    this.db
+    const added = this.db
       .prepare(
-        "INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+        `INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET label = excluded.label, role = excluded.role, secret = excluded.secret, enabled = 1, key_source = excluded.key_source,
+           derivation_path = excluded.derivation_path, hd_index = excluded.hd_index, removed_at = NULL
+         WHERE removed_at IS NOT NULL AND chain = excluded.chain AND address = excluded.address`,
       )
       .run(w.id, w.chain, w.address, w.label, w.role, w.secret, now(), keySource, w.derivationPath ?? null, w.hdIndex ?? null);
+    if (added.changes === 0) throw new Error(`Wallet ${w.id} exists already`);
     if (w.hdIndex !== null && w.hdIndex !== undefined) noteHdIndex(this.db, w.chain, w.hdIndex);
     return this.getWallet(w.id)!;
   }
@@ -212,8 +235,13 @@ export class Store {
     if (patch.label !== undefined) this.db.prepare("UPDATE wallets SET label = ? WHERE id = ?").run(patch.label, id);
     if (patch.enabled !== undefined) this.db.prepare("UPDATE wallets SET enabled = ? WHERE id = ?").run(patch.enabled ? 1 : 0, id);
   }
-  deleteWallet(id: string): void {
-    this.db.prepare("DELETE FROM wallets WHERE id = ?").run(id);
+  /** Takes the wallet out of use and erases its sealed key for good; its row and history stay. Its scan starts anew if it is ever added again. */
+  removeWallet(id: string): void {
+    this.transaction(() => {
+      this.db.prepare("UPDATE wallets SET removed_at = ?, secret = NULL, vault = NULL WHERE id = ? AND removed_at IS NULL").run(now(), id);
+      this.db.prepare("DELETE FROM cursors WHERE wallet_id = ?").run(id);
+      this.db.prepare("DELETE FROM settings WHERE key = ?").run(`probe:${id}`);
+    });
   }
 
   getCursor(walletId: string): string | null {
@@ -607,21 +635,33 @@ export class Store {
   // ---------------- strategies ----------------
 
   listStrategies(): StrategyRow[] {
-    return (this.db.prepare("SELECT * FROM strategies ORDER BY created_at").all() as Row[]).map(strategyRow);
+    return (this.db.prepare("SELECT * FROM strategies WHERE removed_at IS NULL ORDER BY created_at").all() as Row[]).map(strategyRow);
+  }
+  /** For the history alone: every strategy there is or was, except those whose history was erased. */
+  strategyRecords(): StrategyRow[] {
+    return (this.db.prepare("SELECT * FROM strategies WHERE removed_at IS NULL OR name != '' ORDER BY created_at").all() as Row[]).map(strategyRow);
   }
   /** The owner's per-strategy switch for lane transfers (ADR 0005); false when there is no such strategy. */
   setLaneTransfers(id: string, on: boolean): boolean {
     return this.db.prepare("UPDATE strategies SET lane_transfers = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, new Date().toISOString(), id).changes > 0;
   }
   getStrategy(id: string): StrategyRow | null {
-    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
+    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ? AND removed_at IS NULL").get(id) as Row | undefined;
     return row ? strategyRow(row) : null;
   }
-  /** Every strategy that has this wallet: as its own (primary) wallet, or as the wallet of one of its lanes. */
-  strategiesOnWallet(walletId: string): StrategyRow[] {
+  /** The strategy, removed or not, for the history that names it; null when its history was erased. */
+  strategyRecord(id: string): StrategyRow | null {
+    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ? AND (removed_at IS NULL OR name != '')").get(id) as Row | undefined;
+    return row ? strategyRow(row) : null;
+  }
+  /** Every strategy that has this wallet: as its own (primary) wallet, or as the wallet of one of its lanes. With `records`, removed ones too. */
+  strategiesOnWallet(walletId: string, { records = false } = {}): StrategyRow[] {
     return (
       this.db
-        .prepare("SELECT * FROM strategies WHERE wallet_id = ? OR id IN (SELECT strategy_id FROM strategy_lanes WHERE wallet_id = ?) ORDER BY created_at")
+        .prepare(
+          `SELECT * FROM strategies WHERE (wallet_id = ? OR id IN (SELECT strategy_id FROM strategy_lanes WHERE wallet_id = ?))
+           ${records ? "" : "AND removed_at IS NULL"} ORDER BY created_at`,
+        )
         .all(walletId, walletId) as Row[]
     ).map(strategyRow);
   }
@@ -647,10 +687,6 @@ export class Store {
     if (added.changes === 0) return;
     openLease(this.db, walletId, strategyId, { height: leaseFrom, exclusive: true });
     dropOtherLaneSets(this, strategyId);
-  }
-  /** Whether a strategy uses this wallet as a lane's wallet (such a wallet can't be deleted: its owed money lives there). */
-  isLaneWallet(walletId: string): boolean {
-    return this.db.prepare("SELECT 1 FROM strategy_lanes WHERE wallet_id = ? LIMIT 1").get(walletId) !== undefined;
   }
   /**
    * `laneTransfers`: where the switch "Moves between chains" of a new strategy starts; an edit never changes it (setLaneTransfers does).
@@ -706,9 +742,18 @@ export class Store {
   setStrategyEnabled(id: string, enabled: boolean): void {
     this.db.prepare("UPDATE strategies SET enabled = ?, updated_at = ? WHERE id = ?").run(enabled ? 1 : 0, now(), id);
   }
+  /** For one no money went through: everything of it goes. */
   deleteStrategy(id: string): void {
     this.db.prepare("DELETE FROM strategies WHERE id = ?").run(id);
-    // Why its money waited is kept beside the settings, not in a table that cascades.
+    this.forgetWaits(id);
+  }
+  /** Takes an archived strategy out of every list; its row and history stay. */
+  removeStrategy(id: string): void {
+    this.db.prepare("UPDATE strategies SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(now(), id);
+    this.forgetWaits(id);
+  }
+  /** Why its money waited is kept beside the settings, not in a table that cascades. */
+  private forgetWaits(id: string): void {
     this.db.prepare("DELETE FROM settings WHERE key IN (?, ?) OR key LIKE ?").run(`lane-waits:${id}`, `pot-wait:${id}`, `pot-wait:${id}:%`);
   }
   /** Whether money has ever moved through this strategy: credits, batches or trades. Its address can't change after that. */
@@ -724,11 +769,20 @@ export class Store {
   // ---------------- baskets ----------------
 
   listBaskets(): Basket[] {
-    return (this.db.prepare("SELECT * FROM baskets ORDER BY created_at").all() as Row[]).map(basketRow);
+    return (this.db.prepare("SELECT * FROM baskets WHERE removed_at IS NULL ORDER BY created_at").all() as Row[]).map(basketRow);
   }
   getBasket(id: string): Basket | null {
+    const row = this.db.prepare("SELECT * FROM baskets WHERE id = ? AND removed_at IS NULL").get(id) as Row | undefined;
+    return row ? basketRow(row) : null;
+  }
+  /** The basket, removed or not, for the history that names it. */
+  basketRecord(id: string): Basket | null {
     const row = this.db.prepare("SELECT * FROM baskets WHERE id = ?").get(id) as Row | undefined;
     return row ? basketRow(row) : null;
+  }
+  /** For the history alone: every basket there is or was. */
+  basketRecords(): Basket[] {
+    return (this.db.prepare("SELECT * FROM baskets ORDER BY created_at").all() as Row[]).map(basketRow);
   }
   saveBasket(id: string | null, input: BasketInput): Basket {
     const t = now();
@@ -752,6 +806,10 @@ export class Store {
       .prepare("INSERT INTO baskets (id, chain, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(newId, chain, name, JSON.stringify(config), t, t);
     return this.getBasket(newId)!;
+  }
+  /** Takes a basket out of use; its row stays for the history that names it. */
+  removeBasket(id: string): void {
+    this.db.prepare("UPDATE baskets SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(now(), id);
   }
   deleteBasket(id: string): void {
     this.db.prepare("DELETE FROM baskets WHERE id = ?").run(id);
@@ -1039,14 +1097,14 @@ export class Store {
 
   // ---------------- deposits ----------------
 
-  /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex). */
+  /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex), also when its history was erased since. */
   insertDeposit(d: Omit<DepositRow, "id" | "detectedAt">): DepositRow | null {
     const id = randomUUID();
     // A transaction is in one block: seen again in another, the chain replaced the first, and its logs may be numbered anew.
     const moved = this.db
       .prepare("SELECT 1 FROM deposits WHERE chain = ? AND wallet_id = ? AND tx_hash = ? AND block_number <> ? LIMIT 1")
       .get(d.chain, d.walletId, d.txHash, d.blockNumber);
-    if (moved) return null;
+    if (moved || this.db.prepare("SELECT 1 FROM erased_deposits WHERE wallet_id = ? AND tx_hash = ?").get(d.walletId, d.txHash)) return null;
     const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, from_address, block_number, block_time, status, note, usd_value, simulated, detected_at)
@@ -1842,9 +1900,10 @@ function basketRow(r: Row): Basket {
 /**
  * A strategy as the engine reads it. `lane` and `primary` are set only on a lane view (engine/lanes.ts): the strategy as one
  * chain of its lanes sees it, with that chain's wallet. `primary` keeps what the strategy itself is (its own wallet, DEX and destination), so
- * the configuration fingerprint is the same whichever lane computes it.
+ * the configuration fingerprint is the same whichever lane computes it. `removedAt`: only the history reads it (strategyRecords).
  */
 export type StrategyRow = Omit<Strategy, "state" | "lanes"> & {
+  removedAt?: string;
   lane?: ChainKey;
   primary?: { chain: ChainKey; walletId: string; dex: Strategy["dex"]; destination: Strategy["destination"] };
 };
@@ -1894,6 +1953,7 @@ function strategyRow(r: Row): StrategyRow {
     // Refined by the API view (draft vs paused, closing vs settlement_pending); open/closing/archived is what gates changes.
     lifecycle: r.lifecycle === "archived" ? "archived" : r.lifecycle === "closing" ? "closing" : r.enabled ? "active" : "paused",
     closedAt: r.closed_at ? String(r.closed_at) : null,
+    ...(r.removed_at ? { removedAt: String(r.removed_at) } : {}),
     laneTransfers: r.lane_transfers === undefined ? true : Number(r.lane_transfers) !== 0,
     walletId: String(r.wallet_id),
     chain: r.chain as ChainKey,

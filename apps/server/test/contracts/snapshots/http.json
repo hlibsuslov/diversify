@@ -1116,6 +1116,15 @@
    "read": false
   },
   {
+   "route": "PATCH /api/settings/history",
+   "body": "PATCH /api/settings/history body",
+   "response": {
+    "200": "GET /api/settings 200"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "PATCH /api/settings/key-buys",
    "body": "PATCH /api/settings/key-buys body",
    "response": {
@@ -6527,6 +6536,9 @@
          "number",
          "null"
         ]
+       },
+       "removed": {
+        "type": "boolean"
        },
        "strategyId": {
         "minLength": 1,
@@ -14344,6 +14356,9 @@
        },
        "name": {
         "type": "string"
+       },
+       "removed": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -17495,6 +17510,25 @@
       }
      ]
     },
+    "history": {
+     "additionalProperties": false,
+     "default": {
+      "onRemove": "keep"
+     },
+     "properties": {
+      "onRemove": {
+       "enum": [
+        "keep",
+        "erase"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "onRemove"
+     ],
+     "type": "object"
+    },
     "keyBuys": {
      "additionalProperties": false,
      "default": {
@@ -17827,6 +17861,7 @@
     "keySends",
     "keyBuys",
     "reclaimRent",
+    "history",
     "sources"
    ],
    "type": "object"
@@ -27042,6 +27077,22 @@
      "type": "number"
     }
    },
+   "type": "object"
+  },
+  "PATCH /api/settings/history body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "onRemove": {
+     "enum": [
+      "keep",
+      "erase"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "onRemove"
+   ],
    "type": "object"
   },
   "PATCH /api/settings/key-buys body": {

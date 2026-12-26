@@ -115,13 +115,13 @@ describe("migration v15", () => {
       seed(old, "ethereum", FAKE_USDC, "USDC", "uniswap", null);
       first.exec("DROP INDEX credits_transferred; ALTER TABLE credits DROP COLUMN transferred_from"); // v20 (bridge_ops goes with v16 below)
       first.exec(
-        "ALTER TABLE tokens DROP COLUMN quote; ALTER TABLE tokens DROP COLUMN market_checked_at; ALTER TABLE tokens DROP COLUMN price_usd; DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane; DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from; ALTER TABLE asset_status DROP COLUMN detail; DROP TABLE bridge_ops; DROP TABLE token_logos; DROP INDEX tokens_coingecko; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 14",
+        "ALTER TABLE tokens DROP COLUMN quote; ALTER TABLE tokens DROP COLUMN market_checked_at; ALTER TABLE tokens DROP COLUMN price_usd; DROP TABLE lane_approvals; ALTER TABLE strategies DROP COLUMN lane_transfers; DROP TABLE strategy_lanes; DROP INDEX credits_deposit; CREATE UNIQUE INDEX credits_deposit ON credits (deposit_id, strategy_id) WHERE deposit_id IS NOT NULL; ALTER TABLE credits DROP COLUMN reserved_for_lane; DROP INDEX credits_converted; ALTER TABLE credits DROP COLUMN converted_from; ALTER TABLE asset_status DROP COLUMN detail; DROP TABLE bridge_ops; DROP TABLE token_logos; DROP INDEX tokens_coingecko; DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 14",
       );
       closeDb(first);
 
       const upgraded = openDb(path);
       const store = new Store(upgraded);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
       expect(store.tokenLogos("solana", TSLAX_SOL)).toEqual([{ source: "jupiter", url: "https://cdn.test/jupiter.png" }]);
       expect(store.tokenLogos("ethereum", USDC)).toEqual([{ source: "uniswap", url: "https://cdn.test/usdc.png" }]);
       expect(store.tokenLogos("ethereum", FAKE_USDC)).toEqual([]);

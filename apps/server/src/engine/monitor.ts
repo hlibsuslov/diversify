@@ -678,7 +678,7 @@ export class DepositMonitor {
     const live = openLeases(this.store.db, wallet.id).flatMap((l) => this.store.getStrategy(l.strategyId) ?? []);
     const running = live.filter((s) => s.lifecycle !== "closing");
     if (running.some((s) => leaseCovers(this.store.db, s.id, wallet.id, row))) return;
-    const closed = this.store.strategiesOnWallet(wallet.id).some((s) => s.lifecycle === "closing" || s.lifecycle === "archived");
+    const closed = this.store.strategiesOnWallet(wallet.id, { records: true }).some((s) => s.lifecycle === "closing" || s.lifecycle === "archived");
     if (running.length === 0 && !closed && !isPoolWallet(wallet)) return;
     const message =
       running.length > 0

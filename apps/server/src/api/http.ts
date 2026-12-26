@@ -95,6 +95,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
   // The engine closing token accounts by itself signs live transactions nobody confirmed one by one: the owner's switch (ADR 0026).
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/reclaim-rent$/],
+  // Whether removing something erases what was bought with it, for good (ADR 0029).
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/history$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
