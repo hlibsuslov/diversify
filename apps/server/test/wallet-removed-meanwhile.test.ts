@@ -25,6 +25,7 @@ let server: FastifyInstance;
 let w: Wallet;
 let savings: Wallet;
 let remove: Wallet | null;
+let clockSetBack: boolean;
 const queued = () => app.store.listExecutions({ limit: 10, offset: 0 }).total;
 
 const request = (method: string, url: string, body?: unknown, headers: Record<string, string> = {}) =>
@@ -46,14 +47,16 @@ beforeEach(async () => {
   app.chains.mock.injectDeposit(w.address, mUSD, 1_000_000_000n);
   await call("POST", "/api/address-book", { chain: "mock", address: COLD, label: "Cold", password: PASSWORD });
   remove = null;
+  clockSetBack = false;
   const { mock } = app.chains;
-  for (const method of ["getBalance", "estimateTransferFee"] as const) {
+  for (const method of ["getBalance", "estimateTransferFee", "getHead"] as const) {
     const real = mock[method].bind(mock) as (...args: unknown[]) => Promise<never>;
     vi.spyOn(mock, method).mockImplementation(async (...args: unknown[]) => {
       const answer = await real(...args);
       if (remove) {
         const { id } = remove;
         remove = null;
+        if (clockSetBack) vi.setSystemTime(Date.now() - 3_600_000);
         await call("DELETE", `/api/wallets/${id}`);
       }
       return answer;
@@ -61,6 +64,7 @@ beforeEach(async () => {
   }
 });
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await server.close();
   app.stop();
@@ -69,15 +73,15 @@ afterEach(async () => {
 
 const generate = (label: string) => call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label });
 
-async function refused(url: string, body: unknown, opts: { gone?: Wallet | undefined; headers?: Record<string, string> } = {}) {
+async function refused(url: string, body: unknown, opts: { gone?: Wallet | undefined; method?: "PUT"; headers?: Record<string, string> } = {}) {
   // Undefined when given: it is gone already.
   const gone = "gone" in opts ? opts.gone : w;
   const headers = opts.headers ?? {};
   remove = gone ?? null;
   const before = queued();
-  const res = await request("POST", url, body, headers);
+  const res = await request(opts.method ?? "POST", url, body, headers);
   if (gone) expect(app.store.getWallet(gone.id)).toBeNull();
-  expect([res.statusCode, res.json()]).toEqual([409, { error: "wallet_removed", message: "This wallet was removed; nothing was queued" }]);
+  expect([res.statusCode, res.json()]).toEqual([409, { error: "wallet_removed", message: "This wallet was removed; nothing was changed" }]);
   expect(queued()).toBe(before);
 }
 
@@ -124,8 +128,17 @@ it("a manual trade paid to it", async () => {
   await refused("/api/trade/execute", body, { gone: savings });
 });
 
+it.each(["/api/withdraw", "/api/trade/execute"])("%s to it, when the clock was set back in between", async (url) => {
+  await bookSavings();
+  clockSetBack = true;
+  const trade = { assetIn: mUSD, assetOut: mBTC, amountIn: amount, delivery: "direct_or_forward" };
+  const body = url === "/api/withdraw" ? { asset: mUSD, amount } : trade;
+  await refused(url, { ...body, walletId: w.id, to: savings.address, confirm: true }, { gone: savings });
+});
+
 describe.each(["a conversion", "a conversion by an API key", "a send by an API key"])("%s paid to it", (what) => {
-  it.each(["while it is checked", "since its preview"])("removed %s", async (when) => {
+  it.each(["while it is checked", "while it is checked, and the clock set back", "since its preview"])("removed %s", async (when) => {
+    clockSetBack = when.endsWith("back");
     await bookSavings();
     const { secret } = await call<z.infer<typeof ApiKeyCreated>>("POST", "/api/api-keys", { name: "agent", scope: "full", password: PASSWORD });
     const headers: Record<string, string> = what === "a conversion" ? {} : { authorization: `Bearer ${secret}` };
@@ -135,23 +148,34 @@ describe.each(["a conversion", "a conversion by an API key", "a send by an API k
       ? await call<SendPreview>("POST", "/api/send/preview", { walletId: w.id, asset: mUSD, amount, to }, headers)
       : await call<ConvertPreview>("POST", "/api/convert/preview", { walletId: w.id, asset: mUSD, to, inputs: [{ asset: mUSD, amount }] }, headers);
     const id = sends ? { idempotencyKey: "intent-abcdefgh" } : { groupId: "group-abcdefgh" };
-    const gone = when === "while it is checked" ? savings : undefined;
+    const gone = when === "since its preview" ? undefined : savings;
     if (!gone) await call("DELETE", `/api/wallets/${savings.id}`);
     await refused(`/api/${sends ? "send" : "convert"}/execute`, { ...plan.confirmation!, ...id, confirm: true, acknowledgeLive: true }, { gone, headers });
   });
 });
 
+async function strategyBody() {
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
+  const allocation = { mode: "basket", basketId: basket.id };
+  return { name: "S", enabled: false, walletId: w.id, percentBps: 10_000, triggerAssets: [mUSD], allocation };
+}
+
+it.each(["POST", "PUT"] as const)("a strategy that sends what it buys to it, %s", async (method) => {
+  await bookSavings();
+  await app.monitor.tick("mock");
+  const body = await strategyBody();
+  const old = method === "PUT" ? await call<{ id: string }>("POST", "/api/strategies", body) : null;
+  // An edit asks the network only about another wallet or chain.
+  const other = await generate("Other");
+  const sends = { ...body, ...(old ? { walletId: other.id } : {}), destination: { mode: "forward", address: savings.address } };
+  if (old) await refused(`/api/strategies/${old.id}`, sends, { gone: savings, method: "PUT" });
+  else await refused("/api/strategies", sends, { gone: savings });
+  expect(app.store.listStrategies().map((s) => s.destination.mode)).toEqual(old ? ["hold"] : []);
+});
+
 it("a close that sends the pot to it: the strategy stays open", async () => {
   await bookSavings();
-  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
-  const s = await call<{ id: string }>("POST", "/api/strategies", {
-    name: "S",
-    enabled: false,
-    walletId: w.id,
-    percentBps: 10_000,
-    triggerAssets: [mUSD],
-    allocation: { mode: "basket", basketId: basket.id },
-  });
+  const s = await call<{ id: string }>("POST", "/api/strategies", await strategyBody());
   app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount, note: null });
   await refused(`/api/strategies/${s.id}/close`, { pot: { action: "send", to: savings.address }, confirm: CLOSE_CONFIRMATION }, { gone: savings });
   expect(app.store.getStrategy(s.id)!.lifecycle).toBe("paused");

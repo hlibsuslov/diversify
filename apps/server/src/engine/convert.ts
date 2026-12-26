@@ -321,6 +321,7 @@ function legOf(store: Store, e: ExecutionRow): ConvertResultLeg {
   // A bought asset that was to be paid to someone else: direct (the swap paid it) or forwarded (bought to the wallet, then sent).
   const forwarded = e.toAddress !== null && e.delivery !== "direct" && e.delivery !== "none";
   if (!forwarded) return { ...base, action, amountIn: e.amountIn, status: "done", received: e.actualOut, error: null };
+  if (e.params.recipientRemoved === true) return failed("Bought, but not sent on: it stays on the wallet. Its recipient was removed.");
   if (!fwd || WAITING.has(fwd.status) || fwd.status === "signed" || fwd.status === "submitted" || fwd.status === "simulated") {
     return { ...base, action, amountIn: e.amountIn, status: "delivering", received: null, error: fwd?.error ?? null };
   }

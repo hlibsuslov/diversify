@@ -1181,19 +1181,23 @@ export class Store {
   assertNotRemoved(...walletIds: string[]): void {
     for (const id of walletIds)
       if (this.db.prepare("SELECT 1 FROM wallets WHERE id = ? AND removed_at IS NOT NULL").get(id))
-        throw new HttpError(409, "wallet_removed", "This wallet was removed; nothing was queued");
+        throw new HttpError(409, "wallet_removed", "This wallet was removed; nothing was changed");
   }
   /**
-   * The same for where it is paid, which the address book may still allow: a wallet of ours removed since the payment was asked for (ISO).
-   * One removed before that is paid on purpose, as an address of the book. Called right before the write, with no wait in between.
+   * Where a payment asked for earlier goes, which the address book may still allow: the wallet of ours there, when it was removed since then
+   * (ISO) and its key with it. One removed before that is paid on purpose, as an address of the book; a watched one had no key here to lose.
    */
+  removedDestination(chain: ChainKey, address: string | null, askedAt: string): string | null {
+    if (address === null) return null;
+    const gone = this.db
+      .prepare("SELECT id, address FROM wallets WHERE chain = ? AND removed_at >= ? AND key_source NOT IN ('watch', 'contract')")
+      .all(chain, askedAt) as { id: string; address: string }[];
+    return gone.find((w) => normalizeAsset(chain, w.address) === normalizeAsset(chain, address))?.id ?? null;
+  }
+  /** Called right before the write, with no wait in between. What one request waits for is checked by the wallet itself (api/funding.ts). */
   assertDestinationKept(chain: ChainKey, address: string | null, askedAt: string): void {
-    if (address === null) return;
-    const gone = this.db.prepare("SELECT id, address FROM wallets WHERE chain = ? AND removed_at >= ?").all(chain, askedAt) as {
-      id: string;
-      address: string;
-    }[];
-    this.assertNotRemoved(...gone.filter((w) => normalizeAsset(chain, w.address) === normalizeAsset(chain, address)).map((w) => w.id));
+    const gone = this.removedDestination(chain, address, askedAt);
+    if (gone) this.assertNotRemoved(gone);
   }
   /** Insert-if-absent; the unique indexes make planning idempotent across restarts and rescans. */
   insertExecution(e: NewExecution): ExecutionRow | null {

@@ -10,7 +10,7 @@ import { assertKeySendLimit, keyOperationId, keySendOf, KeySendLimitError, reque
 import { assertKeyBuyLimit, buyProblem, fundsStrategy, type KeyBuy, type KeyBuyer, KeyBuyLimitError } from "../engine/key-buys.ts";
 import { keyTransaction } from "./key-reach.ts";
 import { HttpError, isOwner, requireSender, type ZodApi } from "./request.ts";
-import { keyBuyUsd, walletTurn } from "./funding.ts";
+import { keyBuyUsd, recipientsNow, walletTurn } from "./funding.ts";
 import { auditKeySend, keyRecipient, keySource, limitAsHttp } from "./routes-send.ts";
 
 /**
@@ -136,10 +136,10 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
     }
 
     // Where it goes, as the server resolves it now. A new address is the owner's call with the master password, like a withdrawal.
-    const d = app.chains.get(w.chain);
+    const assertKept = recipientsNow(app);
     let recipient: ResolvedRecipient;
     try {
-      recipient = resolveRecipient(app.store, w, confirmation.to, (a) => d.isValidAddress(a));
+      recipient = resolveRecipient(app.store, w, confirmation.to, (a) => app.chains.get(w.chain).isValidAddress(a));
     } catch (err) {
       return asHttp(err);
     }
@@ -220,7 +220,7 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
       };
       // The mode the plan was checked in, inside the wallet's turn (it equals the confirmed one), not the one read before it.
       const mode = plan.view.mode;
-      const assertRecipientKept = () => app.store.assertDestinationKept(w.chain, queue.to, previewedAt(bounds.expiresAt));
+      const assertRecipientKept = () => assertKept(queue.to === null ? [] : [queue.to], w.chain, previewedAt(bounds.expiresAt));
       assertRecipientKept();
       if (!sender) return queueConvert(app.store, app.bus, w, queue, mode);
 

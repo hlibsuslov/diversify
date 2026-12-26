@@ -82,12 +82,17 @@ export function unbackedAmount(e: Pick<ExecutionRow, "params">): bigint {
   return typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : 0n;
 }
 
+/** The owner looked at what was given up on and said that none of it can still land (removal.ts, ADR 0029). A proof that it did wins all the same. */
+export const ownerChecked = (e: Pick<ExecutionRow, "params">): boolean => e.params.ownerChecked === true;
+
 /**
  * Pot buys that ended without anybody knowing whether their swap landed, and whose money was not returned: it is not the pot's any
- * more, and not free either (it may be back, or gone). Per wallet, or of every wallet. Not of a removed one: the owner looked at them
- * then, and nothing can come back to a wallet without a key (ADR 0029).
+ * more, and not free either (it may be back, or gone). Per wallet, or of every wallet.
  */
-export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
+export const unsettledBuys = (store: Store, walletId?: string): ExecutionRow[] => unprovenBuys(store, walletId).filter((e) => !ownerChecked(e));
+
+/** The same with those the owner answered for: what the chain itself has not settled. */
+export function unprovenBuys(store: Store, walletId?: string): ExecutionRow[] {
   // +kind: found by status, the few that failed. By kind SQLite would read every buy ever made.
   const rows = store.db
     .prepare(
@@ -97,7 +102,7 @@ export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
     .all(...(walletId ? [walletId] : [])) as { id: string }[];
   return rows
     .map((r) => store.getExecution(r.id)!) // read in the same synchronous call: the row can't be gone
-    .filter((e) => e.params.simulated !== true && spendState(e).kind === "uncertain" && !store.hasReturnedCredit(e.id) && store.getWallet(e.walletId));
+    .filter((e) => e.params.simulated !== true && spendState(e).kind === "uncertain" && !store.hasReturnedCredit(e.id));
 }
 
 export interface Settlement {

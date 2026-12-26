@@ -6,13 +6,16 @@ import { EvmDriver } from "../src/chains/evm/driver.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { leasesOf } from "../src/db/lease-store.ts";
 import type { WalletRow } from "../src/db/store.ts";
+import { BooksWatch } from "../src/engine/books.ts";
 import { walletIsOf } from "../src/engine/key-bounds.ts";
 import { finishClosing } from "../src/engine/lifecycle.ts";
 import { missedDeposits } from "../src/engine/planner.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { addScanGap, scanGaps } from "../src/engine/scan-gaps.ts";
+import { unsettledBuys } from "../src/engine/settlement.ts";
+import { walletClaims } from "../src/engine/wallet-claims.ts";
 import { BSC_TOKEN, ETH_TOKEN, laneWorld, type LaneWorld, usd } from "./lanes/funder-rig.ts";
-import { freeWallets } from "../src/engine/wallet-pool.ts";
+import { freeWallets, isBusy } from "../src/engine/wallet-pool.ts";
 import { depositOf, deriveWallet, makeBasket, makeStrategy, stable } from "./lanes/rig.ts";
 import { PASSWORD } from "./vault/helpers.ts";
 
@@ -144,6 +147,14 @@ function moved(credited = true) {
     store().consumeCredits(["arrived"], `released:${w.strategy.id}`);
   }
   return op;
+}
+/** An Ethereum key added again. The rig's chains read no keys. */
+function importKey(privateKey: string) {
+  const { parseSecret } = EvmDriver.prototype;
+  const get = vi.mocked(w.rig.app.chains.get);
+  const plain = get.getMockImplementation()!;
+  get.mockImplementation((chain) => ({ ...plain(chain), parseSecret }) as ReturnType<typeof plain>);
+  return call<Wallet>("POST", "/api/wallets", { mode: "import", chain: "ethereum", label: "Back", privateKey });
 }
 const balanced = (id = w.strategy.id) => reconcileStrategy(store(), id)?.balanced;
 const ok = async (res: Promise<{ status: number; body: unknown }>) => {
@@ -419,6 +430,31 @@ describe("a wallet can't be removed", () => {
       await ok(remove("strategies", w.strategy.id));
     });
 
+    it("the owner's word stays with the buy: the key imported again brings no claim back, and the chain's proof still wins", async () => {
+      const buy = work("auto_buy", w.eth, { gone: true });
+      ofStrategy(buy, "auto_buy", w.eth);
+      const { privateKey } = (await call<{ privateKey: string }>("POST", `/api/wallets/${w.eth.id}/reveal`, { password: PASSWORD })).body;
+      await close(w.strategy.id);
+      await ok(removeChecked(w.eth.id));
+      await importKey(privateKey);
+      const row = store().getWallet(w.eth.id)!;
+      expect(unsettledBuys(store())).toEqual([]);
+      expect(walletClaims(store(), row.id).get(stable("ethereum", "USDC")) ?? 0n).toBe(0n);
+      // Whoever would invest what arrives there goes by the chain alone.
+      expect(isBusy(store(), row)).toBe(true);
+      await ok(remove("strategies", w.strategy.id));
+      await ok(remove("wallets", w.eth.id));
+
+      await importKey(privateKey);
+      const { app } = w.rig;
+      const get = vi.mocked(app.chains.get);
+      const plain = get.getMockImplementation()!;
+      get.mockImplementation((chain) => ({ ...plain(chain), getTxStatus: async () => ({ state: "confirmed" }) }) as never);
+      const books = new BooksWatch({ store: store(), chains: app.chains, executor: app.executor, bridge: app.bridge, bus: app.bus, vault: app.vault });
+      await books.tick();
+      expect(store().getExecution(buy)).toMatchObject({ status: "submitted", txs: [{ state: "submitted" }] });
+    });
+
     it("erase: what was given up is still no deposit if it lands after all", async () => {
       await close(w.strategy.id);
       const second = await deriveWallet(w.rig, "ethereum", "Second");
@@ -528,12 +564,7 @@ describe("a removed wallet", () => {
     await close(w.strategy.id);
     const before = await statistics();
     await ok(remove("wallets", w.eth.id));
-    // The rig's chains read no keys.
-    const { parseSecret } = EvmDriver.prototype;
-    const get = vi.mocked(w.rig.app.chains.get);
-    const plain = get.getMockImplementation()!;
-    get.mockImplementation((chain) => ({ ...plain(chain), parseSecret }) as ReturnType<typeof plain>);
-    const back = await call<Wallet>("POST", "/api/wallets", { mode: "import", chain: "ethereum", label: "Back", privateKey });
+    const back = await importKey(privateKey);
     expect(back).toMatchObject({ status: 200, body: { id: w.eth.id, address: w.eth.address, label: "Back", hasKey: true, enabled: true } });
     expect(await statistics()).toEqual(before);
     expect((await call<{ privateKey: string }>("POST", `/api/wallets/${w.eth.id}/reveal`, { password: PASSWORD })).body.privateKey).toBe(privateKey);

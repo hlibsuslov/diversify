@@ -7,7 +7,7 @@ import { derivationPath } from "../vault/hd.ts";
 import { walletAad } from "../vault/vault.ts";
 import { getPrimary } from "./primary-wallet.ts";
 import { scanGaps } from "./scan-gaps.ts";
-import { spendState, unsettledBuys } from "./settlement.ts";
+import { spendState, unprovenBuys } from "./settlement.ts";
 import { unresolvedWithdrawals, withdrawReturnKey } from "./withdrawals.ts";
 
 /**
@@ -135,7 +135,7 @@ export function isBusy(store: Store, w: WalletRow): boolean {
   return (
     openOn(store, w.id) !== null ||
     unresolvedWithdrawals(store, w.id).length > 0 ||
-    unsettledBuys(store, w.id).length > 0 ||
+    unprovenBuys(store, w.id).length > 0 ||
     unprovenOn(store, w.id).length > 0 ||
     // Money or blocks of the wallet that no record explains: whose it is gets settled before someone else has the address.
     scanGaps(store).some((g) => g.walletId === w.id) ||

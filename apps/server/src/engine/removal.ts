@@ -5,7 +5,7 @@ import { HttpError } from "../lib/http-error.ts";
 import { unsettledOf } from "./lifecycle.ts";
 import { reconcileStrategy } from "./reconcile.ts";
 import { dropScanGaps } from "./scan-gaps.ts";
-import { unknownTxs, unsettledBuys } from "./settlement.ts";
+import { ownerChecked, unknownTxs, unsettledBuys } from "./settlement.ts";
 import { incoming, isPrimary, openOn, sendersTo, unprovenOn } from "./wallet-pool.ts";
 import { isTakeSettled, unresolvedWithdrawals } from "./withdrawals.ts";
 
@@ -97,7 +97,7 @@ function unprovenTxs(store: Store, w: WalletRow): UnprovenTx[] {
   const ids = new Set([...own, ...(w.secret === null ? [] : incoming(store, w).unproven)]);
   return [...ids]
     .map((id) => store.getExecution(id)!) // read in the same synchronous call
-    .filter((e) => !store.hasReturnedCredit(e.id) && !isTakeSettled(store, e))
+    .filter((e) => !ownerChecked(e) && !store.hasReturnedCredit(e.id) && !isTakeSettled(store, e))
     .flatMap((e) => unknownTxs(e).map((t) => ({ executionId: e.id, chain: e.chain, hash: t.signed.hash })));
 }
 
@@ -126,6 +126,9 @@ export function removeWallet(store: Store, w: WalletRow, checked = false): { era
           })),
         },
       );
+    // Kept with the wallet's own ones, or its key imported again would bring the doubt back. Another wallet's buy is still its pot's to settle.
+    for (const { executionId } of unproven)
+      store.db.prepare("UPDATE executions SET params = json_set(params, '$.ownerChecked', json('true')) WHERE id = ? AND wallet_id = ?").run(executionId, w.id);
     store.removeWallet(w.id);
     dropScanGaps(store, w.id);
     if (erased) eraseWallet(store, w.id);
@@ -147,8 +150,8 @@ export function removeStrategy(store: Store, s: StrategyRow): { erased: boolean 
         "Close it (close_strategy): its pot is released or transferred, and it is archived. Then delete it.",
       );
     const books = reconcileStrategy(store, s.id);
-    // On a wallet that is gone nothing can come back to its pot, and the owner looked at it when they removed the wallet.
-    const uncertain = books?.uncertain.filter((u) => store.getWallet(store.getExecution(u.executionId)!.walletId) !== null);
+    // The owner looked at some when they removed the wallet: nothing of those comes back to the pot.
+    const uncertain = books?.uncertain.filter((u) => !ownerChecked(store.getExecution(u.executionId)!));
     if (uncertain?.length || books?.orphans.length)
       throw refused(
         "strategy_unsettled",
