@@ -6,7 +6,7 @@
 - Scope: `apps/server/src/engine/liquidity-watch.ts`, `liquidity-budget.ts`, `tradability.ts` (`stopAfterNoFill`),
   `engine/placement.ts`, `chains/solana/jupiter.ts` (pace), `packages/shared/src/liquidity.ts`, the panel's liquidity chip
 - Decided by the owner (delegated), 2026-12-19
-- Clarified 2026-12-21 (points marked so): how the decision is carried out, not the decision
+- Clarified 2026-12-21 and 2026-12-26 (points marked so): how the decision is carried out, not the decision
 
 ## Context
 
@@ -33,6 +33,8 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    *2026-12-21:* tokens cooling down keep at most half of the queue (the ones whose cooldown ends soonest go), and a token about to
    be bought always gets a place: a cooling token, else the last least urgent one, gives way, never the one being measured. A
    basket's token takes the place of a look in a full queue, never of another basket's.
+   *2026-12-26:* a list is not a look. Neither the token list nor a page of the asset catalog queues anything (a catalog page queued five,
+   and an open list asked again every 30 s, which swept it). A person checks one token by asking about it, outside the queue: point 8.
 2. **Budget per provider.** The measurer uses at most 30% of keyless Jupiter (9 requests a minute; 0.5 requests a second is the
    limit, shared/buy-timing.ts) and 4,000 a day. With `DIVERSIFY_JUPITER_API_KEY` set (free tier: 1 request a second) that is 18 a
    minute and 12,000 a day. Uniswap's Trading API and KyberSwap together get 20 a minute and 5,000 a day. The cost of a
@@ -71,6 +73,19 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
    the token's place in the queue. With no profile, pools are shown as "not a quote" and get no grade. Basket advice keeps reading
    the last profile.
 
+8. *2026-12-26:* **A person's check of one token is answered now.** `POST /api/tokens/:chain/:address/check`
+   (`engine/availability-checks.ts`), started by a press in the token list or in the token's details, never by pointing at it.
+   - *Quick*: one usual buy ($5, or the smallest order of the token's own venue) and the way back, with other venues asked only where the pinned
+     route has none or the token's own venue fills it. 2 requests for a coin or a stock, at most 4 for Ondo on Solana: about 1 s, 2.5 s at the
+     slowest pace. *Full*: the ladder, each size shown as it is answered.
+   - It never quotes while a buy is due, and Jupiter's pacer puts it after what a buy asks and before background work (RPC priority 2). It
+     spends the budget of point 2 as a look does, up to 60% of the day, but may run up to 10 minutes ahead of the pace: a person waits for it,
+     and the background behind it waits the longer. When it can't start within 2 minutes it ends and says why.
+   - Everyone who asks about a token shares its check, an answer less than 5 minutes old is given again, and at most 20 checks wait.
+   - A quick check is stored beside the measurement (`quick`), and only the availability shown in lists reads it. Placement, the ADR 0004 cap,
+     the liquidity profile and this queue read the measured sizes alone. An assessment of named sizes (`get_tradability`) is merged into the
+     measurement as in point 3; it used to replace it. A check the venue didn't answer changes nothing.
+
 ## What does not change
 
 - Placement rule 4: liquidity is proven by an executable quote at the buy's size. Pool size never grades.
@@ -80,7 +95,7 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
 ## Consequences
 
 - A basket edit costs at most 10 measurements, spread over minutes rather than burst. A 10-token Solana basket keyless takes
-  about 25 minutes to measure in full (25 to 55 requests each at 9 a minute). The rows show their last profile meanwhile.
+  about 25 minutes to measure in full (25 to 55 requests each at 9 a minute; *2026-12-26:* 15 to 30 since the order venue is no longer asked twice). The rows show their last profile meanwhile.
 - A profile can be partial: some sizes may read "not measured" while the rest are graded. The grade is taken at the buy's size
   only, as before.
 - The budget is an estimate, not a count of requests. If a provider starts answering 429, the queue's backoff still applies.
