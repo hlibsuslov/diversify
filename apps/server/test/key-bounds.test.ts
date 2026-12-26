@@ -659,6 +659,28 @@ describe("setting the bounds", () => {
     expect((await ok(call<Whoami>("GET", "/api/whoami", undefined, key))).bounds!.strategies).toEqual([]);
     outOfBounds(await call("PATCH", `/api/strategies/${mine.id}`, { enabled: false }, key));
   });
+
+  it("an edit keeps the deleted strategies it can't show: the wallet they had stays the key's, and no other id gets in", async () => {
+    const former = await ok(strategy("Former", await basket("Former", key), undefined, key));
+    const itsWallet = (await ok(call<Wallet[]>("GET", "/api/wallets"))).find((x) => x.id === former.walletId)!;
+    app.chains.mock.injectDeposit(itsWallet.address, NATIVE, E18);
+    app.chains.mock.injectDeposit(itsWallet.address, mUSD, 100_000_000n);
+    pot(former, itsWallet, 1);
+    await ok(call("POST", `/api/strategies/${former.id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION }));
+    await ok(call("DELETE", `/api/strategies/${former.id}`));
+    // As the panel sends it: the strategies it was shown. No widening, so no password.
+    const edited = await ok(patchKey(key, { strategies: [mine.id] }));
+    expect(edited.bounds.strategies).toEqual([mine.id]);
+    expect(boundsOf(key).strategies).toEqual([mine.id, former.id]);
+    await ok(trade(itsWallet, 1));
+    // Named by a caller, a deleted strategy is no strategy, on this key or on another.
+    for (const headers of [key, await addKey("admin", { strategies: [mine.id] })])
+      expect(await patchKey(headers, { strategies: [mine.id, former.id] })).toMatchObject({ status: 400, body: { error: "unknown_strategy" } });
+    // For all strategies there is nothing to keep, and a list made after that starts without it.
+    await ok(patchKey(key, { strategies: null }, PASSWORD));
+    await ok(patchKey(key, { strategies: [mine.id] }));
+    expect(boundsOf(key).strategies).toEqual([mine.id]);
+  });
 });
 
 /** Its strategy is off at half of the deposits, on a wallet the owner gave another agent's strategy too, and money came meanwhile. */

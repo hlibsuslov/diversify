@@ -49,7 +49,10 @@ function checkedBounds(app: App, change: KeyBoundsInput, before: KeyBounds = NO_
   if (unknown !== undefined) throw new HttpError(400, "unknown_strategy", "One of these strategies doesn't exist (any more)");
   if (change.expiresAt && Date.parse(change.expiresAt) <= Date.now())
     throw new HttpError(400, "bad_expiry", "The key would expire in the past", "Pick a later time, or revoke the key.");
-  return withBounds(before, change);
+  // A deleted strategy is not shown, so an edit can't name it. The key keeps it: a wallet is the key's only while every strategy that ever
+  // had it is (walletIsOf), and one edit of something else would take the wallet from it for good.
+  const deleted = (before.strategies ?? []).filter((id) => app.store.getStrategy(id) === null);
+  return withBounds(before, change.strategies ? { ...change, strategies: [...change.strategies, ...deleted] } : change);
 }
 
 const REMOTE_NEEDS = {
