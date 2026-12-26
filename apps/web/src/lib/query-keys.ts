@@ -44,6 +44,8 @@ export const qk = {
   eventsAll: ["events"] as const,
   apiKeys: ["api-keys"] as const,
   publicDoor: ["public-door"] as const,
+  connectInfo: ["connect-info"] as const,
+  deviceWaiting: ["device-waiting"] as const,
   addressBook: ["address-book"] as const,
   bridges: ["bridges"] as const,
   /** Under `bridges`: whatever changes a transfer changes what the caps have left. */
