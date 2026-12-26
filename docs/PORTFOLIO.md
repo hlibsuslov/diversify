@@ -39,6 +39,8 @@ the period did to each asset, strategy, kind or chain. Their gains add up to the
 - **Asset**: the catalog's grouping (every issuer and chain of a share; a coin by its CoinGecko id). A chain's coin and its wrapped token
   are one. The stablecoin share of a strategy is one row at $1.
 - **Real and test trades** are never summed. The page opens on the real ones when there are any.
+- **What is deleted still counts**: a removed strategy stays in the filter, marked as deleted, and a removed wallet's purchases stay in every
+  total. Only an owner who set history to be erased loses them ([ADR 0029](adr/0029-removing-keeps-history.md)).
 - **Network fees** are shown beside profit and are not taken off it.
 
 Every profit the engine gives uses this model: the page, the Telegram card, `GET /api/analytics` (`range=all` has the page's own totals; a
