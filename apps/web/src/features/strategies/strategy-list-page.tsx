@@ -34,6 +34,14 @@ import { FundDialog } from "./fund-dialog";
 /** Up to this many strategies the page shows the large cards. */
 const LARGE_MAX = 4;
 
+/** A short list keeps its cards in reading width; a long one fills the screen with as many columns as fit. */
+function columns(count: number): string {
+  if (count > LARGE_MAX) return "md:grid-cols-2 2xl:grid-cols-3 min-[112.5rem]:grid-cols-[repeat(auto-fill,minmax(28rem,1fr))]";
+  if (count === 1) return "min-[112.5rem]:max-w-[70rem]";
+  if (count === 3) return "lg:grid-cols-2 xl:grid-cols-3";
+  return count === 4 ? "lg:grid-cols-2 min-[150rem]:grid-cols-4" : "lg:grid-cols-2 min-[150rem]:max-w-[150rem]";
+}
+
 export default function StrategyListPage() {
   const t = useT();
   const rich = useRich();
@@ -188,21 +196,7 @@ export default function StrategyListPage() {
           }
         />
       ) : (
-        <div
-          className={cn(
-            "grid gap-4",
-            // A short list keeps its cards in reading width; a long one fills the screen with as many columns as fit.
-            large
-              ? list.length === 1
-                ? "min-[112.5rem]:max-w-[70rem]"
-                : list.length === 3
-                  ? "lg:grid-cols-2 xl:grid-cols-3"
-                  : list.length === 4
-                    ? "lg:grid-cols-2 min-[150rem]:grid-cols-4"
-                    : "lg:grid-cols-2 min-[150rem]:max-w-[150rem]"
-              : "md:grid-cols-2 2xl:grid-cols-3 min-[112.5rem]:grid-cols-[repeat(auto-fill,minmax(28rem,1fr))]",
-          )}
-        >
+        <div className={cn("grid gap-4", columns(list.length))}>
           {list.map((s) => (
             <StrategyCard
               key={s.id}

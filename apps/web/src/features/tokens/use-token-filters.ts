@@ -99,11 +99,40 @@ export function readFilters(params: URLSearchParams, remembered = DEFAULT_PAGE_S
   };
 }
 
+/** Page and page size: in the URL like the filters, with the size chosen last kept for the next visit. */
+function usePaging(setParams: ReturnType<typeof useSearchParams>[1]) {
+  const [remembered, setRemembered] = useState(rememberedPageSize);
+
+  /**
+   * Turns to a page. Turning is a step in the history, so Back returns to the page before; a correction (a page past the
+   * end) replaces the address instead.
+   */
+  const setPage = useCallback(
+    (page: number, { replace = false }: { replace?: boolean } = {}) => {
+      const prev = currentParams();
+      setParams(withPage(prev, page, pageSizeOf(prev, remembered)), { replace });
+    },
+    [setParams, remembered],
+  );
+
+  /** Another page size, on the page that holds `keepRow` (0-based across all results). Remembered for the next visit. */
+  const setPageSize = useCallback(
+    (size: number, keepRow: number) => {
+      rememberPageSize(size);
+      setRemembered(size);
+      setParams(withPage(currentParams(), Math.floor(keepRow / size), size), { replace: true });
+    },
+    [setParams],
+  );
+
+  return { remembered, setPage, setPageSize };
+}
+
 /** Filter state lives in the URL, so views are shareable and the back button works. */
 export function useTokenFilters() {
   const [params, setParams] = useSearchParams();
 
-  const [remembered, setRemembered] = useState(rememberedPageSize);
+  const { remembered, setPage, setPageSize } = usePaging(setParams);
   const filters = useMemo(() => readFilters(params, remembered), [params, remembered]);
 
   const update = useCallback(
@@ -140,28 +169,6 @@ export function useTokenFilters() {
       // Other conditions make another list: back to its first page.
       next.delete("page");
       setParams(next, { replace: true });
-    },
-    [setParams],
-  );
-
-  /**
-   * Turns to a page. Turning is a step in the history, so Back returns to the page before; a correction (a page past the
-   * end) replaces the address instead.
-   */
-  const setPage = useCallback(
-    (page: number, { replace = false }: { replace?: boolean } = {}) => {
-      const prev = currentParams();
-      setParams(withPage(prev, page, pageSizeOf(prev, remembered)), { replace });
-    },
-    [setParams, remembered],
-  );
-
-  /** Another page size, on the page that holds `keepRow` (0-based across all results). Remembered for the next visit. */
-  const setPageSize = useCallback(
-    (size: number, keepRow: number) => {
-      rememberPageSize(size);
-      setRemembered(size);
-      setParams(withPage(currentParams(), Math.floor(keepRow / size), size), { replace: true });
     },
     [setParams],
   );

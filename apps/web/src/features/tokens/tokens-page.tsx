@@ -29,6 +29,10 @@ function parseSelected(value: string | null): { chain: ChainKey; address: string
   return i > 0 ? { chain: value.slice(0, i) as ChainKey, address: value.slice(i + 1) } : null;
 }
 
+const lastPageOf = (total: number, size: number) => Math.max(0, Math.ceil(total / size) - 1);
+/** How many rows the page from `offset` holds. */
+const rowsOn = (offset: number, size: number, total: number) => Math.max(0, Math.min(size, total - offset));
+
 export default function TokensPage() {
   const t = useT();
   const { filters, query, update, setPage, setPageSize, toggleSort, clear, restore, activeCount, panelCount, params, setParams } = useTokenFilters();
@@ -45,7 +49,7 @@ export default function TokensPage() {
   }, [tokens.data, filters.tag]);
 
   // An old link or a narrower set can point past the last page: go to the last page that has rows instead of an empty one.
-  const lastPage = tokens.data ? Math.max(0, Math.ceil(tokens.data.total / filters.pageSize) - 1) : 0;
+  const lastPage = lastPageOf(tokens.data?.total ?? 0, filters.pageSize);
   const pastEnd = Boolean(tokens.data) && !tokens.isPlaceholderData && filters.page > lastPage;
   useEffect(() => {
     if (pastEnd) setPage(lastPage, { replace: true });
@@ -73,7 +77,7 @@ export default function TokensPage() {
   // The kept rows call through this, so a click acts on the current address, not the one they were drawn at.
   const handlers = useRef({ toggleSort, open });
   handlers.current = { toggleSort, open };
-  const selectedKey = selected ? `${selected.chain}:${selected.address}` : null;
+  const selectedKey = params.get("token");
   const table = useMemo(
     () =>
       tokens.data && (
@@ -184,7 +188,7 @@ export default function TokensPage() {
             offset={offset}
             limit={filters.pageSize}
             // While the next rows are on the way the old ones are still listed: count what the new page will hold.
-            count={tokens.isPlaceholderData ? Math.max(0, Math.min(filters.pageSize, tokens.data.total - offset)) : tokens.data.items.length}
+            count={tokens.isPlaceholderData ? rowsOn(offset, filters.pageSize, tokens.data.total) : tokens.data.items.length}
             total={tokens.data.total}
             onChange={(next) => setPage(next / filters.pageSize)}
             limits={PAGE_SIZES}

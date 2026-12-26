@@ -362,3 +362,25 @@ it("a share's last price of the week is not an old one on Sunday", async () => {
     vi.useRealTimers();
   }
 });
+
+it("analytics' days count what confirmed, what failed and every fee paid, real trades unless asked", async () => {
+  configured();
+  const day = (daysAgo: number) => at(daysAgo).slice(0, 10);
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  buy({ kind: "manual_buy", strategy: null, out: WSOL, amount: "50000000", usd: 7 });
+  // A conversion's money counts when the stock is bought with it; its fee was paid here.
+  buy({ out: SOL_USDC, amount: "1000000", usd: 5, params: { convertFor: "x" } });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed" });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "skipped" });
+  buy({ kind: "withdraw", out: WSOL, amount: "0", usd: 100 });
+  buy({ out: WSOL, amount: "50000000", usd: 4, daysAgo: 1 });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50, daysAgo: 1 });
+  const real = await get<Analytics>("/api/analytics?range=30d&includePaper=false");
+  expect(real.daily).toEqual([
+    { day: day(3), buys: 2, volumeUsd: 17, feesUsd: expect.closeTo(0.1), failed: 1 },
+    { day: day(1), buys: 1, volumeUsd: 4, feesUsd: 0.02, failed: 0 },
+  ]);
+  expect(real.totals.successRate).toBe(0.75);
+  const all = await get<Analytics>("/api/analytics?range=30d&includePaper=true");
+  expect(all.daily[1]).toEqual({ day: day(1), buys: 2, volumeUsd: 54, feesUsd: 0.04, failed: 0 });
+});

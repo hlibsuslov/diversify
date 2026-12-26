@@ -1,5 +1,5 @@
 {
- "version": 33,
+ "version": 34,
  "schema": [
   {
    "type": "index",
@@ -118,6 +118,11 @@
   },
   {
    "type": "index",
+   "name": "executions_bought",
+   "sql": "CREATE INDEX executions_bought ON executions (created_at, next_attempt_at, mode, kind, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, json_extract(params, '$.cash'), json_extract(params, '$.convertFor'), status) WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')"
+  },
+  {
+   "type": "index",
    "name": "executions_cash",
    "sql": "CREATE INDEX executions_cash ON executions (strategy_id) WHERE kind = 'auto_buy' AND status = 'confirmed' AND json_extract(params, '$.cash') = 1"
   },
@@ -165,6 +170,11 @@
    "type": "index",
    "name": "executions_unbatched",
    "sql": "CREATE INDEX executions_unbatched ON executions (created_at DESC) WHERE batch_id IS NULL"
+  },
+  {
+   "type": "index",
+   "name": "executions_wallet",
+   "sql": "CREATE INDEX executions_wallet ON executions (wallet_id, created_at DESC, asset_out) WHERE created_at > ''"
   },
   {
    "type": "index",

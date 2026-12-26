@@ -660,6 +660,15 @@ const MIGRATIONS: string[] = [
   ) WITHOUT ROWID;
   ALTER TABLE bridge_ops ADD COLUMN arrival_erased INTEGER NOT NULL DEFAULT 0;
   `,
+  // v34: the confirmed buys as the portfolio reads them (store.ts CONFIRMED_BUYS). Written once per buy, when it is confirmed. By date first,
+  // for the analytics' ranges; status is constant here, but without it SQLite doesn't count the index as covering.
+  // executions_wallet: a wallet's trades (store.ts OF_WALLET). Its condition is always true: only a query that repeats it can use the index.
+  `
+  CREATE INDEX IF NOT EXISTS executions_bought ON executions (created_at, next_attempt_at, mode, kind, strategy_id, wallet_id, chain, asset_in, asset_out,
+    amount_in, actual_out, usd_value, fee_usd, json_extract(params, '$.cash'), json_extract(params, '$.convertFor'), status)
+    WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy');
+  CREATE INDEX IF NOT EXISTS executions_wallet ON executions (wallet_id, created_at DESC, asset_out) WHERE created_at > '';
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */

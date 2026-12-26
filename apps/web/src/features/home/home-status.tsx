@@ -41,6 +41,10 @@ function Figure({ label, value, glyph, hint, loading }: { label: string; value: 
   );
 }
 
+/** A very wide card sets the figures beside the total instead of under it. */
+const cardClass = (figures: boolean) =>
+  cn("flex flex-col gap-5 p-5 md:p-6", figures && "@[110rem]:grid @[110rem]:grid-cols-2 @[110rem]:items-end @[110rem]:gap-x-16");
+
 /**
  * The top of Home: one figure first — everything bought, the money that reached its destination or stays in the
  * strategy wallets — with its last 30 days as a line beside it; then four quiet figures (success rate, fee per buy,
@@ -94,8 +98,7 @@ export function HomeStatus({ overview }: { overview: Overview }) {
 
   return (
     <div className="@container min-w-0">
-      {/* A very wide card sets the figures beside the total instead of under it. */}
-      <Surface className={cn("flex flex-col gap-5 p-5 md:p-6", !nothingYet && "@[110rem]:grid @[110rem]:grid-cols-2 @[110rem]:items-end @[110rem]:gap-x-16")}>
+      <Surface className={cardClass(!nothingYet)}>
         <h2 className="sr-only">{t("home.widget.status.name")}</h2>
 
         {/* The hero: the total, and its last 30 days as a line. */}

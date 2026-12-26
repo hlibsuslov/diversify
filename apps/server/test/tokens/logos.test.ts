@@ -121,7 +121,7 @@ describe("migration v15", () => {
 
       const upgraded = openDb(path);
       const store = new Store(upgraded);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
       expect(store.tokenLogos("solana", TSLAX_SOL)).toEqual([{ source: "jupiter", url: "https://cdn.test/jupiter.png" }]);
       expect(store.tokenLogos("ethereum", USDC)).toEqual([{ source: "uniswap", url: "https://cdn.test/usdc.png" }]);
       expect(store.tokenLogos("ethereum", FAKE_USDC)).toEqual([]);

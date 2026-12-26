@@ -91,7 +91,7 @@ describe("from schema v27", () => {
     const kept = (table: string) => rows(table).map((r) => ({ ...r, removed_at: null })); // v33: nothing is removed yet
     const before = [kept("wallets"), kept("strategies"), rows("strategy_lanes"), rows("cursors")];
     reopen();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 33 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
     expect([rows("wallets"), rows("strategies"), rows("strategy_lanes"), rows("cursors")]).toEqual(before);
     expect(open_()).toEqual([
       ["lanes", "bsc-2", 0],
