@@ -2619,6 +2619,8 @@ export const en = {
       deleteUsed: "Used by {names}. Close the strategy first.",
       deleteReceives: "Purchases are sent here by {names}. Choose another destination there first.",
       deletePrimary: "This is your primary wallet on {chain}. Choose another primary wallet first.",
+      deleteUnproven: "These transactions were given up, but could still land. Check each one:",
+      deleteChecked: "I checked them: nothing is on its way.",
       deleteConfirm: "Delete wallet",
       deleted: 'Wallet "{label}" deleted',
       ack: "I have a backup (recovery phrase or key) or the wallet is empty.",

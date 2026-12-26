@@ -104,6 +104,7 @@ import {
   isUsMarketOpen,
   type PlacementContext,
   previewLanes,
+  explorerUrl,
   type ErrorAbout,
   subBasket,
   type TokenPricing,
@@ -817,6 +818,25 @@ function deriveMockWallet(body: Json): Wallet {
   return w;
 }
 route("PATCH", "/wallets/:id", ({ params, body }) => Object.assign(find(db.wallets, params.id, "Wallet"), body));
+// ?mock=unproven: a transfer from "Spare address" and one to it were given up on, and nothing proves that they never landed.
+if (flags.has("unproven")) {
+  const spare = db.wallets.find((w) => w.id === "w_eth_spare")!;
+  const given = {
+    chain: spare.chain,
+    kind: "withdraw",
+    status: "failed",
+    mode: "live",
+    fundsStatus: "UNVERIFIED",
+    assetIn: NATIVE,
+    amountIn: "1000000",
+  } as const;
+  const error = "Transaction looks expired, but no node can prove that it never landed";
+  for (const over of [
+    { walletId: spare.id, toAddress: `0x${seed.hex(40)}` },
+    { walletId: "w_eth1", toAddress: spare.address },
+  ])
+    newExecution({ ...given, ...over, error, txHash: `0x${seed.hex(64)}` });
+}
 /** Its key would be gone when the money arrives (engine/removal.ts). */
 function assertNothingSentTo(wallet: Wallet): void {
   const here = (address: string | null) => address?.toLowerCase() === wallet.address.toLowerCase();
@@ -830,11 +850,19 @@ function assertNothingSentTo(wallet: Wallet): void {
   if (db.executions.some((e) => e.chain === wallet.chain && here(e.toAddress) && ["pending", "held", "submitted"].includes(e.status)))
     throw new MockHttpError(409, "wallet_expects_money", "A transfer to this wallet has not landed yet");
 }
-route("DELETE", "/wallets/:id", ({ params }) => {
+route("DELETE", "/wallets/:id", ({ params, body }) => {
   const wallet = find(db.wallets, params.id, "Wallet");
   const users = walletUse(wallet).strategies;
   if (users.length > 0) throw new MockHttpError(409, "wallet_used", `This wallet is used by: ${users.map((s) => s.name).join(", ")}`, { strategies: users });
   if (wallet.hasKey) assertNothingSentTo(wallet);
+  // What the server can't settle itself: given up on, and nothing proves that it never landed.
+  const unproven = db.executions.filter(
+    (e) => e.fundsStatus === "UNVERIFIED" && e.status === "failed" && (e.walletId === wallet.id || e.toAddress?.toLowerCase() === wallet.address.toLowerCase()),
+  );
+  if (unproven.length > 0 && body?.transactionsChecked !== true)
+    throw new MockHttpError(409, "wallet_unproven", "Transactions from or to this wallet were given up, and nothing proves that they never landed", {
+      transactions: unproven.map((e) => ({ chain: e.chain, hash: e.txHash!, url: explorerUrl(e.chain, "tx", e.txHash!) })),
+    });
   db.wallets = db.wallets.filter((w) => w.id !== wallet.id);
   if (keepsHistory()) removed.wallets.push(wallet);
   return { ok: true };
