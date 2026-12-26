@@ -20,6 +20,15 @@ export function assertSameMode(app: App, mode: "paper" | "live"): void {
     throw new HttpError(409, "mode_changed", `Trading mode changed to ${now} while this was checked; nothing was queued`, "Check it and confirm again.");
 }
 
+/** What a payment starts from, read before its first await: the trading mode, and when it was asked for. */
+export const askedNow = (app: App) => ({ mode: app.store.getSettings().tradingMode, at: new Date().toISOString() });
+
+/** Right before it queues, both still hold: the mode, and the wallet it is paid to if that is one of ours (removed meanwhile, its key is gone). */
+export function assertAsAsked(app: App, asked: ReturnType<typeof askedNow>, chain: ChainKey, to: string | null): void {
+  assertSameMode(app, asked.mode);
+  app.store.assertDestinationKept(chain, to, asked.at);
+}
+
 /** Who the limit for buying by API keys counts a request for; null for the owner, whose buys don't count (ADR 0009). */
 export function keyBuyer(app: App, req: FastifyRequest): KeyBuyer | null {
   return req.principal?.kind === "apikey" ? { keyId: req.principal.keyId ?? "unknown", mode: modeOf(app) } : null;

@@ -28,6 +28,8 @@ import { queueWithdrawal } from "./withdrawals.ts";
 export const CONVERT_MAX_PREMIUM_PCT = 2;
 /** How long a preview's confirmation holds: quotes move, so it is short. */
 export const CONVERT_PLAN_TTL_MS = 5 * 60_000;
+/** When the plan with this expiry was previewed (ISO): what it says holds from then on. */
+export const previewedAt = (expiresAt: string): string => new Date(Date.parse(expiresAt) - CONVERT_PLAN_TTL_MS).toISOString();
 /** The network fees of the operation may come out this much over the preview's estimate before it needs a new confirmation. */
 export const CONVERT_FEE_HEADROOM = 1.25;
 

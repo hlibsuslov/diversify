@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
-import { assertSameMode, keyBuyer } from "./funding.ts";
+import { askedNow, assertAsAsked, keyBuyer } from "./funding.ts";
 import { assertKeyReach } from "./key-reach.ts";
 import { assertNotLookalike, HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { getPrimary, isBlockedAddress } from "../engine/primary-wallet.ts";
@@ -68,7 +68,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       }
       const s = strategyOr404(req.params.id);
       const pot = req.body.pot;
-      const mode = app.store.getSettings().tradingMode;
+      const asked = askedNow(app);
       try {
         assertLaneClose(app.store, s, pot);
       } catch (err) {
@@ -133,7 +133,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       // fees must come out of the coin that is free before anything closes, never out of other strategies' money.
       const closeAndSend = async () => {
         const fees = to ? await requireCloseFees(app, s, to) : null;
-        if (to || conversion) assertSameMode(app, mode);
+        if (to || conversion) assertAsAsked(app, asked, s.chain, to ?? conversion!.recipient.address);
         const result = (() => {
           try {
             return closeStrategy(app.store, s, pot, { keepUnsigned: pot.action === "final_investment" });
@@ -158,7 +158,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
                 groupId,
                 idempotencyKey: `${groupId}:${asset}`,
                 note: `closing strategy '${s.name}'`,
-                mode,
+                mode: asked.mode,
                 feeReserve: fees?.get(asset),
               }).id,
             );
@@ -193,7 +193,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
               maxImpactBps: 500,
               maxFeePct: 2,
             },
-            mode,
+            asked.mode,
           );
           converted = { groupId, executionIds: queued.executions.map((e) => e.id) };
           void app.executor.tick();

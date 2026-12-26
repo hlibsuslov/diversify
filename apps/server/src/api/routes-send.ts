@@ -17,6 +17,7 @@ import {
   CONVERT_PLAN_TTL_MS,
   groupExecutions,
   planHolds,
+  previewedAt,
   resolveRecipient,
   signPlan,
   type ResolvedRecipient,
@@ -291,6 +292,7 @@ export function registerSendRoutes(r: ZodApi, app: App): void {
         return keyTransaction(app, req, () => {
           const raced = existing();
           if (raced) return { id: raced.id, repeated: true };
+          app.store.assertDestinationKept(w.chain, now.to.address, previewedAt(plan.expiresAt));
           assertKeySendLimit(app.store, keyId, plan.mode, usd);
           // It becomes a strategy's deposit: a funding, so it counts toward the limit for buying as well.
           const funds = fundsStrategy(app.store, keyId, w.chain, now.to.address, now.asset, BigInt(plan.amount));

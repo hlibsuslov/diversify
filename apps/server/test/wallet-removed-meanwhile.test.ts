@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type ApiKeyCreated, type ConvertPreview, NATIVE, type SendPreview, type Wallet } from "@diversify/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type ApiKeyCreated, CLOSE_CONFIRMATION, type ConvertPreview, NATIVE, type SendPreview, type Wallet } from "@diversify/shared";
 import type { z } from "zod";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
@@ -69,11 +69,14 @@ afterEach(async () => {
 
 const generate = (label: string) => call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label });
 
-async function refused(url: string, body: unknown, { gone = w, headers = {} }: { gone?: Wallet; headers?: Record<string, string> } = {}) {
-  remove = gone;
+async function refused(url: string, body: unknown, opts: { gone?: Wallet | undefined; headers?: Record<string, string> } = {}) {
+  // Undefined when given: it is gone already.
+  const gone = "gone" in opts ? opts.gone : w;
+  const headers = opts.headers ?? {};
+  remove = gone ?? null;
   const before = queued();
   const res = await request("POST", url, body, headers);
-  expect(app.store.getWallet(gone.id)).toBeNull();
+  if (gone) expect(app.store.getWallet(gone.id)).toBeNull();
   expect([res.statusCode, res.json()]).toEqual([409, { error: "wallet_removed", message: "This wallet was removed; nothing was queued" }]);
   expect(queued()).toBe(before);
 }
@@ -97,12 +100,70 @@ it("a send by an API key", async () => {
 });
 
 it.each(["from", "to"] as const)("an approved transfer, when the wallet it goes %s is removed: it stays pending", async (end) => {
-  // In the address book too: then nothing later would stop a transfer to the address whose key is gone.
-  await call("POST", "/api/address-book", { chain: "mock", address: savings.address, label: "Savings", password: PASSWORD });
+  await bookSavings();
   const assets = [{ asset: mUSD, amount }];
   const { id } = await call<{ id: string }>("POST", "/api/transfer-requests", { fromWalletId: w.id, toWalletId: savings.id, assets });
   await refused(`/api/transfer-requests/${id}/approve`, { confirm: true }, { gone: end === "from" ? w : savings });
   expect(await call("GET", `/api/transfer-requests/${id}`)).toMatchObject({ status: "pending" });
+});
+
+/** In the address book too: then nothing later would stop a transfer to the address whose key is gone. */
+const bookSavings = () => call("POST", "/api/address-book", { chain: "mock", address: savings.address, label: "Savings", password: PASSWORD });
+
+it("a withdrawal to it", async () => {
+  await bookSavings();
+  const body = { walletId: w.id, asset: mUSD, amount, to: savings.address, confirm: true };
+  await refused("/api/withdraw", body, { gone: savings });
+  // Asked for afterwards, it is a payment to an address of the book like any other.
+  await call("POST", "/api/withdraw", body);
+});
+
+it("a manual trade paid to it", async () => {
+  await bookSavings();
+  const body = { walletId: w.id, assetIn: mUSD, assetOut: mBTC, amountIn: amount, to: savings.address, delivery: "direct_or_forward", confirm: true };
+  await refused("/api/trade/execute", body, { gone: savings });
+});
+
+describe.each(["a conversion", "a conversion by an API key", "a send by an API key"])("%s paid to it", (what) => {
+  it.each(["while it is checked", "since its preview"])("removed %s", async (when) => {
+    await bookSavings();
+    const { secret } = await call<z.infer<typeof ApiKeyCreated>>("POST", "/api/api-keys", { name: "agent", scope: "full", password: PASSWORD });
+    const headers: Record<string, string> = what === "a conversion" ? {} : { authorization: `Bearer ${secret}` };
+    const to = { kind: "address", address: savings.address };
+    const sends = what === "a send by an API key";
+    const plan = sends
+      ? await call<SendPreview>("POST", "/api/send/preview", { walletId: w.id, asset: mUSD, amount, to }, headers)
+      : await call<ConvertPreview>("POST", "/api/convert/preview", { walletId: w.id, asset: mUSD, to, inputs: [{ asset: mUSD, amount }] }, headers);
+    const id = sends ? { idempotencyKey: "intent-abcdefgh" } : { groupId: "group-abcdefgh" };
+    const gone = when === "while it is checked" ? savings : undefined;
+    if (!gone) await call("DELETE", `/api/wallets/${savings.id}`);
+    await refused(`/api/${sends ? "send" : "convert"}/execute`, { ...plan.confirmation!, ...id, confirm: true, acknowledgeLive: true }, { gone, headers });
+  });
+});
+
+it("a close that sends the pot to it: the strategy stays open", async () => {
+  await bookSavings();
+  const basket = await call<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "mock", items: [{ token: mBTC, weightBps: 10_000 }] });
+  const s = await call<{ id: string }>("POST", "/api/strategies", {
+    name: "S",
+    enabled: false,
+    walletId: w.id,
+    percentBps: 10_000,
+    triggerAssets: [mUSD],
+    allocation: { mode: "basket", basketId: basket.id },
+  });
+  app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset: mUSD, amount, note: null });
+  await refused(`/api/strategies/${s.id}/close`, { pot: { action: "send", to: savings.address }, confirm: CLOSE_CONFIRMATION }, { gone: savings });
+  expect(app.store.getStrategy(s.id)!.lifecycle).toBe("paused");
+});
+
+it("a retry of a transfer to it, asked for while it was here", async () => {
+  await bookSavings();
+  await call("POST", "/api/withdraw", { walletId: w.id, asset: mUSD, amount, to: savings.address, confirm: true });
+  const { id } = app.store.listExecutions({ limit: 1, offset: 0 }).items[0]!;
+  app.store.updateExecution(id, { status: "failed", error: "RPC error" });
+  await refused(`/api/executions/${id}/retry`, undefined, { gone: savings });
+  expect(app.store.getExecution(id)!.status).toBe("failed");
 });
 
 it("a retry, while it is checked and once the wallet is gone", async () => {

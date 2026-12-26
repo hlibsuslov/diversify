@@ -15,6 +15,7 @@ import {
   defaultSources,
   diffBasket,
   mergeSources,
+  normalizeAsset,
   rebalanceOf,
   marketFigures,
   MarketQuote,
@@ -1158,6 +1159,18 @@ export class Store {
     for (const id of walletIds)
       if (this.db.prepare("SELECT 1 FROM wallets WHERE id = ? AND removed_at IS NOT NULL").get(id))
         throw new HttpError(409, "wallet_removed", "This wallet was removed; nothing was queued");
+  }
+  /**
+   * The same for where it is paid, which the address book may still allow: a wallet of ours removed since the payment was asked for (ISO).
+   * One removed before that is paid on purpose, as an address of the book. Called right before the write, with no wait in between.
+   */
+  assertDestinationKept(chain: ChainKey, address: string | null, askedAt: string): void {
+    if (address === null) return;
+    const gone = this.db.prepare("SELECT id, address FROM wallets WHERE chain = ? AND removed_at >= ?").all(chain, askedAt) as {
+      id: string;
+      address: string;
+    }[];
+    this.assertNotRemoved(...gone.filter((w) => normalizeAsset(chain, w.address) === normalizeAsset(chain, address)).map((w) => w.id));
   }
   /** Insert-if-absent; the unique indexes make planning idempotent across restarts and rescans. */
   insertExecution(e: NewExecution): ExecutionRow | null {
