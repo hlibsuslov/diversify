@@ -38,6 +38,7 @@ import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
 import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { DeviceLogins } from "./device-login.ts";
+import { registerConnectRoutes } from "./routes-connect.ts";
 import { registerDeviceRoutes } from "./routes-device.ts";
 import { confirmMasterPassword } from "./password-gate.ts";
 import {
@@ -149,6 +150,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
 
   const devices = new DeviceLogins();
   registerDeviceRoutes(r, app, devices);
+  registerConnectRoutes(r, app, devices);
 
   // ---------------- sign-in wallets (owner session only) ----------------
 

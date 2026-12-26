@@ -229,6 +229,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_ADMIN_ADDRESSES` | empty | Owner wallets. Otherwise the first sign-in with the setup code becomes the owner. |
 | `DIVERSIFY_HOST` / `DIVERSIFY_PORT` | `127.0.0.1` / `8787` | Listen address. |
 | `DIVERSIFY_ALLOWED_HOSTS` | empty | Extra host names the panel answers to, comma-separated (a Tailscale or LAN name). Loopback and `DIVERSIFY_HOST` always work; any other name gets `421`. |
+| `DIVERSIFY_CONTAINER` | `diversify` in a container | The engine's container, named in the `docker exec` lines of the panel's setup guide. `docker-compose.yml` sets it. |
 | `DIVERSIFY_DATA_DIR` | `./data` | SQLite database location. |
 | `DIVERSIFY_WEB_DIR` | the built `apps/web/dist` | Where the panel's files are served from. |
 | `DIVERSIFY_MASTER_PASSWORD_FILE` | unset | Auto-unlock after restart. Without it the engine waits for you to unlock. |
