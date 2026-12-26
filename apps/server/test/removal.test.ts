@@ -76,6 +76,51 @@ async function close(id: string): Promise<void> {
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   expect(store().getStrategy(id)?.lifecycle).toBe("archived");
 }
+/** A trade or transfer as it stands on a wallet; `gone`: its transaction was given up on, without proof that it never landed. */
+function work(kind: "withdraw" | "forward" | "manual_buy", from: Pick<WalletRow, "id" | "chain">, over: { status?: string; to?: string; gone?: boolean } = {}) {
+  const id = `work-${count("executions")}`;
+  const txs = over.gone ? [{ label: kind === "manual_buy" ? "swap" : "transfer", state: "expired", sentAt: 1, signed: { hash: `0x${id}`, raw: "0x" } }] : [];
+  store()
+    .db.prepare(
+      `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, asset_in, amount_in, to_address, params, txs, created_at, updated_at)
+       VALUES (?, ?, 'live', ?, ?, ?, ?, '1', ?, '{}', ?, ?, ?)`,
+    )
+    .run(id, kind, over.status ?? "failed", from.chain, from.id, stable(from.chain, "USDC"), over.to ?? null, JSON.stringify(txs), daysAgo(3), daysAgo(3));
+  return id;
+}
+/** The chain's answer: the transaction given up on never landed (engine/stuck.ts). */
+const proveNeverLanded = (id: string) => store().db.prepare("UPDATE executions SET txs = json_set(txs, '$[0].neverLanded', json('true')) WHERE id = ?").run(id);
+/** A lane transfer that arrived: money of the BNB wallet's pot went to the Ethereum wallet's, which spent it since. */
+function moved(credited = true) {
+  const [from, to] = [stable("bsc", "USDC"), stable("ethereum", "USDC")];
+  const op = insertBridgeOp(store(), {
+    kind: "lane",
+    strategyId: w.strategy.id,
+    adapter: "relay",
+    sourceChain: "bsc",
+    destChain: "ethereum",
+    sourceWalletId: w.bsc.id,
+    destWalletId: w.eth.id,
+    recipient: w.eth.address,
+    sourceAsset: from,
+    destAsset: to,
+    amount: "30",
+    plan: {},
+    createdBy: "policy",
+  } as never);
+  const at = daysAgo(3);
+  store().db.prepare("UPDATE bridge_ops SET state = 'SETTLED', received_amount = '29', dest_tx_hash = '0xfill', updated_at = ? WHERE id = ?").run(at, op.id);
+  const taken = depositOf(w.rig.app, w.bsc, from, 30n);
+  const pot = { strategyId: w.strategy.id, note: null };
+  store().addCredit({ ...pot, walletId: w.bsc.id, depositId: taken.id, asset: from, amount: "30", id: "sent" });
+  store().consumeCredits(["sent"], `lane:${op.id}`);
+  if (credited) {
+    store().addCredit({ ...pot, walletId: w.eth.id, depositId: null, asset: to, amount: "29", transferredFrom: op.id, id: "arrived" });
+    store().consumeCredits(["arrived"], `released:${w.strategy.id}`);
+  }
+  return op;
+}
+const balanced = (id = w.strategy.id) => reconcileStrategy(store(), id)?.balanced;
 const ok = async (res: Promise<{ status: number; body: unknown }>) => {
   const r = await res;
   expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -201,6 +246,78 @@ describe("a wallet can't be removed", () => {
     expect((await remove("strategies", w.strategy.id)).body.error).toBe("strategy_unsettled");
     db.prepare("UPDATE bridge_ops SET state = 'DELIVERED' WHERE id = ?").run(op.id);
     await ok(remove("wallets", w.eth.id));
+  });
+
+  it("while a strategy that is not archived sends what it buys there", async () => {
+    await close(w.strategy.id);
+    const home = await deriveWallet(w.rig, "ethereum", "Home");
+    const from = await deriveWallet(w.rig, "ethereum", "Sender's");
+    await ok(call("POST", "/api/address-book", { chain: "ethereum", address: home.address, label: "Home", password: PASSWORD }));
+    const basket = await makeBasket(w.rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    const sender = await makeStrategy(w.rig, from.id, basket.id, { name: "Sender", destination: { mode: "forward", address: home.address } });
+    expect(await refusal(home.id)).toEqual({
+      error: "wallet_receives",
+      message: "These strategies send what they buy to this wallet: Sender",
+      nextAction: "Give them another destination first.",
+      about: { strategies: [{ id: sender.id, name: "Sender" }] },
+    });
+    await ok(remove("strategies", sender.id));
+    await ok(remove("wallets", home.id));
+  });
+
+  it("while it is the primary wallet of its chain, where closed strategies' money goes back to", async () => {
+    await close(w.strategy.id);
+    await ok(call("PUT", "/api/primary-wallets/ethereum", { walletId: w.eth.id }));
+    expect(await refusal(w.eth.id)).toMatchObject({
+      error: "wallet_is_primary",
+      message: "This is your primary wallet on Ethereum: closed strategies' money goes back to it",
+      nextAction: "Choose another primary wallet first.",
+    });
+    await ok(remove("wallets", w.bsc.id));
+    const other = await deriveWallet(w.rig, "ethereum", "Other");
+    await ok(call("PUT", "/api/primary-wallets/ethereum", { walletId: other.id }));
+    await ok(remove("wallets", w.eth.id));
+  });
+
+  it("while a transfer from another wallet is on its way to it, or was given up without proof", async () => {
+    await close(w.strategy.id);
+    const from = await deriveWallet(w.rig, "ethereum", "From");
+    const id = work("withdraw", from, { status: "submitted", to: w.eth.address });
+    const expected = {
+      error: "wallet_expects_money",
+      message: "A transfer to this wallet has not landed yet",
+      nextAction: expect.stringContaining("Activity"),
+    };
+    expect(await refusal(w.eth.id)).toMatchObject(expected);
+    store().db.prepare("UPDATE executions SET status = 'confirmed' WHERE id = ?").run(id);
+    const lost = work("withdraw", from, { to: w.eth.address, gone: true });
+    expect(await refusal(w.eth.id)).toMatchObject(expected);
+    proveNeverLanded(lost);
+    await ok(remove("wallets", w.eth.id));
+  });
+
+  it("while a transfer or a buy by hand from it was given up without proof that it never landed", async () => {
+    await close(w.strategy.id);
+    for (const kind of ["withdraw", "forward", "manual_buy"] as const) {
+      const id = work(kind, w.eth, { gone: true });
+      expect(await refusal(w.eth.id), kind).toMatchObject({ error: "wallet_unsettled", nextAction: expect.stringContaining("Retry it in Activity") });
+      proveNeverLanded(id);
+    }
+    await ok(remove("wallets", w.eth.id));
+  });
+
+  it("for being sent to only if its key is here: money sent to a watched address is as reachable without it", async () => {
+    await close(w.strategy.id);
+    const cold = `0x${"c".repeat(40)}`;
+    await ok(call("POST", "/api/address-book", { chain: "ethereum", address: cold, label: "Cold", password: PASSWORD }));
+    const watched = await call<Wallet>("POST", "/api/wallets", { mode: "watch", chain: "ethereum", label: "Cold", address: cold });
+    const from = await deriveWallet(w.rig, "ethereum", "Sender's");
+    const basket = await makeBasket(w.rig, "ethereum", [{ token: ETH_TOKEN, weightBps: 10_000 }]);
+    await makeStrategy(w.rig, from.id, basket.id, { name: "Sender", destination: { mode: "forward", address: cold } });
+    await ok(call("PUT", "/api/primary-wallets/ethereum", { walletId: watched.body.id }));
+    work("withdraw", from, { status: "submitted", to: cold });
+    await ok(remove("wallets", watched.body.id));
+    expect((await call<{ primary: { address: string }[] }>("GET", "/api/primary-wallets")).body.primary.map((p) => p.address)).toEqual([cold]);
   });
 
   it("while money on it is still in a strategy's pot", async () => {

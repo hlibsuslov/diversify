@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CHAINS, destinationAddresses, NATIVE, normalizeAsset, type ChainKey, type WalletUse } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { leasesOf, openLeases, usedHdIndexes } from "../db/lease-store.ts";
-import type { Store, WalletRow } from "../db/store.ts";
+import type { Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { derivationPath } from "../vault/hd.ts";
 import { walletAad } from "../vault/vault.ts";
 import { getPrimary } from "./primary-wallet.ts";
@@ -58,18 +58,23 @@ export const WALLET_POOL_STATUS: Record<WalletPoolErrorCode, number> = {
 export const isPoolWallet = (w: Pick<WalletRow, "role" | "keySource" | "hdIndex">): boolean =>
   w.role === "deposit" && w.keySource === "seed" && w.hdIndex !== null && w.hdIndex >= FIRST_INDEX;
 
-/**
- * Kept out of the pool while it has another job: the chain's primary wallet (closed strategies' money is returned there) and one an open
- * strategy sends its purchases to. A strategy running there would invest what was sent home, or mix two strategies' tokens.
- */
-function hasOtherJob(store: Store, w: WalletRow): boolean {
-  const here = (address: string) => normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+const isAddressOf =
+  (w: WalletRow) =>
+  (address: string): boolean =>
+    normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+
+/** The chain's primary wallet: closed strategies' money is returned there. */
+export function isPrimary(store: Store, w: WalletRow): boolean {
   const primary = getPrimary(store, w.chain);
-  return (
-    (primary !== null && here(primary.address)) ||
-    store.listStrategies().some((s) => s.lifecycle !== "archived" && destinationAddresses(s.destination).some((a) => here(a)))
-  );
+  return primary !== null && isAddressOf(w)(primary.address);
 }
+
+/** The strategies that are not archived and send what they buy to this wallet. */
+export const sendersTo = (store: Store, w: WalletRow): StrategyRow[] =>
+  store.listStrategies().filter((s) => s.lifecycle !== "archived" && destinationAddresses(s.destination).some(isAddressOf(w)));
+
+/** Kept out of the pool while it has another job: a strategy running there would invest what was sent home, or mix two strategies' tokens. */
+const hasOtherJob = (store: Store, w: WalletRow): boolean => isPrimary(store, w) || sendersTo(store, w).length > 0;
 
 const ENDED = "('failed', 'skipped', 'cancelled')";
 
@@ -81,8 +86,8 @@ const isUnproven = (store: Store, id: string): boolean =>
   spendState(store.getExecution(id)!).kind === "uncertain" && !store.hasReturnedCredit(withdrawReturnKey(id));
 
 /** Whether money may still arrive here from another wallet of ours: a strategy opened now would take it for its own deposit. */
-function isRecipient(store: Store, w: WalletRow): boolean {
-  const here = (address: string) => normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+export function isRecipient(store: Store, w: WalletRow): boolean {
+  const here = isAddressOf(w);
   const sends = store.db
     .prepare(
       `SELECT id, to_address, status IN ${OPEN_EXECUTION} AS open FROM executions
@@ -93,28 +98,32 @@ function isRecipient(store: Store, w: WalletRow): boolean {
   return sends.some((e) => here(e.to_address) && (e.open === 1 || isUnproven(store, e.id))) || moves.some((m) => here(m.recipient));
 }
 
-/** What on the wallet has not ended: strategies' money waiting to be spent ("pot"), or a trade, transfer, move or held deposit ("work"). */
-export function openOn(store: Store, walletId: string): "pot" | "work" | null {
+/**
+ * What on the wallet has not ended: strategies' money waiting to be spent ("pot"), a trade, transfer, move or held deposit ("work"), or
+ * one that ended without proof that it never landed ("unproven").
+ */
+export function openOn(store: Store, walletId: string): "pot" | "work" | "unproven" | null {
   const any = (sql: string) => store.db.prepare(sql).get(walletId) !== undefined;
   if (any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1")) return "pot";
-  return any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
+  if (
+    any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
     any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
-    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`) ||
-    unresolvedWithdrawals(store, walletId).length > 0 ||
-    unsettledBuys(store, walletId).length > 0
-    ? "work"
+    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`)
+  )
+    return "work";
+  // +kind: by status, the few that failed; by kind SQLite would read every transfer ever made.
+  const ended = store.db
+    .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND +kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
+    .all(walletId) as { id: string }[];
+  return unresolvedWithdrawals(store, walletId).length > 0 || unsettledBuys(store, walletId).length > 0 || ended.some((e) => isUnproven(store, e.id))
+    ? "unproven"
     : null;
 }
 
 /** Whether something on the wallet, or on its way to it, has not ended or was never explained: whose money it is gets settled first. */
 export function isBusy(store: Store, w: WalletRow): boolean {
-  // +kind: by status, the few that failed; by kind SQLite would read every transfer ever made.
-  const ended = store.db
-    .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND +kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
-    .all(w.id) as { id: string }[];
   return (
     openOn(store, w.id) !== null ||
-    ended.some((e) => isUnproven(store, e.id)) ||
     // Money or blocks of the wallet that no record explains: whose it is gets settled before someone else has the address.
     scanGaps(store).some((g) => g.walletId === w.id) ||
     isRecipient(store, w)

@@ -244,7 +244,7 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     expect(app.store.getWallet(off.id)).toBeNull();
   });
 
-  it("delete the destination of a queued withdrawal: the withdrawal is then refused, not sent to an address whose key is gone", async () => {
+  it("delete the destination of a queued withdrawal: refused until the money is there", async () => {
     const from = await keyedWallet("Hot");
     const to = await keyedWallet("Spare", 0n);
     const queued = await call<Execution>("POST", "/api/withdraw", {
@@ -256,11 +256,10 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     });
     expect(queued.status, JSON.stringify(queued.body)).toBe(200);
 
+    expect(await call("DELETE", `/api/wallets/${to.id}`)).toMatchObject({ status: 409, body: { error: "wallet_expects_money" } });
+    expect((await app.executor.drive(queued.body.id)).status).toBe("confirmed");
+    expect(await app.chains.mock.getBalance(to.address, NATIVE)).toBe(E18 / 10n);
     expect((await call("DELETE", `/api/wallets/${to.id}`)).status).toBe(200);
-    const done = await app.executor.drive(queued.body.id);
-    expect(done.status).toBe("failed");
-    expect(done.error).toMatch(/not in the address book/);
-    expect(await app.chains.mock.getBalance(to.address, NATIVE)).toBe(0n);
   });
 
   // While the executor is between "simulated" and "signed" its sign() call awaits the key and, on real chains, the RPC: a trade that has

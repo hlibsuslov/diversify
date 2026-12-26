@@ -1,10 +1,11 @@
+import { CHAINS } from "@diversify/shared";
 import { changedSince, eraseStrategy, eraseWallet } from "../db/erase-store.ts";
 import type { Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { unsettledOf } from "./lifecycle.ts";
 import { reconcileStrategy } from "./reconcile.ts";
 import { dropScanGaps } from "./scan-gaps.ts";
-import { openOn } from "./wallet-pool.ts";
+import { isPrimary, isRecipient, openOn, sendersTo } from "./wallet-pool.ts";
 
 /**
  * Removing what is no longer in use (ADR 0029). A removed wallet or strategy leaves every list and everything that works, and its history
@@ -41,12 +42,38 @@ function assertWalletUnused(store: Store, w: WalletRow): void {
       "Money on this wallet still belongs to a strategy's pot",
       "Let the strategy spend it, or close the strategy and release its pot.",
     );
+  if (open === "unproven")
+    throw refused(
+      "wallet_unsettled",
+      "A trade or transfer of this wallet was given up without proof that it never landed",
+      "Retry it in Activity: the chain is asked again. One listed in Books can be settled there.",
+    );
   if (open)
     throw refused(
       "wallet_unsettled",
       "Something on this wallet has not ended yet: a trade, a transfer or a deposit",
       "See what waits in Activity, then try again.",
     );
+  assertNothingSentTo(store, w);
+}
+
+/**
+ * What arrives after the key is erased can be moved by nobody. A wallet without a key here has none to erase: its money is as reachable
+ * without it, and whoever sends there does so by the address book, which keeps the address.
+ */
+function assertNothingSentTo(store: Store, w: WalletRow): void {
+  if (w.secret === null) return;
+  const senders = sendersTo(store, w);
+  if (senders.length)
+    throw refused("wallet_receives", `These strategies send what they buy to this wallet: ${names(senders)}`, "Give them another destination first.", senders);
+  if (isPrimary(store, w))
+    throw refused(
+      "wallet_is_primary",
+      `This is your primary wallet on ${CHAINS[w.chain].name}: closed strategies' money goes back to it`,
+      "Choose another primary wallet first.",
+    );
+  if (isRecipient(store, w))
+    throw refused("wallet_expects_money", "A transfer to this wallet has not landed yet", "Wait until it lands. If it failed, retry it in Activity.");
 }
 
 export function removeWallet(store: Store, w: WalletRow): { erased: boolean } {
