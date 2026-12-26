@@ -113,8 +113,9 @@ export function AvailabilityCell({ token, summary, className }: { token: Token; 
                 <span className="truncate">{pendingLabel(t, check?.wait)}</span>
               </Badge>
             ) : (
-              <Badge variant={VARIANT[summary?.status ?? "not_checked"]} data-status={summary?.status ?? "not_checked"} className="max-w-full shrink">
-                <span className="truncate">{state}</span>
+              // Never checked: the badge says what pressing it does, or nobody would know that it can be pressed.
+              <Badge variant={summary ? VARIANT[summary.status] : "outline"} data-status={summary?.status ?? "not_checked"} className="max-w-full shrink">
+                <span className="truncate">{summary ? state : t("tokens.availability.checkNow")}</span>
               </Badge>
             )}
           </button>

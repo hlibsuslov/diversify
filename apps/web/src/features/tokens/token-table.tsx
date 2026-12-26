@@ -144,7 +144,7 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
             <SortableHead label={t("tokens.table.volume")} sortKey="volume" {...head} className="hidden @min-[700px]:table-cell" />
             <SortableHead label={t("tokens.table.marketCap")} sortKey="marketCap" {...head} className="hidden @min-[940px]:table-cell" />
             <SortableHead label={t("tokens.table.pairAge")} sortKey="pairAge" {...head} className="hidden @min-[1020px]:table-cell" />
-            {wide && <TableHead>{t("tokens.table.risk")}</TableHead>}
+            {wide && <TableHead className="pl-8">{t("tokens.table.risk")}</TableHead>}
             {widest && (
               <>
                 <TableHead>{t("tokens.table.tags")}</TableHead>
@@ -247,7 +247,7 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                 </TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[1020px]:table-cell">{formatAge(m?.pairCreatedAt)}</TableCell>
                 {wide && (
-                  <TableCell>
+                  <TableCell className="pl-8">
                     <Risk risk={tk.risk} />
                   </TableCell>
                 )}
