@@ -55,10 +55,11 @@ export default function TokensPage() {
   const { listRef, resize } = useListScroll({ offset, limit: filters.pageSize, loading: tokens.isPlaceholderData, onResize: setPageSize });
 
   function open(token: Pick<Token, "chain" | "address">) {
-    // Read from the address bar: the table below keeps the handler of the render its rows came from.
-    const next = new URLSearchParams(window.location.search);
-    next.set("token", `${token.chain}:${token.address}`);
-    setParams(next);
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("token", `${token.chain}:${token.address}`);
+      return next;
+    });
   }
   function close() {
     setParams((prev) => {
@@ -69,8 +70,10 @@ export default function TokensPage() {
   }
 
   // Up to 500 rows: they are drawn again only when what they show changes, not on each step of turning a page.
+  // The kept rows call through this, so a click acts on the current address, not the one they were drawn at.
+  const handlers = useRef({ toggleSort, open });
+  handlers.current = { toggleSort, open };
   const selectedKey = selected ? `${selected.chain}:${selected.address}` : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the handlers read the address bar, or change with the sort
   const table = useMemo(
     () =>
       tokens.data && (
@@ -78,8 +81,8 @@ export default function TokensPage() {
           tokens={tokens.data.items}
           sort={filters.sort}
           dir={filters.dir}
-          onSort={toggleSort}
-          onOpen={open}
+          onSort={(key) => handlers.current.toggleSort(key)}
+          onOpen={(token) => handlers.current.open(token)}
           selected={selectedKey}
           availability={tokens.data.availability}
         />
