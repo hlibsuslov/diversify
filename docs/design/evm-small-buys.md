@@ -1,7 +1,9 @@
-# Small buys on Ethereum (design; A and B built, C to E await the owner)
+# Small buys on Ethereum (design; A, B and D built, C and E not)
 
 Status: proposal of 2026-12-19 (issue #26), written against main `9ed6f66`. **Options A and B are built** (2026-12-24, "What was built"
-below); C, D and E are not, and D and E are the owner's decisions. The sections after it describe the engine of 2026-12-19.
+below). **D is built** as a per-strategy wait of at most 12 hours, off by default ([ADR 0025](../adr/0025-wait-for-cheap-ethereum-gas.md),
+2026-12-25; its rule is the 7-day median, not the one sketched below). C and E are not built. The sections after "What was built"
+describe the engine of 2026-12-19.
 
 ## What was built (2026-12-24)
 
@@ -209,5 +211,5 @@ spent or returned once).
 
 ## Decisions for the owner
 
-In `docs/tasks/QUESTIONS.md` (2026-12-19, #26): default `maxFeePct` on Ethereum, the maximum wait for cheaper gas, Permit2 and one
+Asked 2026-12-19 (#26): default `maxFeePct` on Ethereum, the maximum wait for cheaper gas (answered by ADR 0025), Permit2 and one
 transaction per batch, placement per buy size.

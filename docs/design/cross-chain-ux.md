@@ -1,7 +1,9 @@
 # Cross-chain strategies and baskets: what the owner sees and decides
 
 Issue #63. Status: the owner decided Q1 to Q3 on 2026-12-19 (below, "Decisions for the owner"; ADR 0005). Built: the read-only
-parts, the per-strategy switch, the proposal and its approval; not built: the basket's "By chain" view and the placement drift flag.
+parts, the per-strategy switch, the proposal and its approval, the basket's "By chain" view, and a row's note with a "Use" button when
+another option is cheaper. The sketches below are the design; ADR 0011 (2026-12-22) since made the per-strategy switch off for a new
+strategy.
 
 Binding rules this follows: `AGENTS.md` ("Money" 1 to 4, "Asset placement"), `docs/CHAIN_LANES.md` (invariants, phases 2 to 4),
 `docs/adr/0002-asset-first-placement.md`. Nothing here changes a rule.
@@ -11,7 +13,7 @@ Binding rules this follows: `AGENTS.md` ("Money" 1 to 4, "Asset placement"), `do
 The engine already runs one strategy over several chains (`docs/CHAIN_LANES.md`, phases 2 to 4 built): a deposit is split by lane
 shares, the `cash` share stays where it landed, the rest is owed to the other lanes and moves through Relay only when the lane
 needs it (an interval strategy shortly before its next buy, a `threshold` strategy when its pot plus what it is owed reaches the
-minimum batch). The panel shows the pieces, but not the whole:
+minimum batch). On 2026-12-18 the panel showed the pieces, but not the whole (both switches are on by default since ADR 0005):
 
 1. **The strategy does not say whether money can move at all.** "Pot by chain" shows "Owed to BNB Chain: $13.30 · ready to move"
    while the two switches (`crossChain.enabled`, `crossChain.autoLanes`) are off by default. The money will never move until the
@@ -266,4 +268,4 @@ owner's approval route and the gate before every signature, migration v22.
 
 ## Not built
 
-The placement drift flag's accept action.
+A scheduled placement re-check that flags a saved basket by itself.

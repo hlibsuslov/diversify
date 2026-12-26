@@ -163,11 +163,11 @@ everything; nothing is handed out that the screen does not name.
 
 ## Implementation: question for the owner first
 
-### C1. A key's mandate (ADR 0022, then code)
+### C1. A key's mandate (ADR 0022, not written; then code)
 
 The question is at the end. Until it is answered: B1 to B4, and the field reserved in step 4.
 
-- ADR `docs/adr/0022-a-keys-mandate.md`: the decision, who enforces what (table above), what it never covers.
+- An ADR, number 0022, not written yet: the decision, who enforces what (table above), what it never covers.
 - Contract: `KeyBounds.mandate: z.enum(["ask", "act"])`, default `"ask"`; in `KeyBoundsInput`, `ApiKey`, `Whoami.bounds`, the `key`
   object of `DeviceLoginApprove`, and as a wish on `DeviceLoginStart` (`--act-alone` on `connect`). Database: one column on `api_keys`
   with default `ask` (a migration; existing keys read `ask` and behave as today).
@@ -199,7 +199,7 @@ The question is at the end. Until it is answered: B1 to B4, and the field reserv
   link and brings the other tools in after approval. Removes the last terminal step for desktop clients.
 - A report and a daily limit per key that include the scheduled buys of its strategies (ADR 0020 addendum; research 2026-12-24, 5).
 - A key per subagent, made by a parent key inside its own bounds. Touches who may make keys: an ADR and a decision.
-- The mandate enforced by the server as proposals (ADR 0018): for `ask` keys a spend waits for one tap in the panel.
+- The mandate enforced by the server as proposals (ADR 0018, not written): for `ask` keys a spend waits for one tap in the panel.
 - Permission rules for clients other than Claude Code; a plugin that carries entry, skill and rule together.
 - A second engine in test mode for practice (research 2026-12-24, 7).
 

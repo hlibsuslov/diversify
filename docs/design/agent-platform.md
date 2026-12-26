@@ -19,7 +19,7 @@ The money rules of `AGENTS.md` do not change. No key of any scope turns on live 
 key, raises its own bounds or opens the vault. An agent spends inside a mode the owner already turned on. Everything below narrows a key or
 makes an allowed action easier; nothing widens one.
 
-## Where we start
+## Where we started (before these streams)
 
 | Need | State |
 |---|---|
@@ -101,7 +101,8 @@ A failing server test is named in the CI log (the blob reporter hides it); the c
 
 ## Next, not in this round
 
-Proposals (agent-workbench PR 9 to 12, now ADR 0018), history of any asset and comparison (PR 6, 7), history check (PR 13, 14, ADR 0019),
+Proposals (agent-workbench PR 9 to 12; ADR 0018 is reserved, not written), history of any asset and comparison (PR 6, 7), history check
+(PR 13, 14; ADR 0019 is reserved, not written),
 webhooks for agents that sleep between events, waves C to E of the refactoring, OAuth for hosted clients that can't send a key.
 
 A version check on edits: `PUT /api/strategies/:id` and baskets take the last write, so `update_strategy` (read, merge, write back, `enabled`
@@ -115,8 +116,8 @@ asks for proposals, a ledger per key with events, and runs of a real agent befor
 | # | Question | Until answered |
 |---|---|---|
 | 1 | Buy more when an asset is under its average price (a multiplier, from a reserve kept in the pot)? | not built |
-| 2 | Wait for cheaper gas on Ethereum, at most how long? | no waiting |
-| 3 | Reach MCP over HTTP from outside the home network? | loopback only. Own machines connect over SSH without it ([connect.md](connect.md)); a hosted client still waits for this |
+| 2 | Wait for cheaper gas on Ethereum, at most how long? | answered: at most 12 h, off by default ([ADR 0025](../adr/0025-wait-for-cheap-ethereum-gas.md)) |
+| 3 | Reach MCP over HTTP from outside the home network? | own machines connect over SSH ([connect.md](connect.md)); hosted apps have a public door of their own ([ADR 0023](../adr/0023-a-public-door-for-hosted-apps.md)) |
 | 4 | Should a new `admin` or `full` key have bounds by default? | no: offered, not required |
 | 5 | Must the server check the owner's approval before a bounded key enables a strategy or edits an enabled one? | no: a rule for the agent only |
 | 6 | Do scheduled buys of a key's strategies count towards its daily limit? | no (ADR 0009, 0020) |

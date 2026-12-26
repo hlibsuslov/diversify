@@ -89,7 +89,7 @@ nothing. Contract: `packages/shared/src/basket-check.ts`; the server's part: `ap
 `Basket.version` and `Strategy.version`: a hash of every editable field. `If-Match` on both `PUT` routes, compared inside the transaction
 that writes; no header works as before. `409 version_conflict` carries the current version. A tool never retries over a conflict.
 
-### Proposals (PR 10 to 12, ADR 0018)
+### Proposals (PR 10 to 12; ADR 0018, not written)
 
 Table `proposals` as in the task. A proposal holds the exact body of a request, the difference the server computed and the version it was made
 against. Accepting is the owner's alone (`OWNER_ONLY` and `requireOwner`), one transaction, through the same function as the `PUT`.
@@ -116,7 +116,7 @@ Menu: Home Portfolio Strategies② …         │ "Agent's reason as plain text
                                            └──────────────────────────────────────┘
 ```
 
-### History check (PR 13, 14, ADR 0019)
+### History check (PR 13, 14; ADR 0019, not written)
 
 `simulateBasket` beside `allocator.ts`, splitting only through `splitBatch` and `owedAfter`. It decides by the prices of the day before and
 buys at the day's close less costs. The comparison is called `reference`: `benchmark` already means catalog coverage here. The limits

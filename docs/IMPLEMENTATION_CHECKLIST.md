@@ -63,11 +63,13 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
       same asset elsewhere > drawn initials). IMPLEMENTED, TESTED (live fetch of one logo; private addresses refused).
 - [~] Logical baskets: a basket item's `alternatives` (same chain, chosen by the owner) are bought while the item's own token is set aside. Issuers and chains as a registry stay DEFERRED.
 - [x] Cross-chain route planner (preview, MCP, Settings comparison) and CCTP bridge operations (state machine, migration v16).
-      IMPLEMENTED, TESTED; off by default. EVM→EVM executable; Solana leg plan-only; BNB Chain has no USDC CCTP: NOT SUPPORTED.
-      No panel flow to approve a bridge yet (API only): DEFERRED.
+      IMPLEMENTED, TESTED; bridging is allowed by default since ADR 0005, each bridge waits for the owner. EVM→EVM executable;
+      Solana leg plan-only; BNB Chain has no USDC CCTP: NOT SUPPORTED. No panel flow to plan or approve a CCTP bridge (API only): DEFERRED.
+- [x] Lane transfers between a strategy's own chains through Relay ([CHAIN_LANES.md](CHAIN_LANES.md)): off for a new strategy
+      (ADR 0011), a strategy's first live transfer approved in the panel (ADR 0005). IMPLEMENTED, TESTED.
 - [x] `maxAssetsPerBuy: "all"`, INSTANT / ADAPTIVE / ECONOMY modes (engine/execution-mode.ts, held legs per token).
 - [x] Pricing policies STRICT_MARKET_HOURS / EXTENDED_HOURS / ADAPTIVE / TWENTY_FOUR_SEVEN_VERIFIED. IMPLEMENTED, TESTED.
-      EXTENDED_HOURS behaves like strict until an extended-hours price source exists: DEFERRED.
+      EXTENDED_HOURS buys outside the regular session on the xStocks issuer API's quote; a token no source prices then waits. IMPLEMENTED, TESTED.
 - [x] Catalog filters (issuer, available to buy/sell, for USD, trading status), company search with representation comparison.
       IMPLEMENTED, TESTED.
 - [x] Connections settings: owner's keys and RPC entered in the panel, masked, env wins. IMPLEMENTED, TESTED.
@@ -84,5 +86,6 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 - [ ] Daily and absolute fee caps (`maxDailyFeeUsd`, `maxAbsoluteFeeUsd`). DEFERRED (the per-strategy `dailyCapUsd` caps spending).
 - [ ] Route choice by net value after all costs across venues (today: the pinned route, a venue only when it beats it by
       `minAdvantageBps`). DEFERRED.
-- [ ] Batching several swaps or sends into one Solana transaction. DEFERRED (one failing swap must not undo the others).
-- [ ] Gas top-up suggestions in the panel (exact shortfall, from another own wallet). DEFERRED (readiness `needs_native` says it).
+- [x] Several sends of bought tokens in one Solana transaction (ADR 0015, `DIVERSIFY_SWEEP`, off by default). IMPLEMENTED, TESTED.
+- [ ] Batching several swaps into one Solana transaction. DEFERRED (one failing swap must not undo the others).
+- [~] Gas top-up in the panel: each strategy address shows what fee coin is missing. Refilling it from another own wallet: DEFERRED.
