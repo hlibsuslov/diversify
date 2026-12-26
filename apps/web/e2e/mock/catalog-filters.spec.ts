@@ -71,8 +71,8 @@ test("a search for a company groups its tokens by issuer and chain, with each on
 test("availability filters read each token's last check; a token never checked is left out and says so", async ({ page }) => {
   await page.goto("/strategies/tokens?class=stock");
   const all = page.getByRole("table");
-  // Before any availability filter: assessed and never-assessed tokens alike, the latter saying so.
-  await expect(all.getByText(state("tokens.availability.state.not_checked")).filter({ visible: true }).first()).toBeVisible();
+  // Before any availability filter: assessed and never-assessed tokens alike, the latter offering the check.
+  await expect(all.getByText(t("tokens.availability.checkNow"), { exact: true }).filter({ visible: true }).first()).toBeVisible();
 
   await test.step("available to buy: only what a check found a size to buy and sell back", async () => {
     const panel = await openFilters(page);
@@ -85,7 +85,7 @@ test("availability filters read each token's last check; a token never checked i
     await expect(row(page, "NVDAon", "BNB")).toHaveCount(1);
     // Vx: a thin pool, but a market maker fills it.
     await expect(row(page, "Vx")).toHaveCount(1);
-    await expect(all.getByText(state("tokens.availability.state.not_checked"))).toHaveCount(0);
+    await expect(all.getByText(t("tokens.availability.checkNow"), { exact: true })).toHaveCount(0);
     // The chip says what is filtered, and removing it brings the others back.
     await page.getByRole("button", { name: t("filterBar.remove", { label: t("tokens.filters.availableToBuy") }) }).click();
     await expect(page).not.toHaveURL(/buy=1/);
@@ -127,7 +127,7 @@ test("availability filters read each token's last check; a token never checked i
     await expect(row(page, "NVDAB")).toHaveCount(0);
     await expect(
       rows(page)
-        .filter({ hasText: state("tokens.availability.state.not_checked") })
+        .filter({ hasText: t("tokens.availability.checkNow") })
         .first(),
     ).toBeVisible();
     // Never-checked tokens can't also be available to buy: the two together match nothing.
