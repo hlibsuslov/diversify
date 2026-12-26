@@ -2,6 +2,8 @@ import { DOOR_HEADER } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -155,6 +157,22 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
   );
 }
 
+const pack = promisify(gzip);
+/** The length from which an answer is worth packing: a shorter one is a few packets either way. */
+const PACK_FROM = 8 * 1024;
+
+/** A long JSON answer, packed for a client that takes gzip. The panel's files come packed from the build. */
+async function packed(req: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
+  // An answer marked no-store may hold a secret: sent as it is.
+  if (typeof payload !== "string" || payload.length < PACK_FROM || reply.hasHeader("cache-control")) return payload;
+  reply.header("vary", "accept-encoding");
+  if (!/\bgzip\b/.test(String(req.headers["accept-encoding"]))) return payload;
+  // Off the event loop: the engine's steps don't wait for it.
+  const small = await pack(payload);
+  reply.header("content-encoding", "gzip");
+  return small;
+}
+
 export async function buildServer(app: App): Promise<FastifyInstance> {
   const server = Fastify({ logger: { level: app.config.logLevel === "debug" ? "info" : "warn" }, trustProxy: false, bodyLimit: 256 * 1024 });
   server.setValidatorCompiler(validatorCompiler);
@@ -220,13 +238,13 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   });
 
   // Every response, including errors and the web app. No script-src on purpose: index.html carries a small inline boot script.
-  server.addHook("onSend", async (_req, reply, payload) => {
+  server.addHook("onSend", async (req, reply, payload) => {
     reply.header("x-frame-options", "DENY");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
     // A route's own, stricter policy (the icons) is kept.
     if (!reply.hasHeader("content-security-policy")) reply.header("content-security-policy", "frame-ancestors 'none'");
-    return payload;
+    return packed(req, reply, payload);
   });
 
   server.setErrorHandler((err, req, reply) => {

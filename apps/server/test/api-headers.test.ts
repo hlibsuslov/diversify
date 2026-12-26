@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "../src/api/http.ts";
@@ -81,6 +82,32 @@ describe("security headers", () => {
 
     for (const url of ["/", "/some/client/route"]) expect((await get(url, "br")).headers["cache-control"]).toBe("public, max-age=0");
     expect((await get("/assets/gone-abc.js")).statusCode).toBe(404); // a script of a former build is not the page
+  });
+
+  it("a long API answer is packed for a client that takes gzip, and is the same answer; a short one goes out as it is", async () => {
+    const s = await boot("none");
+    for (let i = 0; i < 60; i++)
+      app!.store.upsertTokenSeed({
+        chain: "mock",
+        address: `packed-${i}`,
+        symbol: `P${i}`,
+        name: "Packed",
+        decimals: 6,
+        logoUrl: null,
+        source: "test",
+        verified: true,
+        tags: [],
+      });
+    const get = (url: string, encoding?: string) => s.inject({ method: "GET", url, headers: encoding ? { "accept-encoding": encoding } : {} });
+    const plain = await get("/api/tokens?limit=50");
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.headers.vary).toBe("accept-encoding");
+    const packed = await get("/api/tokens?limit=50", "gzip, deflate, br");
+    expect(packed.headers).toMatchObject({ ...hardened, "content-encoding": "gzip", "content-type": plain.headers["content-type"] });
+    expect(Number(packed.headers["content-length"])).toBe(packed.rawPayload.length);
+    expect(packed.rawPayload.length).toBeLessThan(plain.rawPayload.length / 3);
+    expect(gunzipSync(packed.rawPayload).toString()).toBe(plain.body);
+    expect((await get("/api/health", "gzip")).headers["content-encoding"]).toBeUndefined();
   });
 
   it("keep an icon route's own stricter policy", async () => {
