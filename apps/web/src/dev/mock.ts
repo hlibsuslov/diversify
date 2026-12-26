@@ -18,6 +18,7 @@ import {
   CASH,
   catchUpOf,
   CHAINS,
+  destinationAddresses,
   cleanSources,
   diffBasket,
   formatUnits,
@@ -816,10 +817,24 @@ function deriveMockWallet(body: Json): Wallet {
   return w;
 }
 route("PATCH", "/wallets/:id", ({ params, body }) => Object.assign(find(db.wallets, params.id, "Wallet"), body));
+/** Its key would be gone when the money arrives (engine/removal.ts). */
+function assertNothingSentTo(wallet: Wallet): void {
+  const here = (address: string | null) => address?.toLowerCase() === wallet.address.toLowerCase();
+  const senders = db.strategies.filter((s) => s.lifecycle !== "archived" && destinationAddresses(s.destination).some(here));
+  if (senders.length > 0)
+    throw new MockHttpError(409, "wallet_receives", `These strategies send what they buy to this wallet: ${senders.map((s) => s.name).join(", ")}`, {
+      strategies: senders.map(({ id, name }) => ({ id, name })),
+    });
+  if (primaryWallets.some((p) => p.walletId === wallet.id))
+    throw new MockHttpError(409, "wallet_is_primary", `This is your primary wallet on ${CHAINS[wallet.chain].name}: closed strategies' money goes back to it`);
+  if (db.executions.some((e) => e.chain === wallet.chain && here(e.toAddress) && ["pending", "held", "submitted"].includes(e.status)))
+    throw new MockHttpError(409, "wallet_expects_money", "A transfer to this wallet has not landed yet");
+}
 route("DELETE", "/wallets/:id", ({ params }) => {
   const wallet = find(db.wallets, params.id, "Wallet");
   const users = walletUse(wallet).strategies;
   if (users.length > 0) throw new MockHttpError(409, "wallet_used", `This wallet is used by: ${users.map((s) => s.name).join(", ")}`, { strategies: users });
+  if (wallet.hasKey) assertNothingSentTo(wallet);
   db.wallets = db.wallets.filter((w) => w.id !== wallet.id);
   if (keepsHistory()) removed.wallets.push(wallet);
   return { ok: true };
