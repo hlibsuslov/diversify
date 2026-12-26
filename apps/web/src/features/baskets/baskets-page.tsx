@@ -8,8 +8,9 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { PAGE } from "@/components/layout/frame";
-import { PageHead, PageTitle } from "@/components/layout/sub-nav";
-import { StrategiesNav } from "@/features/strategies/strategies-nav";
+import { PageTitle } from "@/components/layout/sub-nav";
+import { SectionAction } from "@/features/strategies/strategies-section";
+import { PrimaryAction } from "@/components/common/primary-action";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets, useDeleteBasket } from "@/hooks/use-baskets";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -81,25 +82,16 @@ export default function BasketsPage() {
   return (
     <div className={PAGE.wide}>
       <PageTitle>{t("strategies.nav.baskets")}</PageTitle>
-      <PageHead
-        nav={<StrategiesNav />}
-        actions={
-          // An empty page offers the same action in its empty state: one primary per screen.
-          <div className="flex flex-wrap gap-2">
-            <AssetFinderDialog />
-            {!(baskets.isSuccess && total === 0) && (
-              <Button size="lg" onClick={() => setTarget({})}>
-                <PlusIcon data-icon="inline-start" />
-                {t("baskets.page.newBasket")}
-              </Button>
-            )}
-          </div>
-        }
-      />
-      {total > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
+      {/* An empty page offers the same action in its empty state: one primary per screen. */}
+      {!(baskets.isSuccess && total === 0) && (
+        <SectionAction>
+          <PrimaryAction onClick={() => setTarget({})}>{t("baskets.page.newBasket")}</PrimaryAction>
+        </SectionAction>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0">
+        {total > 0 && (
           <Select value={chain ?? ANY} onValueChange={(v) => setChain(v === ANY ? undefined : (v as ChainKey))}>
-            <SelectTrigger className="w-48" aria-label={t("baskets.page.chain")}>
+            <SelectTrigger size="lg" className="sm:w-48" aria-label={t("baskets.page.chain")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -113,11 +105,14 @@ export default function BasketsPage() {
               </SelectGroup>
             </SelectContent>
           </Select>
+        )}
+        <AssetFinderDialog />
+        {total > 0 && (
           <p className="ml-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
             {t.plural("baskets.page.count", shown.length)}
           </p>
-        </div>
-      )}
+        )}
+      </div>
       {baskets.isPending ? (
         <div className="flex flex-col gap-2" role="status" aria-label={t("baskets.page.loading")}>
           {[0, 1, 2, 3].map((i) => (

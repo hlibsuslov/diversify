@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { PAGE } from "@/components/layout/frame";
-import { PageHead, PageTitle } from "@/components/layout/sub-nav";
+import { PageTitle } from "@/components/layout/sub-nav";
+import { PrimaryAction } from "@/components/common/primary-action";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useSettings } from "@/hooks/use-settings";
@@ -23,7 +24,7 @@ import { WithdrawDialog } from "@/features/wallets/withdraw-dialog";
 import { ArchivedStrategies } from "./archived-strategies";
 import { DeleteStrategyDialog } from "./delete-strategy-dialog";
 import { copyStrategyDraft } from "./duplicate";
-import { StrategiesNav } from "./strategies-nav";
+import { SectionAction } from "./strategies-section";
 import { StrategyCard } from "./strategy-card";
 import { StrategyDialog, type SheetTab, type SheetTarget } from "./strategy-dialog";
 import { deliverySetting, suggestedSetting } from "./suggested-setting";
@@ -124,17 +125,13 @@ export default function StrategyListPage() {
   return (
     <div className={PAGE.wide}>
       <PageTitle>{t("nav.strategies")}</PageTitle>
-      <PageHead
-        nav={<StrategiesNav />}
-        actions={
-          !empty && (
-            <Button size="lg" onClick={() => show({})} disabled={loading}>
-              <PlusIcon data-icon="inline-start" />
-              {t("home.brief.newStrategy")}
-            </Button>
-          )
-        }
-      />
+      {!empty && (
+        <SectionAction>
+          <PrimaryAction onClick={() => show({})} disabled={loading}>
+            {t("home.brief.newStrategy")}
+          </PrimaryAction>
+        </SectionAction>
+      )}
       {overbooked.length > 0 && wallets.data && (
         <Alert variant="warning" icon={<TriangleAlertIcon />}>
           <AlertTitle>{t("strategies.list.overbookedTitle")}</AlertTitle>

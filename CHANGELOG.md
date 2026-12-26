@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (Strategies toolbar)
+
+- Strategies and Baskets are one sliding switch in the centre of the page, Tokens is a search button beside it, "New strategy" and "New basket" stand in
+  the same place. "Find an asset" moved to the baskets' filters. Addresses are the same.
+
 ### Changed (Telegram settings)
 
 - Settings › Notifications: the bot and the account it writes to are two rows, each with its own "Change", in place of seven rows of buttons. Moving the

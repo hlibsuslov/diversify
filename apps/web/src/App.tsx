@@ -11,6 +11,7 @@ import { AuthLayout, FullscreenLoader } from "@/features/auth/auth-layout";
 import { SignInPage } from "@/features/auth/sign-in-page";
 import { VaultGate } from "@/features/auth/vault-gate";
 import { SourcesProvider } from "@/features/settings/sources-provider";
+import { StrategiesSection } from "@/features/strategies/strategies-section";
 import { useSession } from "@/hooks/use-session";
 import { I18nProvider, useT } from "@/lib/i18n";
 import { pageFile } from "@/lib/page-file";
@@ -48,9 +49,11 @@ function AppRoutes() {
         <Route element={<AppShell />}>
           <Route index element={<HomePage />} />
           <Route path="portfolio" element={<PortfolioPage />} />
-          <Route path="strategies" element={<StrategyListPage />} />
-          <Route path="strategies/baskets" element={<BasketsPage />} />
-          <Route path="strategies/tokens" element={<TokensPage />} />
+          <Route path="strategies" element={<StrategiesSection />}>
+            <Route index element={<StrategyListPage />} />
+            <Route path="baskets" element={<BasketsPage />} />
+            <Route path="tokens" element={<TokensPage />} />
+          </Route>
           <Route path="wallets" element={<WalletsPage />} />
           <Route path="wallets/destinations" element={<DestinationsPage />} />
           <Route path="wallets/security" element={<SecurityPage />} />

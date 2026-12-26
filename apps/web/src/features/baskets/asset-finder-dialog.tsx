@@ -99,8 +99,8 @@ export function AssetFinderDialog({ add, open: openProp, onOpenChange }: { add?:
     >
       {!controlled && (
         <DialogTrigger asChild>
-          <Button size="lg" variant="outline">
-            <SearchIcon data-icon="inline-start" />
+          <Button size="xl" variant="ghost" className="rounded-xl px-2.5 text-muted-foreground max-[374px]:order-last max-[374px]:-ml-2.5">
+            <SearchIcon data-icon="inline-start" className="size-[18px]" strokeWidth={1.8} />
             {t("baskets.finder.trigger")}
           </Button>
         </DialogTrigger>
