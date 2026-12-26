@@ -257,7 +257,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const s = strategyOr404(app, req.params.id);
     assertMayErase(app, req, app.store.strategyHasHistory(s.id));
     const { erased } = removeStrategy(app.store, s);
-    if (erased !== null) app.bus.log("warn", "strategies", `Strategy '${s.name}' deleted${erased ? "; its history was erased" : ", its history kept"}`);
+    if (erased !== null) app.bus.log("warn", "strategies", `Strategy '${s.name}' deleted${erased ? "; its history was erased" : ""}`);
     return { ok: true as const };
   });
 

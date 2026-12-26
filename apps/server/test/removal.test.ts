@@ -1,5 +1,5 @@
 import "./cheap-kdf.ts";
-import type { Analytics, Basket, Portfolio, Settings, Strategy, VaultBackup, Wallet } from "@diversify/shared";
+import type { Analytics, Basket, HistoryNames, Portfolio, Settings, Strategy, VaultBackup, Wallet } from "@diversify/shared";
 import { CASH, CLOSE_CONFIRMATION } from "@diversify/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvmDriver } from "../src/chains/evm/driver.ts";
@@ -117,6 +117,11 @@ describe("what the owner reported", () => {
     expect((await call<Strategy[]>("GET", "/api/strategies")).body).toHaveLength(1);
     await ok(remove("strategies", w.strategy.id));
     expect((await call<Strategy[]>("GET", "/api/strategies")).body).toEqual([]);
+    // The history still says who and where.
+    expect((await call<HistoryNames>("GET", "/api/activity/names")).body).toEqual({
+      wallets: [w.eth, w.bsc].map((x) => ({ id: x.id, label: store().walletRecord(x.id)?.label, chain: x.chain, address: x.address })),
+      strategies: [{ id: w.strategy.id, name: "Lanes" }],
+    });
   });
 
   it("the statistics are the same before and after, the stablecoins kept included", async () => {

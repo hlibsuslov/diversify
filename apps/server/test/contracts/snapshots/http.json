@@ -142,6 +142,19 @@
    "read": true
   },
   {
+   "route": "GET /api/activity/names",
+   "response": {
+    "200": "GET /api/activity/names 200"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
+  },
+  {
    "route": "GET /api/activity/trace/:id",
    "params": "DELETE /api/address-book/:id params",
    "response": {
@@ -4404,6 +4417,74 @@
    "required": [
     "items",
     "total"
+   ],
+   "type": "object"
+  },
+  "GET /api/activity/names 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "strategies": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "id": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "name"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "wallets": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "id": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "label",
+       "chain",
+       "address"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "wallets",
+    "strategies"
    ],
    "type": "object"
   },
