@@ -235,6 +235,7 @@ function bridgeRow(r: Row): BridgeOpRow {
 }
 
 export function insertBridgeOp(store: Store, n: NewBridgeOp): BridgeOpRow {
+  store.assertNotRemoved(n.sourceWalletId, n.destWalletId);
   const id = n.id ?? randomUUID();
   const t = n.createdAt ?? now();
   store.db

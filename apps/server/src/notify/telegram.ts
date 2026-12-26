@@ -1029,7 +1029,7 @@ export class TelegramBot {
           keySendMessage(
             {
               key: id("keyName") ?? "?",
-              wallet: this.deps.store.getWallet(first.walletId)?.label ?? "Wallet",
+              wallet: this.deps.store.walletRecord(first.walletId)?.label ?? "Wallet",
               // With the address: a key can rename a wallet, so a name alone doesn't say where it goes.
               recipient: `${id("recipient") ? `${id("recipient")} ` : ""}(${shortAddress(id("to") ?? "")})`,
               items: sends.map((x) => ({ amount: views.amount(x.chain, x.assetIn, x.amountIn), symbol: views.symbol(x.chain, x.assetIn) })),
@@ -1044,8 +1044,8 @@ export class TelegramBot {
         return;
       }
       case "fund.apikey": {
-        const w = this.deps.store.getWallet(id("walletId") ?? "");
-        const s = this.deps.store.getStrategy(id("strategyId") ?? "");
+        const w = this.deps.store.walletRecord(id("walletId") ?? "");
+        const s = this.deps.store.strategyRecord(id("strategyId") ?? "");
         const asset = id("asset");
         if (!w || !s || !asset) return;
         await this.notify(
@@ -1171,7 +1171,7 @@ export class TelegramBot {
           amount: this.views.amount(d.chain, d.asset, d.amount),
           symbol: this.views.symbol(d.chain, d.asset),
           usdValue: d.usdValue,
-          walletLabel: store.getWallet(d.walletId)?.label ?? "wallet",
+          walletLabel: store.walletRecord(d.walletId)?.label ?? "wallet",
           chainName: CHAINS[d.chain].name,
           txUrl: explorerUrl(d.chain, "tx", d.txHash),
         },

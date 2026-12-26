@@ -91,25 +91,25 @@ describe("GET /api/assets/catalog", () => {
     expect((await catalog("kind=commodity&theme=silver")).rows.map((r) => r.ticker)).toEqual(["SLV"]);
   });
 
-  it("a page queues a few measurements at most, one per asset, and turning pages doesn't pile them up", async () => {
+  it("looking through pages asks for no measurement, and no row waits for one", async () => {
     for (let i = 0; i < 60; i++) {
       seed("bsc", addr(100 + i), `T${i}on`, `T${i}`);
       seed("ethereum", addr(300 + i), `T${i}on`, `T${i}`);
     }
-    const page = await catalog("kind=stock&limit=20");
-    expect([page.rows.length, page.total]).toEqual([20, 60]);
-    expect(app.liquidity.pending()).toBe(5);
-    expect(page.rows.filter((r) => r.queued).length).toBe(5);
-    for (const offset of [0, 20, 40, 0]) await catalog(`kind=stock&limit=20&offset=${offset}`);
-    expect(app.liquidity.pending()).toBeLessThanOrEqual(10);
+    for (const offset of [0, 20, 40, 0]) {
+      const page = await catalog(`kind=stock&limit=20&offset=${offset}`);
+      expect([page.rows.length, page.total]).toEqual([20, 60]);
+      expect(page.rows.filter((r) => r.queued || r.wait !== null)).toEqual([]);
+    }
+    expect(app.liquidity.pending()).toBe(0);
   });
 
-  it("when the first option was measured without an answer, the next one is measured", async () => {
-    seed("bsc", addr(1), "NVDAon", "NVDA");
-    seed("bsc", addr(2), "NVDAx", "NVDA", { provider: "xstocks" });
-    measure("bsc", addr(1), 0.1, "MARKET_CLOSED");
-    await catalog("kind=stock");
-    expect([app.liquidity.isQueued("bsc", addr(1)), app.liquidity.isQueued("bsc", addr(2))]).toEqual([false, true]);
+  it("a row says that its token waits in the queue when somebody else asked for it, and nothing of the queue's room", async () => {
+    for (let i = 0; i < 12; i++) seed("bsc", addr(100 + i), `T${i}on`, `T${i}`);
+    app.liquidity.enqueueLook(Array.from({ length: 10 }, (_, i) => ({ chain: "bsc" as const, address: addr(100 + i) })));
+    const page = await catalog("kind=stock&limit=20");
+    expect(page.rows.filter((r) => r.queued)).toHaveLength(10);
+    expect(page.rows.filter((r) => !r.queued).map((r) => r.wait)).toEqual([null, null]);
   });
 
   it("a foreign or halted share says why, is last, and is never measured", async () => {
@@ -124,7 +124,7 @@ describe("GET /api/assets/catalog", () => {
         .map((r) => r.why?.code)
         .sort(),
     ).toEqual(["foreign_listing", "halted"]);
-    expect(app.liquidity.pending()).toBe(1);
+    expect(app.liquidity.pending()).toBe(0);
   });
 
   it("the same page asked again soon is not ranked again; another buy size, or half a minute later, is", async () => {

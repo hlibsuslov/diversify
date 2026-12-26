@@ -75,6 +75,13 @@ export interface LiquidityProfileOptions {
   stock?: boolean;
 }
 
+/** One measured size as a profile's step. */
+export const liquidityStep = (s: Tradability["sizes"][number]): LiquidityStep => ({
+  usd: s.usd,
+  costPct: quotedBothWays(s) ? buyCostPct(s) : null,
+  status: s.status,
+});
+
 const stepFails = (s: LiquidityStep, limitPct: number) => (s.costPct === null ? NO_FILL_STATUSES.has(s.status) : s.costPct > limitPct);
 /** The measured size just below the buy already fails: so does the buy. */
 function smallerStepFails(steps: readonly LiquidityStep[], buyUsd: number, limitPct: number): boolean {
@@ -119,7 +126,7 @@ export function liquidityProfile(chain: ChainKey, token: string, t: Tradability 
     };
 
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
-  const steps: LiquidityStep[] = sizes.map((s) => ({ usd: s.usd, costPct: quotedBothWays(s) ? buyCostPct(s) : null, status: s.status }));
+  const steps: LiquidityStep[] = sizes.map(liquidityStep);
   const stale = Date.parse(opts.now) - Date.parse(t.checkedAt) > maxAge;
   // Capacity counts from the buy upward: a size below the buy (a $1 quote eaten by fixed costs) says nothing about it.
   const start = steps.findIndex((x) => x.usd >= buyUsd);

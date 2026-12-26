@@ -36,8 +36,8 @@ interface Budget {
 interface Waiter {
   group: JupiterGroup;
   background: boolean;
-  /** 0: a trade's swap build, 1: anything else a buy or a person waits for, 2: background work. */
-  rank: 0 | 1 | 2;
+  /** 0: a trade's swap build, 1: anything else a buy or a person waits for, 2: a person's look at a token (RPC priority 2), 3: background work. */
+  rank: 0 | 1 | 2 | 3;
   go: () => void;
 }
 
@@ -59,14 +59,14 @@ export class JupiterPace {
 
   /**
    * Resolves when a request of this group may start; each one ends with `answered`. First come, first served, except that a swap build (`build`)
-   * goes before the searches and labels it shares a budget with, and background work (RPC priority 3) after every other request that can
-   * go: a buy never waits behind measuring (ADR 0007).
+   * goes before the searches and labels it shares a budget with, a check a person asked for (RPC priority 2) after what a buy asks, and background
+   * work (priority 3) after every other request that can go: a buy never waits behind measuring (ADR 0007).
    */
   turn(group: JupiterGroup, build = false): Promise<void> {
     if (this.gapMs <= 0) return Promise.resolve();
     return new Promise<void>((go) => {
-      const background = currentRpcPriority() >= 3;
-      this.waiters.push({ group, background, rank: background ? 2 : build ? 0 : 1, go });
+      const priority = currentRpcPriority();
+      this.waiters.push({ group, background: priority >= 3, rank: priority >= 2 ? priority : build ? 0 : 1, go });
       this.pump();
     });
   }

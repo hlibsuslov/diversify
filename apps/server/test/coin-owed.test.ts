@@ -184,6 +184,22 @@ describe("bought coin that the gas reserve keeps back", () => {
     expect(forwards().reduce((sum, e) => sum + BigInt(e.amountIn), 0n)).toBe(b.got);
   });
 
+  it("stays there when the wallet of ours it was owed to was deleted since: its key is gone", async () => {
+    const to = await setupWallet("Savings");
+    const { w, buy } = await buyer(to.address);
+    const b = await buy();
+    setReserve((await balance(w.address)) - b.got / 3n);
+    const { id } = forwards()[0]!;
+    await app.executor.drive(id, 1);
+    app.store.removeWallet(to.id);
+    expect((await look(id)).status).toBe("confirmed");
+    expect(forwards()).toHaveLength(1);
+    expect(publicExecution(app.store.getExecution(id)!).note).toMatch(/^Kept \S+ MOCK on the wallet for network fees$/);
+    expect(app.store.listEvents({ type: "forward.recipient_removed", limit: 5 })).toMatchObject([{ data: { executionId: id, to: to.address } }]);
+    app.executor.recover();
+    expect(forwards()).toHaveLength(1);
+  });
+
   it("a transfer with no room at all waits instead of ending", async () => {
     const { w, buy } = await buyer(COLD);
     const b = await buy();

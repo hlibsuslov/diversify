@@ -43,18 +43,3 @@ export function OldSources({ kind }: { kind?: AssetKind }) {
     </ul>
   );
 }
-
-/** Every list and its age, in one line: "Lists read: CoinGecko 3 h ago · xStocks 5 h ago". */
-export function SourceAges() {
-  const t = useT();
-  const sources = useCatalogSources();
-  if (sources.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-1">
-      <p className="text-xs text-muted-foreground tabular-nums">
-        {t("sources.read")}: {sources.map((s) => `${s.label} ${s.lastSuccessAt ? timeAgo(s.lastSuccessAt) : "—"}`).join(" · ")}
-      </p>
-      <OldSources />
-    </div>
-  );
-}

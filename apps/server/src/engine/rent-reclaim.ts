@@ -146,8 +146,9 @@ export class RentReclaimer {
     if (chosen.length === 0 || !worthClosing(rent, await driver.estimateCloseAccountsFee(chosen.length, this.d.feeLevel))) return null;
 
     const mode = this.d.store.getSettings().tradingMode;
-    // The switches may have moved while the chain was read: looked at again and written in one step.
+    // The switches may have moved, or the wallet been removed, while the chain was read: looked at again and written in one step.
     const e = this.d.store.transaction(() => {
+      if (!this.d.store.getWallet(wallet.id)) return null;
       if (!this.live(wallet.chain) || this.d.store.getSettings().tradingMode !== mode || this.closedSince(wallet.id, now - RECLAIM_EVERY_MS)) return null;
       return this.d.store.insertExecution({
         kind: "close_accounts",

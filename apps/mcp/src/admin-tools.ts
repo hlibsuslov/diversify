@@ -257,7 +257,7 @@ export function adminTools(): Tool[] {
     defineTool({
       name: "delete_basket",
       title: "Delete a basket",
-      description: "Delete a basket. Refused while a strategy uses it. Needs the admin scope.",
+      description: "Delete a basket. Refused while a strategy that is not archived uses it. Needs the admin scope.",
       inputSchema: { basketId: idField("Basket") },
       annotations: CHANGES,
       async run({ basketId }, { api }) {
@@ -327,7 +327,7 @@ export function adminTools(): Tool[] {
       name: "delete_strategy",
       title: "Delete a strategy",
       description:
-        "Delete a strategy no money ever went through (a draft). One that ran is refused by the server with has_history: close it with close_strategy instead, which keeps its history. Refused here while it is enabled. Needs the admin scope.",
+        "Delete a strategy: a draft, or an archived one. One money went through is refused with not_closed until close_strategy has archived it. Its purchases stay in the portfolio, unless the owner set history to be erased: then only the owner can delete it. Refused here while it is enabled. Needs the admin scope.",
       inputSchema: { strategyId: idField("Strategy") },
       annotations: CHANGES,
       async run({ strategyId }, { api }) {

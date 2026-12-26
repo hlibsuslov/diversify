@@ -11,6 +11,7 @@ import type { SignedTx } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow } from "../src/db/store.ts";
 import { BooksWatch } from "../src/engine/books.ts";
+import { convertResult } from "../src/engine/convert.ts";
 import { neverLanded } from "../src/engine/landing.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { NORMAL_AGE_MS, stuckOperations } from "../src/engine/stuck.ts";
@@ -31,7 +32,7 @@ let s: Strategy;
 let clock: number;
 let books: BooksWatch;
 
-async function call<T>(method: "GET" | "POST" | "PATCH", url: string, body?: unknown): Promise<{ status: number; body: T }> {
+async function call<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<{ status: number; body: T }> {
   const res = await server.inject({ method, url, payload: body as object });
   return { status: res.statusCode, body: res.json() as T };
 }
@@ -220,6 +221,33 @@ describe("a failed resend", () => {
     expect(row(e.id).status).toBe("submitted");
     clock += 31 * MIN;
     expect((await books.tick()).stuck).toMatchObject([{ id: e.id, reason: "unconfirmed", detail: expect.stringMatching(/429/) }]);
+  });
+});
+
+describe("a buy for a wallet of ours that was deleted since (ADR 0029)", () => {
+  it("ends when its swap turns up after all, sends nothing to the address whose key is gone, and says so", async () => {
+    const to = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Savings" })).body;
+    await call("POST", "/api/address-book", { chain: "mock", address: to.address, label: "Savings", password: PASSWORD });
+    const { id, ...body } = s;
+    expect((await call("PUT", `/api/strategies/${id}`, { ...body, destination: { mode: "forward", address: to.address } })).status).toBe(200);
+    const e = await givenUp();
+    expect(e).toMatchObject({ toAddress: to.address, delivery: "forward" });
+    await cancel(e.id);
+    await call("POST", `/api/strategies/${id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION });
+    await app.scheduler.tick();
+    expect((await call("DELETE", `/api/wallets/${to.id}`, { transactionsChecked: true })).status).toBe(200);
+
+    vi.mocked(app.chains.mock.broadcast).mockRestore();
+    await app.chains.mock.broadcast(e.txs.at(-1)!.signed);
+    clock += 11 * MIN;
+    await books.tick();
+    expect((await app.executor.drive(e.id)).status).toBe("confirmed");
+    expect(app.store.listExecutions({ kind: "forward", limit: 10, offset: 0 }).total).toBe(0);
+    expect(events("forward.recipient_removed")).toMatchObject([{ level: "warn", data: { executionId: e.id, to: to.address } }]);
+    expect((await books.tick()).stuck).toMatchObject([{ id: e.id, reason: "not_delivered", action: "dismiss" }]);
+    // A conversion reads it the same: over, not on its way for ever.
+    app.store.db.prepare("UPDATE executions SET kind = 'manual_buy', params = json_set(params, '$.groupId', 'group') WHERE id = ?").run(e.id);
+    expect(convertResult(app.store, "group")).toMatchObject({ inFlight: 0, failed: 1 });
   });
 });
 

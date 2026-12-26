@@ -273,7 +273,7 @@ function safeActiveBasket(store: Store, s: StrategyRow) {
 /**
  * Deposits that arrived while a strategy was still switched off and that it takes a share of: real ones on its wallets made since the
  * strategy was created (and no older than maxAgeSec), not credited to it yet, oldest first. Money that came before the strategy had the
- * wallet is not its (takesDeposit).
+ * wallet is not its (takesDeposit); nor is a deposit of a strategy whose history was erased: who took how much of it is no longer known.
  */
 export function missedDeposits(store: Store, s: StrategyRow, createdAt: string, maxAgeSec: number): { wallet: WalletRow; deposit: DepositRow }[] {
   const since = new Date(Math.max(Date.parse(createdAt), Date.now() - maxAgeSec * 1000)).toISOString();
@@ -283,7 +283,10 @@ export function missedDeposits(store: Store, s: StrategyRow, createdAt: string, 
     const wallet = store.getWallet(walletId);
     if (!wallet || wallet.role !== "deposit") continue;
     const ids = store.db
-      .prepare("SELECT id FROM deposits WHERE wallet_id = ? AND status = 'confirmed' AND simulated = 0 AND detected_at >= ? ORDER BY detected_at, rowid")
+      .prepare(
+        `SELECT id FROM deposits d WHERE wallet_id = ? AND status = 'confirmed' AND simulated = 0 AND detected_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM erased_deposits e WHERE e.wallet_id = d.wallet_id AND e.tx_hash = d.tx_hash) ORDER BY detected_at, rowid`,
+      )
       .all(wallet.id, since) as { id: string }[];
     for (const { id } of ids) {
       const deposit = store.getDeposit(id);

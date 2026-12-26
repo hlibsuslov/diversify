@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   defaultSources,
   type CrossChainSettingsPatch,
+  type HistorySettings,
   type KeySendChange,
   type ReclaimRentSettings,
   type RpcTestRequest,
@@ -14,7 +15,7 @@ import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
 export type SettingsPatchInput = Partial<
-  Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends" | "keyBuys" | "reclaimRent">
+  Omit<Settings, "tradingMode" | "liveAllowedByEnv" | "killSwitch" | "sources" | "crossChain" | "keySends" | "keyBuys" | "reclaimRent" | "history">
 >;
 
 export function useSettings() {
@@ -63,6 +64,12 @@ export const useSetCrossChain = () => useSettingsMutation((patch: CrossChainSett
 
 /** Owner-only: whether the engine closes empty Solana token accounts by itself (ADR 0026). */
 export const useSetReclaimRent = () => useSettingsMutation((v: ReclaimRentSettings) => api.patch("/settings/reclaim-rent", v));
+
+/** Owner-only: whether removing a wallet, strategy or basket keeps its history or erases it (ADR 0029). */
+export const useSetHistory = () => useSettingsMutation((v: HistorySettings) => api.patch("/settings/history", v));
+
+/** Whether removing something erases its history now: the confirmations say which. */
+export const useErasesHistory = (): boolean => useSettings().data?.history?.onRemove === "erase";
 
 /** Owner-only: the most API keys may send, or spend on buying, in 24 hours. Raising it carries the master password: not kept, and the dialog shows a refusal. */
 export const useSetKeyLimit = (limit: "key-sends" | "key-buys", { silent = false } = {}) =>

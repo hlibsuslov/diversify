@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ChainKey, normalizeAsset } from "./chains.ts";
-import { BaseUnits, Deposit, Execution, type ExecutionStatus } from "./api.ts";
+import { BaseUnits, Deposit, Execution, Wallet, type ExecutionStatus } from "./api.ts";
 import { BatchProgress } from "./batch-progress.ts";
 import { BatchTiming } from "./buy-timing.ts";
 import { BridgeOp } from "./crosschain.ts";
@@ -197,6 +197,13 @@ export const ActivityFeedItem = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("execution"), at: Iso, execution: Execution }),
 ]);
 export type ActivityFeedItem = z.infer<typeof ActivityFeedItem>;
+
+/** Names for the ids in the history: every wallet and strategy, an archived or removed one too (ADR 0029). An erased one has none. */
+export const HistoryNames = z.object({
+  wallets: z.array(Wallet.pick({ id: true, label: true, chain: true, address: true })),
+  strategies: z.array(z.object({ id: Id, name: z.string() })),
+});
+export type HistoryNames = z.infer<typeof HistoryNames>;
 
 export const ActivityFeedPage = z.object({ items: z.array(ActivityFeedItem), total: z.number().int() });
 export type ActivityFeedPage = z.infer<typeof ActivityFeedPage>;

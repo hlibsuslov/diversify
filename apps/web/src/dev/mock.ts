@@ -5,9 +5,12 @@
  * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off;
  * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
+ * buying: a buy is due when a token's check starts; no-answer: no venue answers a check; budget: the day's checks are used up;
  * errors: the same failures on several buys and chains)
  */
 import {
+  AvailabilityCheckRequest,
+  AvailabilityDepth,
   basketChains,
   basketDiffIsEmpty,
   DestinationIcon,
@@ -18,6 +21,7 @@ import {
   CASH,
   catchUpOf,
   CHAINS,
+  destinationAddresses,
   cleanSources,
   diffBasket,
   formatUnits,
@@ -103,6 +107,7 @@ import {
   isUsMarketOpen,
   type PlacementContext,
   previewLanes,
+  explorerUrl,
   type ErrorAbout,
   subBasket,
   type TokenPricing,
@@ -115,6 +120,7 @@ import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import { catalogTokens, mockCatalog } from "./mock-catalog";
+import { MockChecks } from "./mock-checks";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
@@ -632,6 +638,10 @@ route("PATCH", "/settings/reclaim-rent", ({ body }) => {
   db.settings.reclaimRent = { enabled: body.enabled === true };
   return db.settings;
 });
+route("PATCH", "/settings/history", ({ body }) => {
+  db.settings.history = { onRemove: body.onRemove === "erase" ? "erase" : "keep" };
+  return db.settings;
+});
 route("PATCH", "/settings/cross-chain", ({ body }) => {
   Object.assign(db.settings.crossChain, body);
   return db.settings;
@@ -747,6 +757,12 @@ route("POST", "/settings/kill-switch", ({ body }) => {
   return db.settings;
 });
 
+/** What was removed with its history kept: no list has it, the statistics and the names do. */
+const removed: { wallets: Wallet[]; strategies: Strategy[]; baskets: Basket[] } = { wallets: [], strategies: [], baskets: [] };
+const keepsHistory = () => db.settings.history.onRemove === "keep";
+const strategyRecords = () => [...db.strategies, ...removed.strategies];
+const basketRecords = () => [...db.baskets, ...removed.baskets];
+
 // Wallets
 const hdIndexOf = (path: string | null): number =>
   Number((path && (/^m\/44'\/60'\/0'\/0\/(\d+)$/.exec(path) ?? /^m\/44'\/501'\/(\d+)'\/0'$/.exec(path))?.[1]) ?? -1);
@@ -806,10 +822,53 @@ function deriveMockWallet(body: Json): Wallet {
   return w;
 }
 route("PATCH", "/wallets/:id", ({ params, body }) => Object.assign(find(db.wallets, params.id, "Wallet"), body));
-route("DELETE", "/wallets/:id", ({ params }) => {
-  find(db.wallets, params.id, "Wallet");
-  db.wallets = db.wallets.filter((w) => w.id !== params.id);
-  db.strategies = db.strategies.filter((s) => s.walletId !== params.id);
+// ?mock=unproven: a transfer from "Spare address" and one to it were given up on, and nothing proves that they never landed.
+if (flags.has("unproven")) {
+  const spare = db.wallets.find((w) => w.id === "w_eth_spare")!;
+  const given = {
+    chain: spare.chain,
+    kind: "withdraw",
+    status: "failed",
+    mode: "live",
+    fundsStatus: "UNVERIFIED",
+    assetIn: NATIVE,
+    amountIn: "1000000",
+  } as const;
+  const error = "Transaction looks expired, but no node can prove that it never landed";
+  for (const over of [
+    { walletId: spare.id, toAddress: `0x${seed.hex(40)}` },
+    { walletId: "w_eth1", toAddress: spare.address },
+  ])
+    newExecution({ ...given, ...over, error, txHash: `0x${seed.hex(64)}` });
+}
+/** Its key would be gone when the money arrives (engine/removal.ts). */
+function assertNothingSentTo(wallet: Wallet): void {
+  const here = (address: string | null) => address?.toLowerCase() === wallet.address.toLowerCase();
+  const senders = db.strategies.filter((s) => s.lifecycle !== "archived" && destinationAddresses(s.destination).some(here));
+  if (senders.length > 0)
+    throw new MockHttpError(409, "wallet_receives", `These strategies send what they buy to this wallet: ${senders.map((s) => s.name).join(", ")}`, {
+      strategies: senders.map(({ id, name }) => ({ id, name })),
+    });
+  if (primaryWallets.some((p) => p.walletId === wallet.id))
+    throw new MockHttpError(409, "wallet_is_primary", `This is your primary wallet on ${CHAINS[wallet.chain].name}: closed strategies' money goes back to it`);
+  if (db.executions.some((e) => e.chain === wallet.chain && here(e.toAddress) && ["pending", "held", "submitted"].includes(e.status)))
+    throw new MockHttpError(409, "wallet_expects_money", "A transfer to this wallet has not landed yet");
+}
+route("DELETE", "/wallets/:id", ({ params, body }) => {
+  const wallet = find(db.wallets, params.id, "Wallet");
+  const users = walletUse(wallet).strategies;
+  if (users.length > 0) throw new MockHttpError(409, "wallet_used", `This wallet is used by: ${users.map((s) => s.name).join(", ")}`, { strategies: users });
+  if (wallet.hasKey) assertNothingSentTo(wallet);
+  // What the server can't settle itself: given up on, and nothing proves that it never landed.
+  const unproven = db.executions.filter(
+    (e) => e.fundsStatus === "UNVERIFIED" && e.status === "failed" && (e.walletId === wallet.id || e.toAddress?.toLowerCase() === wallet.address.toLowerCase()),
+  );
+  if (unproven.length > 0 && body?.transactionsChecked !== true)
+    throw new MockHttpError(409, "wallet_unproven", "Transactions from or to this wallet were given up, and nothing proves that they never landed", {
+      transactions: unproven.map((e) => ({ chain: e.chain, hash: e.txHash!, url: explorerUrl(e.chain, "tx", e.txHash!) })),
+    });
+  db.wallets = db.wallets.filter((w) => w.id !== wallet.id);
+  if (keepsHistory()) removed.wallets.push(wallet);
   return { ok: true };
 });
 route("GET", "/wallets/:id/balances", ({ params }) => {
@@ -1635,6 +1694,17 @@ function detailOf(t: Token): Token {
   };
   return { ...t, pricing };
 }
+// ?mock=buying: a buy is due for the first seconds of every check. ?mock=no-answer: no venue answers one.
+const checks = new MockChecks(db.assessments, { budget: mockWait, noAnswer: flags.has("no-answer"), buyMs: flags.has("buying") ? 4_000 : 0 });
+const checkedToken = (params: Record<string, string | undefined>) => {
+  const t = tokenOf(params.chain as string, params.address as string);
+  if (!t) throw new MockHttpError(404, "not_in_catalog", "This token is not in the catalog");
+  return t;
+};
+route("POST", "/tokens/:chain/:address/check", ({ params, body }) => checks.start(checkedToken(params), AvailabilityCheckRequest.parse(body).depth));
+route("GET", "/tokens/:chain/:address/check", ({ params, query: q }) =>
+  checks.view(checkedToken(params), AvailabilityDepth.default("quick").parse(q.get("depth") ?? undefined)),
+);
 route("GET", "/tokens/:chain/:address", ({ params }) => {
   const t = tokenOf(params.chain as string, params.address as string);
   if (!t) throw new MockHttpError(404, "not_found", "Token not found");
@@ -2019,8 +2089,14 @@ route("PUT", "/baskets/:id", ({ params, body }) => {
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
   find(db.baskets, params.id, "Basket");
-  const used = db.strategies.find((s) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(params.id as string));
-  if (used) throw new MockHttpError(409, "basket_in_use", `"${used.name}" still uses this basket. Pick another basket there first.`);
+  const users = db.strategies.filter(
+    (s) => s.lifecycle !== "archived" && (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(params.id as string),
+  );
+  if (users.length)
+    throw new MockHttpError(409, "in_use", `Used by: ${users.map((s) => s.name).join(", ")}`, {
+      strategies: users.map(({ id, name }) => ({ id, name })),
+    });
+  if (keepsHistory()) removed.baskets.push(...db.baskets.filter((b) => b.id === params.id));
   db.baskets = db.baskets.filter((b) => b.id !== params.id);
   return { ok: true };
 });
@@ -2402,8 +2478,11 @@ route("POST", "/strategies/:id/close", ({ params, body }) => {
   return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0, ...(conversion ? { conversion } : {}) };
 });
 route("DELETE", "/strategies/:id", ({ params }) => {
-  find(db.strategies, params.id, "Strategy");
-  db.strategies = db.strategies.filter((s) => s.id !== params.id);
+  const strategy = find(db.strategies, params.id, "Strategy");
+  if (strategy.lifecycle !== "draft" && strategy.lifecycle !== "archived")
+    throw new MockHttpError(409, "not_closed", "Money has moved through this strategy: close it before deleting it");
+  db.strategies = db.strategies.filter((s) => s.id !== strategy.id);
+  if (strategy.lifecycle === "archived" && keepsHistory()) removed.strategies.push(strategy);
   return { ok: true };
 });
 route("POST", "/strategies/:id/preview", ({ params }) => previewOf(find(db.strategies, params.id, "Strategy")));
@@ -2442,6 +2521,10 @@ route("POST", "/strategies/:id/fund", ({ params, body }) => {
 // Activity
 route("GET", "/activity/feed", ({ query: q }) => activity?.feed(q) ?? { items: [], total: 0 });
 route("GET", "/errors", ({ query: q }) => mockErrorReport(db, ErrorReportQuery.parse(Object.fromEntries(q)), flags.has("errors")));
+route("GET", "/activity/names", () => ({
+  wallets: [...db.wallets, ...removed.wallets].map(({ id, label, chain, address }) => ({ id, label, chain, address })),
+  strategies: strategyRecords().map(({ id, name }) => ({ id, name })),
+}));
 route("GET", "/activity/trace/:id", ({ params }) => {
   const trace = activity?.trace(params.id as string);
   if (!trace) throw new MockHttpError(404, "not_found", "No batch or transaction with this id");
@@ -2706,8 +2789,12 @@ route("GET", "/analytics", ({ query: q }) => {
   return { ...data, includePaper: q.get("includePaper") !== "false" };
 });
 const scopeOf = (q: URLSearchParams) => PortfolioQuery.parse(Object.fromEntries(q));
-route("GET", "/portfolio", ({ query: q }) => buildMockPortfolio(db.strategies, db.baskets, db.tokens, scopeOf(q)));
-route("GET", "/portfolio/asset", ({ query: q }) => buildMockAssetHistory(db.strategies, db.baskets, db.tokens, q.get("id") ?? "", scopeOf(q)));
+route("GET", "/portfolio", ({ query: q }) => {
+  const portfolio = buildMockPortfolio(strategyRecords(), basketRecords(), db.tokens, scopeOf(q));
+  const gone = new Set(removed.strategies.map((s) => s.id));
+  return { ...portfolio, strategies: portfolio.strategies.map((s) => (gone.has(s.id) ? { ...s, removed: true } : s)) };
+});
+route("GET", "/portfolio/asset", ({ query: q }) => buildMockAssetHistory(strategyRecords(), basketRecords(), db.tokens, q.get("id") ?? "", scopeOf(q)));
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
   return page(
@@ -3060,7 +3147,9 @@ route("PATCH", "/address-book/:id", ({ params, body }) => {
 });
 route("DELETE", "/address-book/:id", ({ params }) => {
   const entry = find(db.addressBook, params.id, "Address");
-  const users = db.strategies.filter((s) => s.destination.mode === "forward" && s.destination.address.toLowerCase() === entry.address.toLowerCase());
+  const users = db.strategies.filter(
+    (s) => s.lifecycle !== "archived" && s.destination.mode === "forward" && s.destination.address.toLowerCase() === entry.address.toLowerCase(),
+  );
   if (users.length) throw new MockHttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
   db.addressBook = db.addressBook.filter((e) => e.id !== entry.id);
   return { ok: true };

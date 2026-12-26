@@ -50,6 +50,16 @@ describe("loadConfig", () => {
 });
 
 describe("mapHttpError", () => {
+  it("shows the transactions a refusal asks to be checked", () => {
+    const transactions = [{ chain: "ethereum", hash: "0x1", url: "https://etherscan.io/tx/0x1" }];
+    const raw = JSON.stringify({ error: "wallet_unproven", message: "Given up.", nextAction: "Check each.", about: { transactions } });
+    expect(mapHttpError(409, raw, null)).toMatchObject({
+      code: "wallet_unproven",
+      message: expect.stringMatching(/Given up\.\nhttps:\/\/etherscan\.io\/tx\/0x1$/),
+      nextAction: "Check each.",
+    });
+  });
+
   const body = (message: string) => JSON.stringify({ error: "x", message });
 
   it.each([

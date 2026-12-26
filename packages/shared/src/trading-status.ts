@@ -43,23 +43,42 @@ const WORKS = new Set(["TRADABLE", "TRADABLE_WITH_LIMITS"]);
 /** The smallest figure of a list, or null for an empty one (Math.min would answer Infinity). */
 const least = (xs: number[]): number | null => (xs.length ? Math.min(...xs) : null);
 
+/** A quick check newer than the measurement reads its sizes along with it while they are at most this old (as long as a size is kept: ADR 0007). */
+const SIZES_KEPT_MS = 24 * 3_600_000;
+
 /**
- * The summary of a token's last assessment, or null for a token never assessed. Which size decides: any size that works makes the
- * token available (from the smallest that works; "now" when that is the smallest size quoted). Without one, the reason the smallest
- * size failed decides, and a route only a read-only venue quotes shows as an alternative route.
+ * The summary of a token's last assessment, or null for a token never assessed. A quick check newer than every measured size decides
+ * whether the token can be bought: where it can, the measured sizes say the range, and where it can't, they are older and say nothing.
  */
 export function tradabilitySummary(t: Tradability | null): TradabilitySummary | null {
   if (!t) return null;
+  const { quick } = t;
+  if (!quick) return summaryOf(t);
+  const at = Date.parse(quick.checkedAt ?? t.checkedAt);
+  const timeOf = (s: Tradability["sizes"][number]) => Date.parse(s.checkedAt ?? t.checkedAt);
+  if (t.sizes.some((s) => timeOf(s) > at)) return summaryOf(t);
+  const checkedAt = new Date(at).toISOString();
+  const sizes = WORKS.has(quick.status) ? t.sizes.filter((s) => s.usd !== quick.usd && at - timeOf(s) < SIZES_KEPT_MS) : [];
+  return summaryOf({ checkedAt, sizes: [quick, ...sizes] });
+}
+
+/**
+ * Which size decides: any size that works makes the token available (from the smallest that works; "now" when that is the smallest size
+ * quoted). Without one, the reason the smallest size failed decides, and a route only a read-only venue quotes shows as an alternative
+ * route. Its time is the latest answer that says so: a size kept from an earlier check doesn't make a new one look old.
+ */
+function summaryOf(t: Pick<Tradability, "checkedAt" | "sizes">): TradabilitySummary {
   const working = t.sizes.filter((s) => WORKS.has(s.status));
   const from = least(working.map((s) => s.usd));
   const smallest = working.find((s) => s.usd === from);
   const quotedFrom = least(t.sizes.map((s) => s.usd));
+  const said = (working.length ? working : t.sizes).map((s) => Date.parse(s.checkedAt ?? t.checkedAt));
   const base = {
     fromUsd: from,
-    maxTradableUsd: t.maxTradableUsd,
+    maxTradableUsd: working.length ? Math.max(...working.map((s) => s.usd)) : null,
     canBuy: working.length > 0,
     canSell: t.sizes.some((s) => s.sell !== null),
-    checkedAt: t.checkedAt,
+    checkedAt: said.length ? new Date(Math.max(...said)).toISOString() : t.checkedAt,
     venue: smallest?.buy?.source ?? null,
   };
   if (working.length > 0) return { ...base, status: from !== null && quotedFrom !== null && from > quotedFrom ? "available_from" : "available_now" };

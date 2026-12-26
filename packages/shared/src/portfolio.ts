@@ -84,7 +84,8 @@ export const Portfolio = z.object({
   /** Real and test trades are never added up. */
   mode: PortfolioMode,
   buys: z.object({ live: z.number(), paper: z.number() }),
-  strategies: z.array(z.object({ id: z.string(), name: z.string(), archived: z.boolean() })),
+  /** Those that bought something. `removed`: no longer in the list of strategies, but what it bought still counts. */
+  strategies: z.array(z.object({ id: z.string(), name: z.string(), archived: z.boolean(), removed: z.boolean().optional() })),
   assets: z.array(PortfolioAsset),
   positions: z.array(PortfolioPosition),
   /** One point a day from the first buy to today, oldest first. */

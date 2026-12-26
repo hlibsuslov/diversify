@@ -697,6 +697,7 @@ export function settingsText(s: Settings): string {
     `Market data sources (only public token addresses are sent): ${sources}`,
     `Execution venues beyond the pinned routes (owner-only): Jupiter /order ${s.venues.jupiterOrder.enabled ? "on" : "off"}, Uniswap API ${s.venues.uniswapApi.enabled ? "on" : "off"}, KyberSwap ${s.venues.kyberswap.enabled ? "on" : "off"}`,
     `Empty Solana token accounts are closed automatically, their rent returning to the wallet (owner-only): ${s.reclaimRent.enabled ? "on" : "off"}`,
+    `When a wallet, strategy or basket is removed, its history is (owner-only): ${s.history.onRemove === "erase" ? "erased for good" : "kept"}`,
   ].join("\n");
 }
 

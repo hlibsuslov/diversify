@@ -27,7 +27,7 @@ import { lifecycleOf } from "../engine/lifecycle.ts";
 export async function view(app: App, s: StrategyRow): Promise<Strategy> {
   const laneRows = app.store.lanesOf(s);
   // Each credit is on a wallet of a chain: a strategy with lanes has a pot on each, and an asset is priced on its own chain.
-  const chainOf = (walletId: string): ChainKey => app.store.getWallet(walletId)?.chain ?? s.chain;
+  const chainOf = (walletId: string): ChainKey => app.store.walletRecord(walletId)?.chain ?? s.chain;
   const byAsset = new Map<string, { chain: ChainKey; asset: string; amount: bigint }>();
   for (const c of app.store.openCredits(s.id)) {
     const chain = chainOf(c.walletId);
@@ -50,7 +50,7 @@ export async function view(app: App, s: StrategyRow): Promise<Strategy> {
       ...(laneRows.length ? { chain } : {}),
     });
   }
-  const lanes = laneRows.map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.getWallet(l.walletId)?.address ?? "" }));
+  const lanes = laneRows.map((l) => ({ chain: l.chain, walletId: l.walletId, address: app.store.walletRecord(l.walletId)?.address ?? "" }));
   const laneState = laneRows.length
     ? await laneStates(
         app,

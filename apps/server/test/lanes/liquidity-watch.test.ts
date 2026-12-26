@@ -20,11 +20,11 @@ import {
   MAX_LOOKED,
   MAX_OWN_SIZES,
   MAX_QUEUE,
-  mergeMeasurement,
   PRIORITY,
   YIELD_MS,
   type LiquidityWatchDeps,
 } from "../../src/engine/liquidity-watch.ts";
+import { mergeMeasurement } from "../../src/engine/measurements.ts";
 import { previewPlacement, type PlacementDeps } from "../../src/engine/placement.ts";
 import { assessTradability, buysDue, lastTradability, NotInCatalogError } from "../../src/engine/tradability.ts";
 
@@ -96,12 +96,11 @@ function tradability(
   };
 }
 
-/** Like assessTradability: it stores what it measured. */
+/** Like assessTradability asked by the queue (`keep: false`): the queue stores what it measured. */
 function assessing(result: (i: Parameters<LiquidityWatchDeps["assess"]>[0]) => Tradability | Error) {
   return vi.fn(async (i: Parameters<LiquidityWatchDeps["assess"]>[0]) => {
     const r = result(i);
     if (r instanceof Error) throw r;
-    app.store.setKv(`tradability:${i.chain}:${i.token}`, r);
     return r;
   });
 }
@@ -137,7 +136,7 @@ describe("enqueue", () => {
 
     expect(await w.step()).toBe(GAP_MS);
     expect(assess).toHaveBeenCalledTimes(1);
-    expect(assess.mock.calls[0]![0]).toEqual({ chain: "ethereum", token: t, sizesUsd: [10, 100, 250, 1_000, 10_000], stopAfterNoFill: true });
+    expect(assess.mock.calls[0]![0]).toEqual({ chain: "ethereum", token: t, sizesUsd: [10, 100, 250, 1_000, 10_000], stopAfterNoFill: true, keep: false });
     expect(w.pending()).toBe(0);
     expect(w.isQueued("ethereum", t)).toBe(false);
   });

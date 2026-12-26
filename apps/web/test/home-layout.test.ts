@@ -161,3 +161,17 @@ describe("an editing session", () => {
     expect(undoChange(session)).toBe(session);
   });
 });
+
+describe("a very wide Home", () => {
+  it("deals the compact blocks into as many columns as there is room and blocks for", () => {
+    const columns = (max: number) =>
+      arrange(DEFAULT_LAYOUT.items, max).flatMap((b) => (b.kind === "columns" ? [b.columns.map((c) => c.map((x) => x.id))] : []));
+    expect(columns(2)).toEqual([
+      [
+        ["deposits", "strategies"],
+        ["holdings", "recent"],
+      ],
+    ]);
+    expect(columns(4)).toEqual([[["deposits"], ["holdings"], ["strategies"], ["recent"]]]);
+  });
+});

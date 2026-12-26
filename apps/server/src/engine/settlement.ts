@@ -65,6 +65,12 @@ export function spendState(e: Pick<ExecutionRow, "kind" | "status" | "amountIn" 
   return { kind: "spent", amount: 0n };
 }
 
+/** The transactions that leave it uncertain (spendState): still open, landed without a confirmed trade, or given up on without proof. */
+export const unknownTxs = (e: Pick<ExecutionRow, "kind" | "txs">): ExecutionRow["txs"] =>
+  e.txs.filter(
+    (t) => t.state === "signed" || t.state === "submitted" || (movesMoney(e, t) && (t.state === "confirmed" || (t.state === "expired" && !t.neverLanded))),
+  );
+
 /** What the pot handed this buy: recorded when it was planned, or (older rows) its amount before anything changed it. */
 export function potAmount(e: Pick<ExecutionRow, "params" | "amountIn">): bigint {
   const planned = e.params.potAmountIn;
@@ -76,11 +82,17 @@ export function unbackedAmount(e: Pick<ExecutionRow, "params">): bigint {
   return typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : 0n;
 }
 
+/** The owner looked at what was given up on and said that none of it can still land (removal.ts, ADR 0029). A proof that it did wins all the same. */
+export const ownerChecked = (e: Pick<ExecutionRow, "params">): boolean => e.params.ownerChecked === true;
+
 /**
  * Pot buys that ended without anybody knowing whether their swap landed, and whose money was not returned: it is not the pot's any
  * more, and not free either (it may be back, or gone). Per wallet, or of every wallet.
  */
-export function unsettledBuys(store: Store, walletId?: string): ExecutionRow[] {
+export const unsettledBuys = (store: Store, walletId?: string): ExecutionRow[] => unprovenBuys(store, walletId).filter((e) => !ownerChecked(e));
+
+/** The same with those the owner answered for: what the chain itself has not settled. */
+export function unprovenBuys(store: Store, walletId?: string): ExecutionRow[] {
   // +kind: found by status, the few that failed. By kind SQLite would read every buy ever made.
   const rows = store.db
     .prepare(

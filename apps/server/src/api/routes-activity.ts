@@ -1,4 +1,4 @@
-import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, type ActivityFeedItem } from "@diversify/shared";
+import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, HistoryNames, type ActivityFeedItem } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { retriedMoveIds } from "../db/bridge-store.ts";
@@ -35,6 +35,11 @@ export function registerActivityRoutes(r: ZodApi, app: App): void {
     }
     return { items, total: page.total };
   });
+
+  r.get("/api/activity/names", { schema: { response: { 200: HistoryNames } } }, () => ({
+    wallets: app.store.walletRecords().filter((w) => w.label !== ""),
+    strategies: app.store.strategyRecords(),
+  }));
 
   // :id is a batch, one of its buys, or the transfer that followed a buy: all three tell the same story.
   r.get("/api/activity/trace/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: ActivityTrace } } }, async (req) => {

@@ -9,16 +9,17 @@ are bought in slices). Measurements: `docs/research/2026-12-17-liquidity.md`.
 The engine never trusts pool size. To know whether a token can be bought, it asks the venues it can trade on for a real,
 executable quote at the size of the buy, and then for the quote to sell exactly that amount straight back. Nothing is traded. What
 comes back decides: the token fills at that size, fills at a cost, does not fill, or the answer says nothing (a venue down, a
-closed stock market). This happens in three places: when you look at a token (the asset finder and basket editor queue a
-measurement), in the background for the tokens of enabled strategies (on a budget, ADR 0007), and right before every real buy (the live
+closed stock market). This happens in three places: when you ask about a token (an opened asset and the basket editor queue a
+measurement, a press on its availability checks it at once), in the background for the tokens of enabled strategies (on a budget, ADR 0007), and right before every real buy (the live
 quote and its checks). A token that fails before a buy for a reason of its own is set aside and checked again later; the rest of
 the basket goes on.
 
-## The three checks
+## The checks
 
 | When | What it does | Code |
 |---|---|---|
 | You look at a token (at most 10 per look), hourly for enabled strategies' baskets, first for a batch due within 2 h | Quotes it at $10, $100, $1,000 and $10,000, both ways, stopping at the first size that doesn't fill; builds one profile: cost per size, "comfortable up to", a grade. Measured again after 24 h (deep), 12 h (ok) or 6 h (thinner); stocks at any hour, again in the session if last measured outside it. Budgeted per provider; answered sizes kept, missing ones retried (ADR 0007). | `engine/liquidity-watch.ts`, `engine/liquidity-budget.ts`, `packages/shared/src/liquidity.ts` |
+| You press a token's availability, or "Measure all sizes" in its details | Quotes one usual buy and the way back in a few seconds, or the ladder size by size. Ahead of the background queue, never while a buy is due. Kept beside the measurement, which it never replaces. Lists themselves check nothing. | `engine/availability-checks.ts`, `engine/measurements.ts` |
 | You choose where to buy an asset | Placement ranks every issuer's token on every enabled chain by the rules (verified, not halted, native, liquidity proven by a quote, cost within limits, money can reach the chain) and recommends the cheapest that passes. The panel shows them side by side, each with its cost and one reason (`docs/ASSET_PLACEMENT.md`, "The comparison"). | `packages/shared/src/placement.ts` |
 | Right before a buy | The executor quotes the buy for real and checks price impact (`maxPriceImpactBps`, default 3%), the reference share price for stocks, and the fee. A buy larger than the last measured depth is cut to it (ADR 0004). A failure sets the token aside with a growing wait. | `engine/executor.ts`, `engine/asset-health.ts`, `engine/failure.ts` |
 
@@ -79,8 +80,8 @@ are usually thin (Wormhole UNI on Solana: 56.9% to buy $10k, 2026-12-17); when a
 - No measurement: the pools' size is shown as context, "Not measured · pools $1.2M, not a quote"; never a grade (rule 4).
 - The basket editor's advice keeps reading the last profile while a new one is measured.
 - The first look at a list asks the server to measure; the panel then only reads, every 30 s while something waits, so an open
-  dialog never queues a token again, except one that found the queue full. An open catalog list looks again every 30 s while
-  its rows wait, and each look asks for the next five.
+  dialog never queues a token again, except one that found the queue full. A catalog list asks for no measurement; it
+  looks again every 30 s only while one of its rows waits for one somebody asked for.
 
 ## Statuses in the panel
 

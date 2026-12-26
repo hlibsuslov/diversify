@@ -70,7 +70,9 @@ function WalletGroup({
         </div>
         {action}
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:gap-6">{children}</div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:gap-6 min-[112.5rem]:grid-cols-[repeat(auto-fill,minmax(25rem,1fr))]">
+        {children}
+      </div>
     </section>
   );
 }
@@ -134,27 +136,30 @@ export default function WalletsPage() {
       ) : (
         <>
           {/* Pending decisions first, as one stack of notice rows. */}
-          <div className="flex flex-col gap-2 empty:hidden">
+          <div className="flex max-w-[90rem] flex-col gap-2 empty:hidden">
             {wallets.data && <TransferRequests wallets={wallets.data} />}
             <PrimarySuggestions />
           </div>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8">
-            <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />
-            {book.isError ? (
-              <ErrorState error={book.error} onRetry={() => void book.refetch()} title={t("wallets.page.destinationsUnavailable")} className="rounded-3xl" />
-            ) : book.data ? (
-              <SendToCard chains={chains} wallets={wallets.data} book={book.data} />
-            ) : (
-              <Skeleton className="min-h-[26rem] rounded-3xl" role="status" aria-label={t("wallets.destinations.loading")} />
-            )}
-          </div>
+          {/* A very wide screen puts the hierarchy beside the two cards. */}
+          <div className="flex flex-col gap-6 md:gap-8 min-[137.5rem]:grid min-[137.5rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.7fr)] min-[137.5rem]:items-start">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8 min-[137.5rem]:contents">
+              <ReceiveCard wallets={wallets.data} strategies={strategies.data} chains={chains} />
+              {book.isError ? (
+                <ErrorState error={book.error} onRetry={() => void book.refetch()} title={t("wallets.page.destinationsUnavailable")} className="rounded-3xl" />
+              ) : book.data ? (
+                <SendToCard chains={chains} wallets={wallets.data} book={book.data} />
+              ) : (
+                <Skeleton className="min-h-[26rem] rounded-3xl" role="status" aria-label={t("wallets.destinations.loading")} />
+              )}
+            </div>
 
-          <WalletTree
-            wallets={showEmpty ? wallets.data : wallets.data.filter((wallet) => !empty.has(wallet.id))}
-            depositLinks={depositLinks}
-            primary={primary.data?.primary}
-            primaryPending={primary.isPending}
-          />
+            <WalletTree
+              wallets={showEmpty ? wallets.data : wallets.data.filter((wallet) => !empty.has(wallet.id))}
+              depositLinks={depositLinks}
+              primary={primary.data?.primary}
+              primaryPending={primary.isPending}
+            />
+          </div>
 
           {wallets.data.length > 0 && (
             <section aria-labelledby="wallets-all" className="flex flex-col gap-6">

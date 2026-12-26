@@ -1,4 +1,4 @@
-import { CHAINS, type ActivityTrace, type AddressBookEntry, type ChainKey, type DestinationIcon, type Wallet } from "@diversify/shared";
+import { CHAINS, type ActivityTrace, type AddressBookEntry, type ChainKey, type DestinationIcon, type HistoryNames } from "@diversify/shared";
 
 /**
  * Pure rules of the Activity feed: who an address belongs to, and which day an entry falls on. Kept apart from the rows so
@@ -11,9 +11,12 @@ export type Party =
   | { kind: "wallet"; label: string; walletId: string; address: string }
   | { kind: "unknown"; address: string };
 
+/** A wallet as the history names it: it may be removed. */
+type NamedWallet = HistoryNames["wallets"][number];
+
 export interface PartyBook {
   addressBook: readonly AddressBookEntry[];
-  wallets: readonly Wallet[];
+  wallets: readonly NamedWallet[];
 }
 
 /** EVM addresses are case-insensitive (checksum casing is cosmetic); Solana's base58 is not, so it must match exactly. */
@@ -36,8 +39,8 @@ export function resolveParty(chain: ChainKey, address: string, book: PartyBook):
 
 /** Names for the ids and addresses a feed entry carries. */
 export interface Lookups {
-  wallet: (id: string | null) => Wallet | undefined;
-  /** A strategy's name; a deleted one reads as such. */
+  wallet: (id: string | null) => NamedWallet | undefined;
+  /** A strategy's name; one whose history was erased reads as deleted. */
   strategy: (id: string | null) => string | undefined;
   party: (chain: ChainKey, address: string) => Party;
 }

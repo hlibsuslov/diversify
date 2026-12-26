@@ -237,7 +237,7 @@ export function batchCashKept(plan: BatchRow["plan"], strategyChain: ChainKey): 
 }
 
 export function reconcileStrategy(store: Store, strategyId: string): StrategyReconciliation | null {
-  const s = store.getStrategy(strategyId);
+  const s = store.strategyRecord(strategyId);
   if (!s) return null;
   const buckets = new Map<string, Bucket>();
   const bucket = (asset: string) => {
@@ -257,7 +257,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   // again, and one that received money credited it.
   const laneTook = store.db.prepare(
     `SELECT 1 FROM bridge_ops WHERE id = ? AND state != 'FAILED'
-     AND (received_amount IS NULL OR EXISTS (SELECT 1 FROM credits WHERE transferred_from = bridge_ops.id))`,
+     AND (received_amount IS NULL OR arrival_erased = 1 OR EXISTS (SELECT 1 FROM credits WHERE transferred_from = bridge_ops.id))`,
   );
   for (const c of credits) {
     const b = bucket(c.asset);
@@ -408,7 +408,7 @@ async function checkWallets(store: Store, chains: ChainRegistry): Promise<Wallet
 export async function reconcile(store: Store, chains?: ChainRegistry): Promise<ReconciliationReport> {
   const strategies: StrategyReconciliation[] = [];
   // Each strategy is read in one synchronous go, so its own books are of one moment; between two of them the engine's other work goes on.
-  for (const s of store.listStrategies()) {
+  for (const s of store.strategyRecords()) {
     const r = reconcileStrategy(store, s.id);
     if (r) strategies.push(r);
     await new Promise((resolve) => setImmediate(resolve));

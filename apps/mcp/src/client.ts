@@ -194,7 +194,12 @@ function snippet(text: string): string {
 function serverBody(raw: string): { message: string; code: string | null; nextAction: string | null } {
   try {
     const parsed = ErrorBody.safeParse(JSON.parse(raw));
-    if (parsed.success) return { message: parsed.data.message || parsed.data.error, code: parsed.data.error, nextAction: parsed.data.nextAction ?? null };
+    if (parsed.success) {
+      const { error, message, nextAction, about } = parsed.data;
+      // What the refusal asks to be looked at: without it there is nothing to check.
+      const listed = (about?.transactions ?? []).map((t) => t.url);
+      return { message: [message || error, ...listed].join("\n"), code: error, nextAction: nextAction ?? null };
+    }
   } catch {
     // Not JSON: fall through to the raw text.
   }
@@ -223,7 +228,7 @@ const NEXT_BY_CODE: Record<string, string> = {
   strategy_disabled: "Turn it on with set_strategy_enabled once the owner agreed, or buy once without that: prepare_run.",
   nothing_to_do: "get_strategy_readiness says what each token waits for; get_strategy_funding shows wallet money fund_strategy can add to the pot.",
   returned_to_pot: "Leave this execution. get_strategy_readiness says when its token is tried again; run_strategy_now spends the pot now.",
-  in_use: "Give the strategies that use it another one (list_strategies, update_strategy) first. One that is closed keeps its own for its history.",
+  in_use: "Give the strategies that use it another one (list_strategies, update_strategy) first. An archived one is not in the way.",
   live_disabled: "Only the owner can allow live trading on the server. Paper mode works without it.",
 };
 

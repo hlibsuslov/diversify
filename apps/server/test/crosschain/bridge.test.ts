@@ -568,7 +568,7 @@ describe("restarts and unknown outcomes: a signed transaction is sent again, nev
   it("remembers the wallets by id only: removing one leaves the record of money in flight", async () => {
     const w = fresh();
     const a = await approved(w);
-    w.store.deleteWallet(w.source.id);
+    w.store.removeWallet(w.source.id);
     expect(op(w, a.id).sourceWalletId).toBe("w-src");
     await stepOnce(w, a.id);
     expect(op(w, a.id).error).toMatch(/Wallet not found/);

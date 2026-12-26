@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Basket, BasketChange, BasketInput } from "@diversify/shared";
 import { api } from "@/lib/api";
-import { qk } from "@/lib/query-keys";
+import { qk, refreshAfterRemoval } from "@/lib/query-keys";
 
 export function useBaskets() {
   return useQuery({ queryKey: qk.baskets, queryFn: () => api.get<Basket[]>("/baskets") });
@@ -37,6 +37,6 @@ export function useDeleteBasket() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/baskets/${id}`),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.baskets }), qc.invalidateQueries({ queryKey: qk.strategies })]),
+    onSuccess: () => refreshAfterRemoval(qc),
   });
 }

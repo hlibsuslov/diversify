@@ -8,6 +8,7 @@ import {
   BridgeOpResolve,
   ChainKey,
   CrossChainSettingsPatch,
+  HistorySettings,
   DexId,
   KeyBoundsInput,
   LIVE_CONFIRM_PHRASE,
@@ -498,7 +499,10 @@ export function ownerCommands(): Command[] {
       name: "delete_wallet",
       title: "Delete a wallet",
       route: "DELETE /api/wallets/:walletId",
-      input: { walletId: idField("Wallet") },
+      input: {
+        walletId: idField("Wallet"),
+        transactionsChecked: z.boolean().optional().describe("You checked the transactions a refusal listed, on an explorer: none of them can still land."),
+      },
       // routes-trading.ts deletes the key without asking for the password.
       warning: "Its private key is deleted too. Without a backup, or a recovery phrase that covers it, what the wallet holds is lost for good.",
       done: "Deleted.",
@@ -635,6 +639,16 @@ export function ownerCommands(): Command[] {
       input: { enabled: z.boolean().describe("On or off.") },
       levels: ["none", "spend"],
       consent: (a) => (a.enabled === false ? "none" : "spend"),
+      done: "Saved.",
+    }),
+    command({
+      name: "set_history_on_remove",
+      title: "History of what you remove: keep or erase",
+      about: "Whether the purchases of a wallet, strategy or basket stay in the statistics when you remove it (keep, the default) or are erased for good.",
+      route: "PATCH /api/settings/history",
+      input: HistorySettings.shape,
+      levels: ["none", "confirm"],
+      consent: (a) => (a.onRemove === "erase" ? "confirm" : "none"),
       done: "Saved.",
     }),
     command({

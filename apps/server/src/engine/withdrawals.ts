@@ -1,5 +1,5 @@
 import { type Execution, NATIVE } from "@diversify/shared";
-import type { CreditRow, Store, WalletRow } from "../db/store.ts";
+import type { CreditRow, ExecutionRow, Store, WalletRow } from "../db/store.ts";
 import type { EventBus } from "../db/events.ts";
 import type { KeyBuy } from "./key-buys.ts";
 import type { KeySend } from "./key-sends.ts";
@@ -53,6 +53,11 @@ export function unresolvedWithdrawals(store: Store, walletId: string): { id: str
     ...(r.fee ? [{ id: r.id, asset: NATIVE, amount: BigInt(r.fee) }] : []),
   ]);
 }
+
+/** Whether a withdrawal took strategies' money and it was settled since, by the chain or by the owner's repair: none of it is held any more. */
+export const isTakeSettled = (store: Store, e: ExecutionRow): boolean =>
+  (committedOf(e) !== null || committedFeeOf(e) !== null) &&
+  store.db.prepare(`SELECT 1 FROM executions e WHERE e.id = ? AND ${UNRESOLVED_WITHDRAWAL}`).get(e.id) === undefined;
 
 /** `credits.batch_id` of the credits of a withdrawal the owner found sent after it ended unconfirmed (a repair with sentVerified). */
 export const withdrawSentBatchId = (executionId: string): string => `withdraw-sent:${executionId}`;

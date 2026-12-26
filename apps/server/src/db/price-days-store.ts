@@ -1,6 +1,6 @@
 import type { ChainKey } from "@diversify/shared";
 import type { TokenRef } from "./market-store.ts";
-import type { Store } from "./store.ts";
+import { CONFIRMED_BUYS, type Store } from "./store.ts";
 
 export interface BoughtToken extends TokenRef {
   /** UTC day of its first confirmed buy. */
@@ -22,8 +22,8 @@ export class PriceDaysStore {
   bought(): BoughtToken[] {
     return this.store.db
       .prepare(
-        `SELECT chain, asset_out AS address, substr(MIN(created_at), 1, 10) AS since FROM executions
-         WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND asset_out IS NOT NULL GROUP BY chain, asset_out ORDER BY chain, asset_out`,
+        `SELECT chain, asset_out AS address, substr(MIN(created_at), 1, 10) AS since FROM ${CONFIRMED_BUYS} AND asset_out IS NOT NULL
+         GROUP BY chain, asset_out ORDER BY chain, asset_out`,
       )
       .all()
       .map((r) => ({ chain: r.chain as ChainKey, address: String(r.address), since: String(r.since) }));
@@ -67,7 +67,9 @@ export class PriceDaysStore {
 
   /** Every day known of one token. */
   days(t: TokenRef): Map<string, number> {
-    const rows = this.store.db.prepare("SELECT day, price_usd FROM price_days WHERE chain = ? AND address = ?").all(t.chain, t.address);
-    return new Map(rows.map((r) => [String(r.day), Number(r.price_usd)]));
+    const read = this.store.db.prepare("SELECT day, price_usd FROM price_days WHERE chain = ? AND address = ?");
+    // Pairs, not objects: a portfolio reads years of days for every token it ever bought.
+    read.setReturnArrays(true);
+    return new Map(read.all(t.chain, t.address) as unknown as [string, number][]);
   }
 }

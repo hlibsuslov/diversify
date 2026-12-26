@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useOverview } from "@/hooks/use-overview";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { CustomizeHome } from "./customize-dialog";
 import { LaneStuckNotice } from "@/features/strategies/lane-transit";
 import { AttentionNotice } from "./attention-notice";
@@ -30,6 +31,8 @@ function WidgetView({ id }: { id: WidgetId }) {
 const STACK = "flex min-w-0 flex-col gap-8";
 /** Tailwind's `xl`: from here Home shows compact blocks in two columns. */
 const TWO_COLUMNS = "(min-width: 80rem)";
+/** A very wide screen: the same blocks in up to four columns, so none of them is stretched. */
+const FOUR_COLUMNS = "(min-width: 2200px)";
 
 /**
  * Home is whatever the person chose to show (see layout.ts); the default is the original screen: the numbers, then
@@ -41,36 +44,43 @@ export default function HomePage() {
   const overview = useOverview();
   const items = useHomeLayout();
   const twoColumns = useMediaQuery(TWO_COLUMNS);
+  const fourColumns = useMediaQuery(FOUR_COLUMNS);
   // Narrower screens show the blocks one under another in the order they were arranged; the saved layout stays the
   // two-column one.
-  const blocks = useMemo(() => (twoColumns ? arrange(items) : items.map((item) => ({ kind: "full" as const, item }))), [items, twoColumns]);
+  const blocks = useMemo(
+    () => (twoColumns ? arrange(items, fourColumns ? 4 : 2) : items.map((item) => ({ kind: "full" as const, item }))),
+    [items, twoColumns, fourColumns],
+  );
   return (
     <div className={PAGE.wide}>
       <PageTitle>{t("nav.home")}</PageTitle>
-      <div className="flex flex-col empty:hidden">
+      <div className="flex max-w-[90rem] flex-col empty:hidden">
         {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
         <BooksNotice />
         <LaneStuckNotice />
         <LaneProposalNotice />
         {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       </div>
-      <SetupChecklist />
+      <div className="max-w-[90rem] empty:hidden">
+        <SetupChecklist />
+      </div>
       {blocks.length === 0 && <WidgetEmpty icon={LayoutDashboardIcon} title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}
       {blocks.map((block) =>
         block.kind === "full" ? (
           <WidgetView key={block.item.id} id={block.item.id} />
         ) : (
-          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-10">
-            <div className={STACK}>
-              {block.left.map(({ id }) => (
-                <WidgetView key={id} id={id} />
-              ))}
-            </div>
-            <div className={STACK}>
-              {block.right.map(({ id }) => (
-                <WidgetView key={id} id={id} />
-              ))}
-            </div>
+          <div
+            key={`columns-${block.columns[0]?.[0]?.id ?? ""}`}
+            // Two columns: the first is the wider one (addresses and strategies read in it). More of them are equal.
+            className={cn("grid gap-10", block.columns.length === 2 ? "grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]" : "auto-cols-[minmax(0,1fr)] grid-flow-col")}
+          >
+            {block.columns.map((column) => (
+              <div key={column[0]?.id} className={STACK}>
+                {column.map(({ id }) => (
+                  <WidgetView key={id} id={id} />
+                ))}
+              </div>
+            ))}
           </div>
         ),
       )}

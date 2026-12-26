@@ -43,7 +43,8 @@ fund holds, and Ondo tokens on Solana could not be proven liquid.
    where the pool route has none or costs more than a placement accepts (the pool's own answer stays readable beside it). xStocks are not: their quotes without a wallet are refused with one.
 9. **`GET /api/assets/catalog`** reads stored measurements and ranks with `rankPlacements`. A page queues at most 5 measurements (ADR 0007's
    budget and places); what isn't measured says so. A ranked page is kept 30 seconds. Looks and pages stop at 60% of a day's budget; the
-   rest is for baskets and tokens about to be bought.
+   rest is for baskets and tokens about to be bought. *2026-12-26:* a page queues nothing: looking through a list is not asking about its
+   assets (ADR 0007, point 1). An asset is measured when it is opened.
 10. **A stock's alternative is a token of the same share.** A new one that isn't is refused (`other_share`). One saved before stays in the
     basket, but the engine doesn't buy it when its ISIN, or its ticker and company, are known to be others, and the owner is warned.
     What can't be told apart is bought as before.

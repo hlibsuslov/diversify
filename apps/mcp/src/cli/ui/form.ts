@@ -167,13 +167,14 @@ export async function complete(ui: Asker, command: Command, given: Record<string
   }
   if (command.name === "withdraw" && args.newAddress === true && args.saveAs === undefined) await ask(fields.find((f) => f.name === "saveAs")!);
   if (!command.annotations.readOnlyHint) {
+    // transactionsChecked answers a refusal that listed them: offered before, it would be a word about nothing.
     const rest = () =>
       fields
         .filter(
           (f) =>
             !f.required &&
             args[f.name] === undefined &&
-            !["amount", "amountBaseUnits", "unit", "idempotencyKey", "confirm", "newAddress", "saveAs"].includes(f.name),
+            !["amount", "amountBaseUnits", "unit", "idempotencyKey", "confirm", "newAddress", "saveAs", "transactionsChecked"].includes(f.name),
         )
         // What a basket is about comes before its description.
         .sort((a, b) => Number(hasWeights(json.properties![b.name]!)) - Number(hasWeights(json.properties![a.name]!)));

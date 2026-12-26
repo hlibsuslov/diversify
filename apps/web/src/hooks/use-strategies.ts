@@ -14,7 +14,7 @@ import type {
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { api } from "@/lib/api";
-import { qk } from "@/lib/query-keys";
+import { qk, refreshAfterRemoval } from "@/lib/query-keys";
 
 const fetchStrategies = () => api.get<Strategy[]>("/strategies");
 const notArchived = (list: Strategy[]) => list.filter((s) => s.lifecycle !== "archived");
@@ -99,12 +99,7 @@ export function useDeleteStrategy() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/strategies/${id}`),
-    onSuccess: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: qk.strategies }),
-        qc.invalidateQueries({ queryKey: qk.wallets }),
-        qc.invalidateQueries({ queryKey: qk.overview }),
-      ]),
+    onSuccess: () => refreshAfterRemoval(qc),
   });
 }
 

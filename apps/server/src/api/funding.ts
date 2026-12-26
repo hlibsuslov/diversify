@@ -20,6 +20,32 @@ export function assertSameMode(app: App, mode: "paper" | "live"): void {
     throw new HttpError(409, "mode_changed", `Trading mode changed to ${now} while this was checked; nothing was queued`, "Check it and confirm again.");
 }
 
+/**
+ * Our wallets as a request finds them, read before its first await. What it returns is asked right before the write, with no wait in
+ * between, and refuses to pay one of them that was removed meanwhile: its key is gone, and the address book may still have the address. By
+ * the wallet itself, not by the time: a clock can be set back. Only what an earlier request previewed (ISO) goes by the time as well.
+ * Without a chain, on any of them.
+ */
+export function recipientsNow(app: App) {
+  const wallets = app.store.listWallets();
+  return (to: readonly string[], chain?: ChainKey, previewed?: string): void => {
+    const paid = wallets.filter(
+      (w) => (chain ?? w.chain) === w.chain && to.some((address) => normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address)),
+    );
+    app.store.assertNotRemoved(...paid.map((w) => w.id));
+    if (chain && previewed) for (const address of to) app.store.assertDestinationKept(chain, address, previewed);
+  };
+}
+
+/** What a payment starts from, read before its first await: the trading mode, and the wallets it may be paid to. */
+export const askedNow = (app: App) => ({ mode: app.store.getSettings().tradingMode, assertKept: recipientsNow(app) });
+
+/** Right before it queues, both still hold: the mode, and the wallet it is paid to if that is one of ours. */
+export function assertAsAsked(app: App, asked: ReturnType<typeof askedNow>, chain: ChainKey, to: string | null): void {
+  assertSameMode(app, asked.mode);
+  if (to !== null) asked.assertKept([to], chain);
+}
+
 /** Who the limit for buying by API keys counts a request for; null for the owner, whose buys don't count (ADR 0009). */
 export function keyBuyer(app: App, req: FastifyRequest): KeyBuyer | null {
   return req.principal?.kind === "apikey" ? { keyId: req.principal.keyId ?? "unknown", mode: modeOf(app) } : null;

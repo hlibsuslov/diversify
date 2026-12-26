@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
+import { DEFAULT_BUY_USD } from "@diversify/shared";
 
-/** One buy when no strategy says how large its batches are, USD. */
-export const DEFAULT_BUY_USD = 5;
+export { DEFAULT_BUY_USD };
 
 /** The buy every cost and grade below is worked out for, and the strategy whose fees it pays. A basket's editor sets its own. */
 export interface BuySize {

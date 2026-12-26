@@ -98,8 +98,9 @@ describe("closing a strategy", () => {
     const books = reconcileStrategy(app.store, s.id)!;
     expect(books.balanced).toBe(true);
     expect(books.assets.find((a) => a.asset === mUSD)).toMatchObject({ deposited: usd(10).toString(), released: usd(10).toString(), unexplained: "0" });
-    // History is kept: the strategy can't be deleted, and isn't.
-    expect((await call("DELETE", `/api/strategies/${s.id}`)).status).toBe(409);
+    // Deleted, it leaves the list and its history stays.
+    expect((await call("DELETE", `/api/strategies/${s.id}`)).status).toBe(200);
+    expect(app.store.getStrategy(s.id)).toBeNull();
     expect(app.store.db.prepare("SELECT COUNT(*) n FROM credits WHERE strategy_id = ?").get(s.id)).toEqual({ n: 1 });
   });
 

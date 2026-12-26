@@ -643,6 +643,32 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE api_keys ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
   `,
+  // v33 (ADR 0029): a removed wallet, strategy or basket keeps its row, out of everything that works with it, for the history that names
+  // it. A name left empty: its history was erased too. An address removed under one recovery phrase never blocks an account of another.
+  // erased_deposits: deposits whose history was erased, by wallet and transaction: found again, they are not credited again.
+  // bridge_ops.arrival_erased: what the transfer paid was credited, on a wallet whose history was erased since (engine/reconcile.ts).
+  `
+  ALTER TABLE wallets ADD COLUMN removed_at TEXT;
+  ALTER TABLE strategies ADD COLUMN removed_at TEXT;
+  ALTER TABLE baskets ADD COLUMN removed_at TEXT;
+  DROP INDEX wallets_hd;
+  CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL AND removed_at IS NULL;
+  CREATE TABLE erased_deposits (
+    wallet_id TEXT NOT NULL,
+    tx_hash TEXT NOT NULL,
+    PRIMARY KEY (wallet_id, tx_hash)
+  ) WITHOUT ROWID;
+  ALTER TABLE bridge_ops ADD COLUMN arrival_erased INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v34: the confirmed buys as the portfolio reads them (store.ts CONFIRMED_BUYS). Written once per buy, when it is confirmed. By date first,
+  // for the analytics' ranges; status is constant here, but without it SQLite doesn't count the index as covering.
+  // executions_wallet: a wallet's trades (store.ts OF_WALLET). Its condition is always true: only a query that repeats it can use the index.
+  `
+  CREATE INDEX IF NOT EXISTS executions_bought ON executions (created_at, next_attempt_at, mode, kind, strategy_id, wallet_id, chain, asset_in, asset_out,
+    amount_in, actual_out, usd_value, fee_usd, json_extract(params, '$.cash'), json_extract(params, '$.convertFor'), status)
+    WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy');
+  CREATE INDEX IF NOT EXISTS executions_wallet ON executions (wallet_id, created_at DESC, asset_out) WHERE created_at > '';
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */
