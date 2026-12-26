@@ -1,7 +1,7 @@
 import { publicMcpUrl } from "@diversify/shared";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { mcpKey, type ConfigFiles } from "./cli/credentials.ts";
-import { ConfigError, createClient, isInsecureRemote, loadUrl } from "./client.ts";
+import { ConfigError, createClient, isInsecureRemote, loadUrl, mcpUserAgent } from "./client.ts";
 import { McpHttpServer } from "./http.ts";
 import type { HttpOptions, Mode } from "./options.ts";
 import { readScope } from "./scope.ts";
@@ -21,7 +21,7 @@ function warnAbout({ baseUrl, deprecatedEnv }: { baseUrl: string; deprecatedEnv:
 async function overStdio(env: Env, files: ConfigFiles): Promise<void> {
   const config = mcpKey(env, files);
   warnAbout(config);
-  const api = createClient(config);
+  const api = createClient({ ...config, userAgent: mcpUserAgent() });
   // Read tools only until the key's scope is known; get_permissions reads it again later if the server was not up yet.
   const scope = await readScope(api);
   if (scope === null) say("warning: could not read this key's scope yet; only read tools are listed until get_permissions succeeds.");

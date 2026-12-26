@@ -229,6 +229,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_ADMIN_ADDRESSES` | empty | Owner wallets. Otherwise the first sign-in with the setup code becomes the owner. |
 | `DIVERSIFY_HOST` / `DIVERSIFY_PORT` | `127.0.0.1` / `8787` | Listen address. |
 | `DIVERSIFY_ALLOWED_HOSTS` | empty | Extra host names the panel answers to, comma-separated (a Tailscale or LAN name). Loopback and `DIVERSIFY_HOST` always work; any other name gets `421`. |
+| `DIVERSIFY_CONTAINER` | `diversify` in a container | The engine's container, named in the `docker exec` lines of the panel's setup guide. `docker-compose.yml` sets it. |
 | `DIVERSIFY_DATA_DIR` | `./data` | SQLite database location. |
 | `DIVERSIFY_WEB_DIR` | the built `apps/web/dist` | Where the panel's files are served from. |
 | `DIVERSIFY_MASTER_PASSWORD_FILE` | unset | Auto-unlock after restart. Without it the engine waits for you to unlock. |
@@ -294,6 +295,11 @@ deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets o
 
 ## Terminal
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/cli-dark.gif">
+  <img alt="The diversify command line on test data: the portfolio, turning a strategy on, a 60 USDC deposit buying LINK, TSLAx and XAUt step by step, and the setup for Codex" src="docs/media/cli.gif">
+</picture>
+
 `diversify` is the engine from a terminal: every MCP tool as a command, and after signing in everything the owner can do in the
 panel. It is part of this repository and runs inside the engine's container, or with Node 24 and `pnpm install`, no build:
 
@@ -344,15 +350,18 @@ daily limits under the shared ones and to an end date: in *Settings → Agents &
 --scope admin --strategies '[]' --daily-buy-usd 50`. The agent reads its bounds with `get_permissions`
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
+**Connect one:** *Settings → Agents & API keys* asks where the AI runs, writes the lines to paste with your own address, and tells you when it is connected. It
+works from another computer too: diversify on the server, the AI on your laptop. The same steps as text:
+[docs/CONNECT_AI.md](docs/CONNECT_AI.md) ([на русском](docs/CONNECT_AI.ru.md)).
+
+On the server itself:
+
 ```bash
 # Shows a code. Approve it in the panel, and Claude Code has a key, the tools and the skill. Also claude-desktop, cursor, vscode, codex, gemini
 diversify agent setup claude-code
 
 # Only a key, for a script or an agent with a shell: the same code and approval
 diversify connect
-
-# The client is on another machine: run this here, paste what it prints there. SSH carries it, nothing new listens
-diversify mcp config claude-code --profile laptop --via-ssh me@server
 
 # Several agents or clients at once: one MCP server over HTTP, each with its own key
 diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker compose --profile mcp up -d
@@ -440,4 +449,4 @@ The experimental non-custodial vault contracts (unaudited) live in
 
 Code: [MIT](LICENSE). The hlixli name, logo and animation are © their owner and are not covered by the MIT license.
 
-README images are built by `scripts/frame-screenshots.py` from the mock-UI captures in `docs/media/screens`.
+The terminal recording is made by `node scripts/cli-demo/record.mjs` from test data. README images are built by `scripts/frame-screenshots.py` from the mock-UI captures in `docs/media/screens`.

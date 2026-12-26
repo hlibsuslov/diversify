@@ -75,6 +75,9 @@ const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { darwin: "Mac OS X", 
 /** How the panel's list of sign-ins names a terminal. */
 export const cliUserAgent = (): string => `diversify-cli/${pkg.version} (${SYSTEMS[process.platform] ?? process.platform})`;
 
+/** How the MCP server names itself: the engine remembers when an AI client last called (ADR 0030). The CLI's own calls are not that. */
+export const mcpUserAgent = (): string => `diversify-mcp/${pkg.version}`;
+
 /** The engine's address as given, checked and without a trailing slash. */
 export function parseBaseUrl(raw: string, name = "DIVERSIFY_URL"): string {
   let url: URL;

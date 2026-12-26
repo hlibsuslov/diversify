@@ -149,15 +149,8 @@ pnpm typecheck
 
 ## 6. MCP
 
-Команда покажет код; подтвердите его в панели (Settings → Agents & API keys) и выберите доступ. Подключение к Claude Code:
-
-```bash
-ln -s "$PWD/bin/diversify" ~/.local/bin/diversify   # один раз, в папке проекта; с Docker Node не нужен
-diversify agent setup claude-code                   # покажет код, ключ копировать не нужно
-diversify mcp config claude-code --profile laptop --via-ssh me@server   # клиент на другом компьютере: вставьте там то, что напечатает
-```
-
-Туннель и открытый порт не нужны: другой компьютер подключается по SSH.
+Проще всего по инструкции в панели: *Settings › Agents & API keys* (по-украински «Агенти та API-ключі»). Она спросит, где работает ИИ, и даст готовые строки с вашими именами, в том числе для
+другого компьютера. То же текстом: [CONNECT_AI.ru.md](CONNECT_AI.ru.md).
 
 ### ChatGPT, чат Claude и другие приложения из интернета
 
@@ -173,7 +166,7 @@ diversify mcp config claude-code --profile laptop --via-ssh me@server   # кли
 До запуска впишите в `.env` `DIVERSIFY_ALLOWED_HOSTS=diversify` и, кроме туннеля OpenAI, `DIVERSIFY_PUBLIC_MCP_HOST=<ваше имя>`. Все шаги:
 [HOSTED_APPS.md](HOSTED_APPS.md).
 
-Потом в панели: *Параметры › Интеграции › Приложения из интернета* → ChatGPT или Claude → доступ, лимиты, мастер-пароль. Панель покажет адрес для приложения и
+Потом в той же инструкции панели: приложение ChatGPT или Claude → доступ, лимиты, мастер-пароль. Панель покажет адрес для приложения и
 одноразовый код. Код вставляйте только на странице своего адреса, которую откроет приложение.
 
 С настоящими аккаунтами ChatGPT и Claude это ещё не проверялось. Не на всех тарифах ChatGPT можно добавить свой MCP-сервер.

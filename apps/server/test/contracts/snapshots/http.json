@@ -245,9 +245,29 @@
    "read": true
   },
   {
+   "route": "GET /api/auth/device/connect-info",
+   "response": {
+    "200": "GET /api/auth/device/connect-info 200"
+   },
+   "keys": [],
+   "read": true
+  },
+  {
    "route": "GET /api/auth/device/door",
    "response": {
     "200": "GET /api/auth/device/door 200"
+   },
+   "keys": [],
+   "read": true
+  },
+  {
+   "route": "GET /api/auth/device/waiting",
+   "response": {
+    "200": "GET /api/auth/device/waiting 200"
+   },
+   "rateLimit": {
+    "max": 300,
+    "timeWindow": "1 minute"
    },
    "keys": [],
    "read": true
@@ -6761,6 +6781,13 @@
    "items": {
     "additionalProperties": false,
     "properties": {
+     "agentSeenAt": {
+      "default": null,
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "bounds": {
       "additionalProperties": false,
       "default": {
@@ -6858,6 +6885,7 @@
      "scope",
      "createdAt",
      "lastUsedAt",
+     "agentSeenAt",
      "bounds",
      "remote"
     ],
@@ -7774,6 +7802,53 @@
    },
    "type": "array"
   },
+  "GET /api/auth/device/connect-info 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "clientPackage": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "hosts": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "https": {
+     "type": "boolean"
+    },
+    "launch": {
+     "additionalProperties": false,
+     "properties": {
+      "args": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "command": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "command",
+      "args"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "launch",
+    "hosts",
+    "https",
+    "clientPackage"
+   ],
+   "type": "object"
+  },
   "GET /api/auth/device/door 200": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
@@ -7787,6 +7862,57 @@
    },
    "required": [
     "mcpUrl"
+   ],
+   "type": "object"
+  },
+  "GET /api/auth/device/waiting 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "waiting": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "grant": {
+        "default": "session",
+        "enum": [
+         "session",
+         "key"
+        ],
+        "type": "string"
+       },
+       "ip": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "scope": {
+        "enum": [
+         "read",
+         "control",
+         "admin",
+         "full"
+        ],
+        "type": "string"
+       },
+       "startedAt": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name",
+       "ip",
+       "startedAt",
+       "grant"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "waiting"
    ],
    "type": "object"
   },
@@ -27386,6 +27512,13 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "agentSeenAt": {
+     "default": null,
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "bounds": {
      "additionalProperties": false,
      "default": {
@@ -27483,6 +27616,7 @@
     "scope",
     "createdAt",
     "lastUsedAt",
+    "agentSeenAt",
     "bounds",
     "remote"
    ],
@@ -28339,6 +28473,13 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "agentSeenAt": {
+     "default": null,
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "bounds": {
      "additionalProperties": false,
      "default": {
@@ -28439,6 +28580,7 @@
     "scope",
     "createdAt",
     "lastUsedAt",
+    "agentSeenAt",
     "bounds",
     "remote",
     "secret"

@@ -43,6 +43,8 @@ services:
       DIVERSIFY_HOST: 0.0.0.0
       DIVERSIFY_PORT: 8787
       DIVERSIFY_DATA_DIR: /data
+      # What the panel's setup guide writes into `docker exec` (ADR 0030): the container_name above.
+      DIVERSIFY_CONTAINER: diversify
       # Unattended restarts: uncomment together with the `secrets` blocks below so the vault unlocks
       # itself after a reboot. Without it the engine waits until you unlock it in the panel.
       # DIVERSIFY_MASTER_PASSWORD_FILE: /run/secrets/master_password
@@ -79,6 +81,7 @@ services:
     restart: "no"
     environment:
       DIVERSIFY_MODE: on_demand
+      DIVERSIFY_CONTAINER: diversify-on-demand
 
   # MCP over HTTP: a client of the engine's API like any other. It holds no key and no data; every agent sends its own API key.
   mcp:

@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMcpHandler, validateHostHeader, validateOriginHeader, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { HOSTED_CLIENTS } from "@diversify/shared";
-import { createClient, type DiversifyClient } from "./client.ts";
+import { createClient, mcpUserAgent, type DiversifyClient } from "./client.ts";
 import { Arrivals, Budget, Queue, Refusal } from "./http-request.ts";
 import { OAuthDoor, strangerLine } from "./oauth.ts";
 import type { HttpOptions } from "./options.ts";
@@ -242,7 +242,7 @@ export class McpHttpServer {
     this.oauth = door?.host
       ? new OAuthDoor(
           door.host,
-          createClient({ baseUrl, door: true }),
+          createClient({ baseUrl, door: true, userAgent: mcpUserAgent() }),
           (line) => process.stderr.write(`diversify-mcp: ${strangerLine(line)}\n`),
           // An app that has just signed in never waits among strangers.
           (key) => this.remember(keyId(key)),
@@ -304,7 +304,7 @@ export class McpHttpServer {
     if (await this.oauth?.answer(req, res)) return;
     checkEndpoint(req);
     const key = this.keyOf(req);
-    const api = createClient({ baseUrl: this.baseUrl, apiKey: key, door: this.options.door !== null });
+    const api = createClient({ baseUrl: this.baseUrl, apiKey: key, door: this.options.door !== null, userAgent: mcpUserAgent() });
     // From the internet nobody sends a body, or takes a place, before the engine knows the key.
     const known = this.options.door ? await this.provenScope(api, key) : undefined;
     const body = parseBody(await this.bodies.text(req, HTTP_LIMITS.bodyBytes, key));
