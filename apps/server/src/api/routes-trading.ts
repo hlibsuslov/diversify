@@ -629,8 +629,8 @@ async function manualBuyRoom(app: App, w: WalletRow, buy: Pick<ExecutionRow, "as
   throw new HttpError(
     409,
     "fee_not_free",
-    `The buy's network fee needs about ${coinText(app.store, w.chain, NATIVE, reserve)} and only ${coinText(app.store, w.chain, NATIVE, coin)} is free for it: ${coinText(app.store, w.chain, NATIVE, reserve - coin)} is missing`,
-    buy.assetIn === NATIVE ? "Buy for less, or top up the wallet's coin." : "Top up the wallet's coin.",
+    `The network fee needs ${coinText(app.store, w.chain, NATIVE, reserve - coin)} more than is free`,
+    "Top up the wallet's coin.",
   );
 }
 

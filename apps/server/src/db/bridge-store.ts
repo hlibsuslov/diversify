@@ -552,6 +552,19 @@ export function moveRetry(store: Store, op: BridgeOpRow): "pending" | "done" | n
   return owed ? "pending" : null;
 }
 
+/** The failed transfers nobody has to look at: only tried again (moveRetry). The feed's "failed" leaves them out, as the panel shows them. */
+export function retriedMoveIds(store: Store): string[] {
+  const failed = store.db
+    .prepare(
+      "SELECT id FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state = 'FAILED' AND approved_by IS NOT NULL AND json_extract(source_txs, '$[#-1].state') = 'expired'",
+    )
+    .all() as { id: string }[];
+  return failed.flatMap(({ id }) => {
+    const op = getBridgeOp(store, id);
+    return op && moveRetry(store, op) ? [id] : [];
+  });
+}
+
 export function publicBridgeOp(store: Store, op: BridgeOpRow): BridgeOp {
   const tx = (t: BridgeTxRecord) => ({ label: t.label, hash: t.signed.hash, state: t.state });
   return {

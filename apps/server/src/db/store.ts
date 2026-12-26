@@ -1525,15 +1525,18 @@ export class Store {
   /**
    * The timeline as references, newest first. Grouped views (everything, buys, failed) show one entry per
    * batch plus whatever has no batch: deposits not yet spent, manual trades, withdrawals. Deposit,
-   * forward and withdrawal views list those events one by one.
+   * forward and withdrawal views list those events one by one. `retriedMoves`: failed transfers only tried again, not among the failed.
    */
-  activityFeed(q: {
-    type: "all" | "deposit" | "buy" | "move" | "forward" | "withdraw" | "failed";
-    chain?: string | undefined;
-    strategyId?: string | undefined;
-    limit: number;
-    offset: number;
-  }): { items: FeedRef[]; total: number } {
+  activityFeed(
+    q: {
+      type: "all" | "deposit" | "buy" | "move" | "forward" | "withdraw" | "failed";
+      chain?: string | undefined;
+      strategyId?: string | undefined;
+      limit: number;
+      offset: number;
+    },
+    retriedMoves: () => string[] = () => [],
+  ): { items: FeedRef[]; total: number } {
     const selects: string[] = [];
     const args: (string | number)[] = [];
     const add = (sql: string, params: string[]) => (selects.push(sql), args.push(...params));
@@ -1576,7 +1579,10 @@ export class Store {
       const p: string[] = [];
       if (q.chain) where.push("(o.source_chain = ? OR o.dest_chain = ?)"), p.push(q.chain, q.chain);
       if (q.strategyId) where.push("o.strategy_id = ?"), p.push(q.strategyId);
-      if (q.type === "failed") where.push("o.state IN ('FAILED', 'RECOVERY_REQUIRED', 'REQUOTE_REQUIRED')");
+      if (q.type === "failed") {
+        where.push("o.state IN ('FAILED', 'RECOVERY_REQUIRED', 'REQUOTE_REQUIRED')", "o.id NOT IN (SELECT value FROM json_each(?))");
+        p.push(JSON.stringify(retriedMoves()));
+      }
       add(`SELECT 'move' AS kind, o.id AS id, COALESCE(o.approved_at, o.created_at) AS at FROM bridge_ops o WHERE ${where.join(" AND ")}`, p);
     }
 

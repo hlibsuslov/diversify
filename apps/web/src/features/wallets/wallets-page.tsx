@@ -200,7 +200,7 @@ export default function WalletsPage() {
                   id="unassigned"
                   title={t("wallets.groups.unassigned")}
                   description={t("wallets.groups.unassignedDesc")}
-                  count={groups.unassigned.length}
+                  count={unassigned.length}
                   action={
                     empty.size > 0 && (
                       <Field orientation="horizontal" className="w-auto">

@@ -38,6 +38,7 @@ import {
   REPAIR_CONFIRMATION,
   RepairRequest,
   RepairResult,
+  BridgeCapabilities,
   BridgeOp,
   BridgeOpList,
   BridgeOpApprove,
@@ -463,6 +464,11 @@ export const ROUTES: Record<string, RouteContract> = {
         body: { shares: [{ chain: "ethereum", bps: 10_000 }], deposit: { chain: "bsc", coin: "USDC", usd: 2 }, maxFeePct: 0.3 },
       },
     ],
+  },
+  "GET /crosschain/capabilities": {
+    declared: "BridgeCapabilities",
+    schema: BridgeCapabilities,
+    samples: () => [{ path: "/crosschain/capabilities" }],
   },
   "GET /crosschain/bridges": {
     declared: "BridgeOpList",

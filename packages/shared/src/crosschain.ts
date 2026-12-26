@@ -297,8 +297,14 @@ export const BridgeOpApprove = z.strictObject({
 export const BridgeOpList = z.array(BridgeOp);
 
 /** What the adapters can bridge on this installation, per pair, and what stops a pair from being executed. */
+/** What the live lane transfers use of the owner's two caps, as the server counts it when it checks them. */
+export const LaneCapUsage = z.object({ inTransitUsd: z.number(), todayUsd: z.number() });
+export type LaneCapUsage = z.infer<typeof LaneCapUsage>;
+
 export const BridgeCapabilities = z.object({
   enabled: z.boolean(),
+  /** Absent from older servers. */
+  laneUsage: LaneCapUsage.optional(),
   adapters: z.array(
     z.object({
       id: z.string(),

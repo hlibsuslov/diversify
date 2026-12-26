@@ -1,8 +1,8 @@
-import { toFloat, type BridgeOp, type BridgeState } from "@diversify/shared";
+import type { BridgeOp, BridgeState } from "@diversify/shared";
 
 /**
- * Pure rules of the transfers list: which transfers still need attention, in what order they are shown, and the money they
- * keep in flight against the owner's caps. A transfer is a bridge operation; the engine's own moves between a strategy's
+ * Pure rules of the transfers list: which transfers still need attention, and in what order they are
+ * shown. A transfer is a bridge operation; the engine's own moves between a strategy's
  * chains have `kind: "lane"`, the owner's bridges are manual.
  */
 
@@ -51,45 +51,4 @@ export function strategyTransfers(ops: readonly BridgeOp[], strategyId: string, 
   const mine = ops.filter((op) => op.kind === "lane" && op.strategyId === strategyId);
   const { open, past } = splitTransfers(mine);
   return { shown: [...open, ...past].slice(0, limit), total: mine.length };
-}
-
-// ---------------------------------------------------------------- the caps
-
-/** What the server counts against `maxInTransitUsd`: live lane transfers that have not been delivered, settled or failed. */
-export const countsInTransit = (op: BridgeOp): boolean =>
-  op.kind === "lane" && op.mode !== "paper" && PHASE[op.state] !== "done" && PHASE[op.state] !== "failed";
-
-const utcDayStart = (now: number): number => Math.floor(now / 86_400_000) * 86_400_000;
-
-/**
- * What it counts against `dailyTransferUsd`: live lane transfers made since 00:00 UTC, but not one that failed before its money
- * transaction was signed (the server's `source_tx_hash IS NULL`: a signed approval alone is not that).
- */
-export const countsToday = (op: BridgeOp, now: number): boolean =>
-  op.kind === "lane" && op.mode !== "paper" && Date.parse(op.createdAt) >= utcDayStart(now) && !(op.state === "FAILED" && op.sourceTxHash === null);
-
-export interface TransferUsage {
-  inTransitUsd: number;
-  todayUsd: number;
-}
-
-/**
- * The two figures next to the caps. A lane moves only USDT and USDC, so a transfer's dollars are its amount; the server counts the
- * value it priced at the start, which can differ by a fraction of a percent. Null while the decimals of a counted coin are unknown:
- * a total missing a transfer would show room that is not there.
- */
-export function transferUsage(ops: readonly BridgeOp[], now: number, decimalsOf: (op: BridgeOp) => number | undefined): TransferUsage | null {
-  let inTransitUsd = 0;
-  let todayUsd = 0;
-  for (const op of ops) {
-    const transit = countsInTransit(op);
-    const today = countsToday(op, now);
-    if (!transit && !today) continue;
-    const decimals = decimalsOf(op);
-    if (decimals === undefined) return null;
-    const usd = toFloat(op.amount, decimals);
-    if (transit) inTransitUsd += usd;
-    if (today) todayUsd += usd;
-  }
-  return { inTransitUsd, todayUsd };
 }

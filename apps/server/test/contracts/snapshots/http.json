@@ -10829,6 +10829,22 @@
     },
     "enabled": {
      "type": "boolean"
+    },
+    "laneUsage": {
+     "additionalProperties": false,
+     "properties": {
+      "inTransitUsd": {
+       "type": "number"
+      },
+      "todayUsd": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "inTransitUsd",
+      "todayUsd"
+     ],
+     "type": "object"
     }
    },
    "required": [

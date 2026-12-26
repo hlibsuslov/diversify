@@ -54,9 +54,16 @@ test("the Wallets page groups wallets by strategy, then the free ones, the unass
 
   await test.step("an empty index-0 address that never received anything stays hidden until asked for", async () => {
     await expect(card(page, "unassigned", EMPTY_INDEX_0)).toHaveCount(0);
+    // The number beside the heading is the number of cards under it.
+    const counted = async () =>
+      expect(group(page, "unassigned").getByRole("heading", { level: 3 })).toContainText(
+        String(await group(page, "unassigned").locator("[data-slot=card]").count()),
+      );
+    await counted();
     const showEmpty = group(page, "unassigned").getByRole("switch", { name: firstForm(t("wallets.groups.showEmpty", { count: 1 })) });
     await showEmpty.click();
     await expect(card(page, "unassigned", EMPTY_INDEX_0)).toBeVisible();
+    await counted();
     await showEmpty.click();
     await expect(card(page, "unassigned", EMPTY_INDEX_0)).toHaveCount(0);
   });

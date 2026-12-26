@@ -10,6 +10,7 @@ import {
   waitRecord,
   type ChainKey,
   type CrossChainSettings,
+  type LaneCapUsage,
   type LaneOwed,
   type LaneSwitch,
   type LaneTransfer,
@@ -210,32 +211,40 @@ export function startBlock(store: Store, config: Pick<Config, "allowLive">, vaul
   return off ? { reason: SWITCH_REASON[off], wait: waitRecord(LANE_SWITCH_WAIT[off]) } : null;
 }
 
+const dayStartOf = (nowMs: number): string => `${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00.000Z`;
+
 /**
- * Why `usd` more would break a cap over every live lane transfer of every strategy, or null. Paper ones count against nothing, and
- * neither does an open proposal (PLANNED, ADR 0005): it has moved nothing, and its approval checks the caps again
- * (lane-approval.ts), so one strategy's unanswered proposal never holds another's transfers.
+ * What counts against the two caps, over every live lane transfer of every strategy: the caps are checked against it (laneCapWait) and
+ * the panel shows it. Paper ones count against nothing, and neither does an open proposal (PLANNED, ADR 0005): it has moved nothing,
+ * and its approval checks the caps again (lane-approval.ts), so one strategy's unanswered proposal never holds another's transfers.
  */
-export function laneCapWait(store: Pick<Store, "db">, cc: CrossChainSettings, usd: number, nowMs: number): WaitNote | null {
+export function laneCapUsage(store: Pick<Store, "db">, nowMs: number): LaneCapUsage {
   const sum = (sql: string, ...args: string[]) => Number((store.db.prepare(sql).get(...args) as { v: number }).v);
-  const inTransit = sum(
-    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('PLANNED', 'DELIVERED', 'FAILED', 'SETTLED')",
-  );
-  if (inTransit + usd > cc.maxInTransitUsd + 1e-9)
+  return {
+    inTransitUsd: sum(
+      "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state NOT IN ('PLANNED', 'DELIVERED', 'FAILED', 'SETTLED')",
+    ),
+    // A transfer counts on the day it was approved (by policy or by the owner), not the day it was proposed. One that never signed its
+    // money transaction moved nothing and does not count against the day.
+    todayUsd: sum(
+      "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND COALESCE(approved_at, created_at) >= ? AND state != 'PLANNED' AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
+      dayStartOf(nowMs),
+    ),
+  };
+}
+
+/** Why `usd` more would break a cap (laneCapUsage), or null. */
+export function laneCapWait(store: Pick<Store, "db">, cc: CrossChainSettings, usd: number, nowMs: number): WaitNote | null {
+  const { inTransitUsd, todayUsd } = laneCapUsage(store, nowMs);
+  if (inTransitUsd + usd > cc.maxInTransitUsd + 1e-9)
     return {
-      reason: `$${usd.toFixed(2)} on top of $${inTransit.toFixed(2)} in transit is over the $${cc.maxInTransitUsd} limit`,
+      reason: `$${usd.toFixed(2)} on top of $${inTransitUsd.toFixed(2)} in transit is over the $${cc.maxInTransitUsd} limit`,
       wait: waitRecord("inTransitCap", { haveUsd: usd }),
     };
-  // A transfer counts on the day it was approved (by policy or by the owner), not the day it was proposed. One that never signed its
-  // money transaction moved nothing and does not count against the day.
-  const dayStart = `${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00.000Z`;
-  const today = sum(
-    "SELECT COALESCE(SUM(usd_value), 0) v FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND COALESCE(approved_at, created_at) >= ? AND state != 'PLANNED' AND NOT (state = 'FAILED' AND source_tx_hash IS NULL)",
-    dayStart,
-  );
-  if (today + usd > cc.dailyTransferUsd + 1e-9)
+  if (todayUsd + usd > cc.dailyTransferUsd + 1e-9)
     return {
-      reason: `$${usd.toFixed(2)} on top of $${today.toFixed(2)} moved today is over the $${cc.dailyTransferUsd} daily limit`,
-      wait: waitRecord("cap", { haveUsd: usd, at: new Date(Date.parse(dayStart) + 86_400_000).toISOString() }),
+      reason: `$${usd.toFixed(2)} on top of $${todayUsd.toFixed(2)} moved today is over the $${cc.dailyTransferUsd} daily limit`,
+      wait: waitRecord("cap", { haveUsd: usd, at: new Date(Date.parse(dayStartOf(nowMs)) + 86_400_000).toISOString() }),
     };
   return null;
 }

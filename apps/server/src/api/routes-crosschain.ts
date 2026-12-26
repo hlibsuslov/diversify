@@ -20,6 +20,7 @@ import { getBridgeOp, listBridgeOps, publicBridgeOp, usualTransferSec } from "..
 import { BridgeError } from "../engine/bridge.ts";
 import { approveLaneProposal, LaneApprovalError } from "../engine/lane-approval.ts";
 import { laneRoutesNow } from "../engine/lane-route-gas.ts";
+import { laneCapUsage } from "../engine/lane-waits.ts";
 import { PreviewError, previewCrossChain } from "../engine/crosschain.ts";
 import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 import { walletResiduals } from "../engine/residuals.ts";
@@ -56,7 +57,10 @@ function asHttp(err: unknown): never {
  *   POST /api/crosschain/bridges/:id/requote   buy again after a stale or failed purchase, or keep the USDC (owner only)
  */
 export function registerCrossChainRoutes(r: ZodApi, app: App): void {
-  r.get("/api/crosschain/capabilities", { schema: { response: { 200: BridgeCapabilities } } }, async () => app.bridge.capabilities());
+  r.get("/api/crosschain/capabilities", { schema: { response: { 200: BridgeCapabilities } } }, async () => ({
+    ...app.bridge.capabilities(),
+    laneUsage: laneCapUsage(app.store, Date.now()),
+  }));
 
   // Each answer reads fees from the chains and from Circle (40 requests a second, then five minutes of refusals): bounded.
   r.post(

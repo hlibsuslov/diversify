@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActivityFeedPage, Deposit, DepositSplit, Overview, StreamEvent } from "@diversify/shared";
+import type { ActivityFeedPage, BridgeCapabilities, Deposit, DepositSplit, Overview, StreamEvent } from "@diversify/shared";
 import type { ChainDriver } from "../../src/chains/types.ts";
 import { getBridgeOp } from "../../src/db/bridge-store.ts";
 import { releaseHeldDeposits } from "../../src/engine/lane-holds.ts";
@@ -145,6 +145,53 @@ describe("a move in the activity feed", () => {
     store().db.prepare("UPDATE bridge_ops SET approved_by = NULL, source_tx_hash = NULL WHERE id = ?").run(id);
     expect(getBridgeOp(store(), id)?.state).toBe("FAILED");
     expect((await feed()).items.filter((i) => i.kind === "move")).toEqual([]);
+  });
+});
+
+describe("the failed filter", () => {
+  /** A transfer whose deposit is proven never to have landed, or whatever `label` and `state` say. */
+  const ended = (id: string, state: string, tx = { label: "deposit", state: "expired" }) => {
+    transfer(state);
+    store()
+      .db.prepare("UPDATE bridge_ops SET id = ?, source_txs = ? WHERE id = 'op-1'")
+      .run(id, JSON.stringify([{ ...tx, signed: { hash: "0xaa" } }]));
+  };
+  const failed = async () => {
+    const page = await feed("?type=failed");
+    expect(page.total).toBe(page.items.length);
+    return page.items.flatMap((i) => (i.kind === "move" ? [i.move.op.id] : [])).sort();
+  };
+
+  it("leaves out a transfer that was sent again, and keeps it in the whole list", async () => {
+    ended("lost", "FAILED");
+    expect(await failed()).toEqual(["lost"]);
+    ended("again", "DELIVERED", { label: "deposit", state: "confirmed" });
+    expect(await failed()).toEqual([]);
+    expect((await feed("?type=move")).total).toBe(2);
+  });
+
+  it("keeps a failure nobody retries and every stop that needs the owner, whatever came after", async () => {
+    ended("reverted", "FAILED", { label: "deposit", state: "failed" });
+    ended("recovery", "RECOVERY_REQUIRED");
+    ended("requote", "REQUOTE_REQUIRED");
+    ended("after", "DELIVERED", { label: "deposit", state: "confirmed" });
+    expect(await failed()).toEqual(["recovery", "requote", "reverted"]);
+  });
+});
+
+describe("what the panel is told the caps have used", () => {
+  it("is what the caps are checked with: by the day of approval, never an unanswered proposal", async () => {
+    const usage = async () => (await w.rig.call<BridgeCapabilities>("GET", "/api/crosschain/capabilities")).body.laneUsage;
+    const set = (state: string, createdAt: string, approvedAt: string | null) =>
+      store().db.prepare("UPDATE bridge_ops SET state = ?, usd_value = 16, created_at = ?, approved_at = ?").run(state, createdAt, approvedAt);
+    const [now, before] = [new Date().toISOString(), "2026-01-01T12:00:00.000Z"];
+    transfer("PLANNED");
+    set("PLANNED", now, null);
+    expect(await usage()).toEqual({ inTransitUsd: 0, todayUsd: 0 });
+    set("BRIDGE_PENDING", before, now);
+    expect(await usage()).toEqual({ inTransitUsd: 16, todayUsd: 16 });
+    set("DELIVERED", before, before);
+    expect(await usage()).toEqual({ inTransitUsd: 0, todayUsd: 0 });
   });
 });
 

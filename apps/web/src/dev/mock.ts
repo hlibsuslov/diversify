@@ -647,6 +647,20 @@ route("POST", "/crosschain/lanes/preview", ({ body }) => {
   );
 });
 // Lane transfers and manual bridges. The server's own rules for settling one by hand (BridgeEngine.resolveLane) and its error codes.
+route("GET", "/crosschain/capabilities", () => {
+  // The server's sums (lane-waits.ts, laneCapUsage); the demo's coins are worth a dollar.
+  const live = db.bridges.filter((op) => op.kind === "lane" && op.mode === "live" && op.state !== "PLANNED");
+  const usd = (ops: typeof live) => ops.reduce((sum, op) => sum + Number(formatUnits(BigInt(op.amount), op.sourceChain === "bsc" ? 18 : 6)), 0);
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  return {
+    enabled: db.settings.crossChain.enabled,
+    laneUsage: {
+      inTransitUsd: usd(live.filter((op) => !["DELIVERED", "FAILED", "SETTLED"].includes(op.state))),
+      todayUsd: usd(live.filter((op) => op.createdAt >= today && !(op.state === "FAILED" && op.sourceTxHash === null))),
+    },
+    adapters: [],
+  };
+});
 route("GET", "/crosschain/bridges", () => db.bridges);
 route("GET", "/crosschain/bridges/:id", ({ params }) => find(db.bridges, params.id, "Bridge operation"));
 // A strategy's proposed lane transfer (ADR 0005): approved once by the owner, or "Not now" (cancelled, the money owed again).

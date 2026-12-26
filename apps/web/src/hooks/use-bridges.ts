@@ -1,8 +1,7 @@
 import { markOwn } from "@/features/live/own-actions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { BridgeOp, BridgeOpResolve } from "@diversify/shared";
+import type { BridgeCapabilities, BridgeOp, BridgeOpResolve } from "@diversify/shared";
 import { transferPhase } from "@/features/activity/transfer-model";
-import { useTokensOnChains } from "@/hooks/use-tokens";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
@@ -14,6 +13,15 @@ export function useBridgeOps(opts: { enabled?: boolean } = {}) {
     queryFn: ({ signal }) => api.get<BridgeOp[]>("/crosschain/bridges", undefined, signal),
     // The server pushes nothing about transfers: follow the ones still moving.
     refetchInterval: (query) => (query.state.data?.some((op) => transferPhase(op) === "moving") ? 15_000 : false),
+  });
+}
+
+/** What the engine's live transfers use of the owner's caps, by the server's own count; null from an older server. */
+export function useLaneCapUsage() {
+  return useQuery({
+    queryKey: qk.laneCapUsage,
+    queryFn: async ({ signal }) => (await api.get<BridgeCapabilities>("/crosschain/capabilities", undefined, signal)).laneUsage ?? null,
+    refetchInterval: 15_000,
   });
 }
 
@@ -67,11 +75,4 @@ export function useLaneProposal() {
     onSettled: settle,
   });
   return { approve, decline };
-}
-
-/** The decimals of the coin each transfer sends, from the token catalog (shared with every other per-token lookup). */
-export function useTransferDecimals(ops: readonly BridgeOp[]): (op: BridgeOp) => number | undefined {
-  const refs = [...new Map(ops.map((op) => [`${op.sourceChain}:${op.sourceAsset}`, { chain: op.sourceChain, address: op.sourceAsset }])).values()];
-  const tokens = useTokensOnChains(refs);
-  return (op) => tokens.find((token) => token.chain === op.sourceChain && token.address === op.sourceAsset)?.decimals;
 }
