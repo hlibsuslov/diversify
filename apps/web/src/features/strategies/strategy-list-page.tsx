@@ -12,6 +12,7 @@ import { PageTitle } from "@/components/layout/sub-nav";
 import { PrimaryAction } from "@/components/common/primary-action";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
+import { useHistoryNames } from "@/hooks/use-lookups";
 import { useSettings } from "@/hooks/use-settings";
 import { useArchivedStrategies, useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
 import { useVault } from "@/hooks/use-vault";
@@ -33,12 +34,21 @@ import { FundDialog } from "./fund-dialog";
 /** Up to this many strategies the page shows the large cards. */
 const LARGE_MAX = 4;
 
+/** A short list keeps its cards in reading width; a long one fills the screen with as many columns as fit. */
+function columns(count: number): string {
+  if (count > LARGE_MAX) return "md:grid-cols-2 2xl:grid-cols-3 min-[112.5rem]:grid-cols-[repeat(auto-fill,minmax(28rem,1fr))]";
+  if (count === 1) return "min-[112.5rem]:max-w-[70rem]";
+  if (count === 3) return "lg:grid-cols-2 xl:grid-cols-3";
+  return count === 4 ? "lg:grid-cols-2 min-[150rem]:grid-cols-4" : "lg:grid-cols-2 min-[150rem]:max-w-[150rem]";
+}
+
 export default function StrategyListPage() {
   const t = useT();
   const rich = useRich();
   const strategies = useStrategies();
   const archived = useArchivedStrategies();
   const wallets = useWallets();
+  const names = useHistoryNames();
   const baskets = useBaskets();
   const settings = useSettings();
   const vault = useVault();
@@ -109,7 +119,7 @@ export default function StrategyListPage() {
   /** A closed strategy's address may be another's now. */
   const closedWalletLabel = (id: string) => {
     const use = wallets.data?.find((w) => w.id === id)?.use;
-    const label = { wallet: walletLabel(id) };
+    const label = { wallet: names.data?.wallets.find((w) => w.id === id)?.label ?? walletLabel(id) };
     if (use && use.strategies.length > 0) return t("strategies.archive.addressNow", { ...label, names: use.strategies.map((s) => s.name).join(", ") });
     return use?.state === "free" ? t("strategies.archive.addressFree", label) : label.wallet;
   };
@@ -186,12 +196,7 @@ export default function StrategyListPage() {
           }
         />
       ) : (
-        <div
-          className={cn(
-            "grid gap-4",
-            large ? (list.length === 1 ? "" : list.length === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2") : "md:grid-cols-2 2xl:grid-cols-3",
-          )}
-        >
+        <div className={cn("grid gap-4", columns(list.length))}>
           {list.map((s) => (
             <StrategyCard
               key={s.id}

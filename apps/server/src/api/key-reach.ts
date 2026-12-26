@@ -200,6 +200,7 @@ export const WRITES: Record<string, Rule | "open" | "shared"> = {
   "POST /api/liquidity": "open",
   "POST /api/strategies/:id/next-split": "open",
   "POST /api/strategies/:id/preview": "open",
+  "POST /api/tokens/:chain/:address/check": "open",
   "POST /api/tokens/:chain/:address/refresh": "open",
   "POST /api/tokens/import": "open",
   "POST /api/tradability": "open",

@@ -52,7 +52,7 @@ function Summary({ portfolio }: { portfolio: Portfolio }) {
 
   return (
     <Surface className="flex flex-col gap-6 p-5 md:p-7">
-      <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-6 min-[112.5rem]:justify-start min-[112.5rem]:gap-x-24">
         <div className="flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">{t("portfolio.worthNow")}</p>
           <p className="text-4xl leading-none font-semibold tracking-tight tabular-nums md:text-5xl">{formatUsd(total.valueUsd)}</p>
@@ -196,7 +196,7 @@ export default function PortfolioPage() {
                   <SelectItem value={ANY}>{t("portfolio.allStrategies")}</SelectItem>
                   {strategies.map((s) => (
                     <SelectItem key={s.id} value={s.id}>
-                      {s.archived ? t("portfolio.closed", { name: s.name }) : s.name}
+                      {s.removed ? t("portfolio.deleted", { name: s.name }) : s.archived ? t("portfolio.closed", { name: s.name }) : s.name}
                     </SelectItem>
                   ))}
                   {picked === BY_HAND && <SelectItem value={BY_HAND}>{t("portfolio.byHand")}</SelectItem>}
@@ -223,9 +223,15 @@ export default function PortfolioPage() {
           {q.data.positions.length === 0 ? (
             <EmptyState icon={ChartNoAxesCombinedIcon} title={t("portfolio.emptyScope")} />
           ) : (
-            <div className={cn("flex flex-col gap-8 transition-opacity", q.isPlaceholderData && "opacity-60")}>
+            <div
+              className={cn(
+                "flex flex-col gap-8 transition-opacity min-[137.5rem]:grid min-[137.5rem]:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_22rem] min-[137.5rem]:items-start",
+                q.isPlaceholderData && "opacity-60",
+              )}
+            >
               <Summary portfolio={q.data} />
-              <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
+              {/* A very wide screen holds the whole page side by side: the result, the assets, then where they are. */}
+              <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_22rem] min-[137.5rem]:contents">
                 <AssetTable rows={rows} portfolio={q.data} scope={scope} />
                 <div className="grid gap-8 md:max-xl:grid-cols-2">
                   <Breakdown portfolio={q.data} onStrategy={(id) => setParam({ strategy: id })} />

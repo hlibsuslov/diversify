@@ -68,6 +68,13 @@ export function dismissScanGap(store: Store, id: string): boolean {
   return true;
 }
 
+/** The wallet is removed: nobody looks at what is left on it any more. */
+export const dropScanGaps = (store: Store, walletId: string): void =>
+  save(
+    store,
+    scanGaps(store).filter((g) => g.walletId !== walletId),
+  );
+
 /** Money of the wallet was taken into a pot: it comes off what was beyond the books once, from the oldest gap first. */
 export function takeFromScanGap(store: Store, walletId: string, asset: string, amount: bigint): void {
   let rest = amount;

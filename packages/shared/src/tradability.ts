@@ -51,6 +51,9 @@ export function quotedBothWays(s: Pick<z.infer<typeof SizeAssessment>, "status" 
   return NO_SHARE_PRICE_STATUSES.has(s.status) && s.buy?.executable === true && s.roundTripCostPct !== null;
 }
 
+/** One buy when no strategy says how large its batches are, USD: what costs are shown for, and what a quick check asks about. */
+export const DEFAULT_BUY_USD = 5;
+
 export const VenueQuote = z.object({
   /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
   source: z.string(),
@@ -116,6 +119,11 @@ export const Tradability = z.object({
   maxTradableUsd: z.number().nullable(),
   /** The status at the smallest size quoted; larger sizes are in `sizes`, the largest that works in maxTradableUsd. */
   status: TradabilityStatus,
+  /**
+   * The last quick check (AvailabilityCheck): one size, quoted at its own `checkedAt`. Kept beside the measurement, never in it: placement,
+   * the slice cap and the liquidity profile read `sizes` alone. A token only checked quickly has no sizes, and counts as not measured.
+   */
+  quick: SizeAssessment.optional(),
 });
 export type Tradability = z.infer<typeof Tradability>;
 

@@ -74,6 +74,11 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
       { id: "limits", label: "settings.form.limitsTitle", words: "max swap daily total cap usd ліміт денний" },
       { id: "gas", label: "settings.form.gasReserve", words: "gas fee native refill top up газ резерв поповнення" },
       { id: "rent", label: "settings.rent.title", words: "rent reclaim close empty token accounts sol оренда застава рахунки закрити повернення" },
+      {
+        id: "history",
+        label: "settings.history.title",
+        words: "delete remove wallet strategy keep erase statistics portfolio історія видалити стерти зберегти статистика",
+      },
     ],
   },
   {

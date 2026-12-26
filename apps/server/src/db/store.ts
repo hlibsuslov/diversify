@@ -6,6 +6,7 @@ import {
   CHAINS,
   DEFAULT_CROSS_CHAIN,
   DEFAULT_KEY_BUYS,
+  DEFAULT_HISTORY,
   DEFAULT_RECLAIM_RENT,
   DEFAULT_KEY_SENDS,
   DEFAULT_PRICING_POLICY,
@@ -14,6 +15,7 @@ import {
   defaultSources,
   diffBasket,
   mergeSources,
+  normalizeAsset,
   rebalanceOf,
   marketFigures,
   MarketQuote,
@@ -57,6 +59,7 @@ import type { FeeLevel, SignedTx } from "../chains/types.ts";
 import { dropOtherLaneSets, dropStaleLaneApprovals } from "./bridge-store.ts";
 import { noteHdIndex, openLease, releaseLeases } from "./lease-store.ts";
 import { type Db, tx } from "./db.ts";
+import { HttpError } from "../lib/http-error.ts";
 import { ASSET_GROUP_KEY, searchOrderBy, sortValueSql, tokenOrderBy } from "../tokens/order.ts";
 import { exactAddress, heldSql, matchFilterSql, matchTierSql, stablecoinCondition, trustedCondition, trustTierSql, type SqlPart } from "../tokens/search.ts";
 
@@ -82,10 +85,26 @@ const owedLane = (v: unknown): LaneReservation | null => {
   return lane === null || lane.startsWith(RELEASED_LANE) ? null : (lane as LaneReservation);
 };
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+/**
+ * SQL: lets a query for all of a wallet's trades use the index on them. The queries for its open trades leave it out: without statistics
+ * the planner would take that index for them too, and read everything the wallet ever did instead of the few that are open.
+ */
+export const OF_WALLET = "created_at > ''";
+/** How much there is in all. The page carries the count (`total_rows`); a page past the end has no row to carry it. */
+const totalOf = (page: Row[], offset: number, count: () => number) => (page.length ? Number(page[0]?.total_rows) : offset === 0 ? 0 : count());
 /** Tag of tokens at CoinGecko's canonical contract that rank in the top list. */
 const TOP_TAG = "top1000";
 /** SQL: an execution that is not a conversion (engine/conversion.ts): its money is bought and counted when the stock is. */
 export const NOT_CONVERSION = "json_extract(params, '$.convertFor') IS NULL";
+/**
+ * SQL: the confirmed buys, read from an index that holds every column the portfolio needs. In the table `fee_usd` lies behind the
+ * quote and the transactions, so each row there costs several pages. The index is named because without statistics the planner takes the
+ * one on status, and the query must repeat both conditions word for word: the index holds only the rows that meet them.
+ */
+export const CONFIRMED_BUYS = `executions INDEXED BY executions_bought
+  WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')`;
+/** SQL: of those, the ones that bought something: what the portfolio is made of. */
+export const PURCHASES = `${CONFIRMED_BUYS} AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
 // ---------------- settings ----------------
 
@@ -106,6 +125,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     keySends: { ...DEFAULT_KEY_SENDS },
     keyBuys: { ...DEFAULT_KEY_BUYS },
     reclaimRent: { ...DEFAULT_RECLAIM_RENT },
+    history: { ...DEFAULT_HISTORY },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },
@@ -176,14 +196,31 @@ export class Store {
   }
 
   // ---------------- wallets ----------------
+  // A removed wallet, strategy or basket keeps its row for the history (ADR 0029): list…/get… never return it, …Record(s) do.
 
   listWallets(): WalletRow[] {
-    return (this.db.prepare("SELECT * FROM wallets ORDER BY created_at").all() as Row[]).map(walletRow);
+    return (this.db.prepare("SELECT * FROM wallets WHERE removed_at IS NULL ORDER BY created_at").all() as Row[]).map(walletRow);
   }
   getWallet(id: string): WalletRow | null {
+    const row = this.db.prepare("SELECT * FROM wallets WHERE id = ? AND removed_at IS NULL").get(id) as Row | undefined;
+    return row ? walletRow(row) : null;
+  }
+  /** For the history alone: every wallet there is or was. Nothing that reads a chain, signs or credits may use it. */
+  walletRecords(): WalletRow[] {
+    return (this.db.prepare("SELECT * FROM wallets ORDER BY removed_at IS NOT NULL, created_at").all() as Row[]).map(walletRow);
+  }
+  /** The wallet, removed or not, for the history that names it. */
+  walletRecord(id: string): WalletRow | null {
     const row = this.db.prepare("SELECT * FROM wallets WHERE id = ?").get(id) as Row | undefined;
     return row ? walletRow(row) : null;
   }
+  /** The id a wallet with this address must get, since its key is sealed under it: its own again when it was removed (insertWallet), else `wanted` if free. */
+  idForAddress(chain: ChainKey, address: string, wanted: string = randomUUID()): string {
+    const row = this.db.prepare("SELECT id FROM wallets WHERE chain = ? AND address = ? AND removed_at IS NOT NULL").get(chain, address) as Row | undefined;
+    if (row) return String(row.id);
+    return this.walletRecord(wanted) ? randomUUID() : wanted;
+  }
+  /** Adds a wallet. One that was removed comes back with its history when it has its former id (idForAddress). */
   insertWallet(w: {
     id: string;
     chain: ChainKey;
@@ -196,11 +233,15 @@ export class Store {
     hdIndex?: number | null;
   }): WalletRow {
     const keySource = w.keySource ?? (w.secret ? "standalone" : "watch");
-    this.db
+    const added = this.db
       .prepare(
-        "INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+        `INSERT INTO wallets (id, chain, address, label, role, secret, enabled, created_at, key_source, derivation_path, hd_index) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET label = excluded.label, role = excluded.role, secret = excluded.secret, enabled = 1, key_source = excluded.key_source,
+           derivation_path = excluded.derivation_path, hd_index = excluded.hd_index, removed_at = NULL
+         WHERE removed_at IS NOT NULL AND chain = excluded.chain AND address = excluded.address`,
       )
       .run(w.id, w.chain, w.address, w.label, w.role, w.secret, now(), keySource, w.derivationPath ?? null, w.hdIndex ?? null);
+    if (added.changes === 0) throw new Error(`Wallet ${w.id} exists already`);
     if (w.hdIndex !== null && w.hdIndex !== undefined) noteHdIndex(this.db, w.chain, w.hdIndex);
     return this.getWallet(w.id)!;
   }
@@ -212,8 +253,13 @@ export class Store {
     if (patch.label !== undefined) this.db.prepare("UPDATE wallets SET label = ? WHERE id = ?").run(patch.label, id);
     if (patch.enabled !== undefined) this.db.prepare("UPDATE wallets SET enabled = ? WHERE id = ?").run(patch.enabled ? 1 : 0, id);
   }
-  deleteWallet(id: string): void {
-    this.db.prepare("DELETE FROM wallets WHERE id = ?").run(id);
+  /** Takes the wallet out of use and erases its sealed key for good; its row and history stay. Its scan starts anew if it is ever added again. */
+  removeWallet(id: string): void {
+    this.transaction(() => {
+      this.db.prepare("UPDATE wallets SET removed_at = ?, secret = NULL, vault = NULL WHERE id = ? AND removed_at IS NULL").run(now(), id);
+      this.db.prepare("DELETE FROM cursors WHERE wallet_id = ?").run(id);
+      this.db.prepare("DELETE FROM settings WHERE key = ?").run(`probe:${id}`);
+    });
   }
 
   getCursor(walletId: string): string | null {
@@ -488,7 +534,8 @@ export class Store {
     if (q.chain) where.push("chain = ?"), args.push(q.chain);
     if (q.mainnet) {
       const mainnets = ChainKey.options.filter((c) => !CHAINS[c].testnet);
-      where.push(`chain IN (${mainnets.map(() => "?").join(",")})`), args.push(...mainnets);
+      // +chain: nearly the whole catalog, faster read as it lies than chain by chain through an index.
+      where.push(`+chain IN (${mainnets.map(() => "?").join(",")})`), args.push(...mainnets);
     }
     // Computed per token below, so filtered on the outside; everything else narrows the rows before they are scored.
     const outer: string[] = [];
@@ -522,11 +569,9 @@ export class Store {
     const trust = text ? trustTierSql() : { sql: "0", args: [] };
     const held = text ? heldSql(q.held) : { sql: "1", args: [] };
     const grouped = Boolean(text) || q.relevance;
-    // Grouped, the order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows,
-    // market data and all, was most of a search's time.
-    const columns = grouped
-      ? `chain, address, symbol, liquidity_usd, mcap_rank, coingecko_id, asset_class, stock, ${sortValueSql(sort)} AS sort_value, ${ASSET_GROUP_KEY} AS group_key`
-      : "*";
+    // The order is worked out over narrow rows (keys only) and the page's tokens read afterwards: sorting whole rows, market data
+    // and all, was most of a page's time.
+    const columns = `chain, address, symbol, liquidity_usd, mcap_rank, coingecko_id, asset_class, stock, ${sortValueSql(sort)} AS sort_value${grouped ? `, ${ASSET_GROUP_KEY} AS group_key` : ""}`;
     // Materialized: a flattened subquery would work out each tier again wherever the order and the filters name it.
     const scored = {
       sql: `(SELECT ${columns}, ${tier.sql} AS match_tier, ${trust.sql} AS trust_tier, ${held.sql} AS held FROM tokens AS t ${where.length ? `WHERE ${where.join(" AND ")}` : ""})`,
@@ -549,10 +594,12 @@ export class Store {
              ${from(outer)}
            ) ORDER BY group_pos, pos LIMIT ? OFFSET ?
          ) AS r JOIN tokens ON tokens.chain = r.chain AND tokens.address = r.address ORDER BY r.group_pos, r.pos`
-      : `${withScored} SELECT *, COUNT(*) OVER () AS total_rows ${from(outer)} ORDER BY ${tokenOrderBy(sort, q.dir)} LIMIT ? OFFSET ?`;
+      : `${withScored} SELECT tokens.*, r.total_rows FROM (
+           SELECT chain AS on_chain, address AS at_address, COUNT(*) OVER () AS total_rows ${from(outer)}
+           ORDER BY ${tokenOrderBy(sort, q.dir, "sort_value")} LIMIT ? OFFSET ?
+         ) AS r JOIN tokens ON tokens.chain = r.on_chain AND tokens.address = r.at_address ORDER BY ${tokenOrderBy(sort, q.dir)}`;
     const rows = this.db.prepare(sql).all(...scored.args, ...outerArgs, q.limit, q.offset) as Row[];
-    // The page carries the count; a page past the end has no row to carry it.
-    const total = rows.length ? Number(rows[0]?.total_rows) : q.offset === 0 ? 0 : count(outer, outerArgs);
+    const total = totalOf(rows, q.offset, () => count(outer, outerArgs));
     const page = { items: rows.map(tokenRow), total };
     return q.trusted && !q.untrusted && text ? { ...page, hidden: count(all.where, all.args) - total } : page;
   }
@@ -561,10 +608,16 @@ export class Store {
    * result was never assessed (the key is `chain:address`).
    */
   tradabilitySummaries(tokens: readonly Pick<Token, "chain" | "address">[]): Record<string, TradabilitySummary> {
+    const keys = tokens.map((t) => `${t.chain}:${t.address}`);
+    const rows = this.db
+      .prepare("SELECT key, value FROM settings WHERE key IN (SELECT 'tradability:' || value FROM json_each(?))")
+      .all(JSON.stringify(keys)) as Row[];
+    const stored = new Map(rows.map((r) => [String(r.key).slice("tradability:".length), String(r.value)]));
     const out: Record<string, TradabilitySummary> = {};
-    for (const t of tokens) {
-      const summary = tradabilitySummary(this.getKv<Tradability>(`tradability:${t.chain}:${t.address}`));
-      if (summary) out[`${t.chain}:${t.address}`] = summary;
+    for (const key of keys) {
+      const value = stored.get(key);
+      const summary = value === undefined ? null : tradabilitySummary(JSON.parse(value) as Tradability);
+      if (summary) out[key] = summary;
     }
     return out;
   }
@@ -607,21 +660,33 @@ export class Store {
   // ---------------- strategies ----------------
 
   listStrategies(): StrategyRow[] {
-    return (this.db.prepare("SELECT * FROM strategies ORDER BY created_at").all() as Row[]).map(strategyRow);
+    return (this.db.prepare("SELECT * FROM strategies WHERE removed_at IS NULL ORDER BY created_at").all() as Row[]).map(strategyRow);
+  }
+  /** For the history alone: every strategy there is or was, except those whose history was erased. */
+  strategyRecords(): StrategyRow[] {
+    return (this.db.prepare("SELECT * FROM strategies WHERE removed_at IS NULL OR name != '' ORDER BY created_at").all() as Row[]).map(strategyRow);
   }
   /** The owner's per-strategy switch for lane transfers (ADR 0005); false when there is no such strategy. */
   setLaneTransfers(id: string, on: boolean): boolean {
     return this.db.prepare("UPDATE strategies SET lane_transfers = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, new Date().toISOString(), id).changes > 0;
   }
   getStrategy(id: string): StrategyRow | null {
-    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ?").get(id) as Row | undefined;
+    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ? AND removed_at IS NULL").get(id) as Row | undefined;
     return row ? strategyRow(row) : null;
   }
-  /** Every strategy that has this wallet: as its own (primary) wallet, or as the wallet of one of its lanes. */
-  strategiesOnWallet(walletId: string): StrategyRow[] {
+  /** The strategy, removed or not, for the history that names it; null when its history was erased. */
+  strategyRecord(id: string): StrategyRow | null {
+    const row = this.db.prepare("SELECT * FROM strategies WHERE id = ? AND (removed_at IS NULL OR name != '')").get(id) as Row | undefined;
+    return row ? strategyRow(row) : null;
+  }
+  /** Every strategy that has this wallet: as its own (primary) wallet, or as the wallet of one of its lanes. With `records`, removed ones too. */
+  strategiesOnWallet(walletId: string, { records = false } = {}): StrategyRow[] {
     return (
       this.db
-        .prepare("SELECT * FROM strategies WHERE wallet_id = ? OR id IN (SELECT strategy_id FROM strategy_lanes WHERE wallet_id = ?) ORDER BY created_at")
+        .prepare(
+          `SELECT * FROM strategies WHERE (wallet_id = ? OR id IN (SELECT strategy_id FROM strategy_lanes WHERE wallet_id = ?))
+           ${records ? "" : "AND removed_at IS NULL"} ORDER BY created_at`,
+        )
         .all(walletId, walletId) as Row[]
     ).map(strategyRow);
   }
@@ -647,10 +712,6 @@ export class Store {
     if (added.changes === 0) return;
     openLease(this.db, walletId, strategyId, { height: leaseFrom, exclusive: true });
     dropOtherLaneSets(this, strategyId);
-  }
-  /** Whether a strategy uses this wallet as a lane's wallet (such a wallet can't be deleted: its owed money lives there). */
-  isLaneWallet(walletId: string): boolean {
-    return this.db.prepare("SELECT 1 FROM strategy_lanes WHERE wallet_id = ? LIMIT 1").get(walletId) !== undefined;
   }
   /**
    * `laneTransfers`: where the switch "Moves between chains" of a new strategy starts; an edit never changes it (setLaneTransfers does).
@@ -706,9 +767,18 @@ export class Store {
   setStrategyEnabled(id: string, enabled: boolean): void {
     this.db.prepare("UPDATE strategies SET enabled = ?, updated_at = ? WHERE id = ?").run(enabled ? 1 : 0, now(), id);
   }
+  /** For one no money went through: everything of it goes. */
   deleteStrategy(id: string): void {
     this.db.prepare("DELETE FROM strategies WHERE id = ?").run(id);
-    // Why its money waited is kept beside the settings, not in a table that cascades.
+    this.forgetWaits(id);
+  }
+  /** Takes an archived strategy out of every list; its row and history stay. */
+  removeStrategy(id: string): void {
+    this.db.prepare("UPDATE strategies SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(now(), id);
+    this.forgetWaits(id);
+  }
+  /** Why its money waited is kept beside the settings, not in a table that cascades. */
+  private forgetWaits(id: string): void {
     this.db.prepare("DELETE FROM settings WHERE key IN (?, ?) OR key LIKE ?").run(`lane-waits:${id}`, `pot-wait:${id}`, `pot-wait:${id}:%`);
   }
   /** Whether money has ever moved through this strategy: credits, batches or trades. Its address can't change after that. */
@@ -724,11 +794,20 @@ export class Store {
   // ---------------- baskets ----------------
 
   listBaskets(): Basket[] {
-    return (this.db.prepare("SELECT * FROM baskets ORDER BY created_at").all() as Row[]).map(basketRow);
+    return (this.db.prepare("SELECT * FROM baskets WHERE removed_at IS NULL ORDER BY created_at").all() as Row[]).map(basketRow);
   }
   getBasket(id: string): Basket | null {
+    const row = this.db.prepare("SELECT * FROM baskets WHERE id = ? AND removed_at IS NULL").get(id) as Row | undefined;
+    return row ? basketRow(row) : null;
+  }
+  /** The basket, removed or not, for the history that names it. */
+  basketRecord(id: string): Basket | null {
     const row = this.db.prepare("SELECT * FROM baskets WHERE id = ?").get(id) as Row | undefined;
     return row ? basketRow(row) : null;
+  }
+  /** For the history alone: every basket there is or was. */
+  basketRecords(): Basket[] {
+    return (this.db.prepare("SELECT * FROM baskets ORDER BY created_at").all() as Row[]).map(basketRow);
   }
   saveBasket(id: string | null, input: BasketInput): Basket {
     const t = now();
@@ -752,6 +831,10 @@ export class Store {
       .prepare("INSERT INTO baskets (id, chain, name, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(newId, chain, name, JSON.stringify(config), t, t);
     return this.getBasket(newId)!;
+  }
+  /** Takes a basket out of use; its row stays for the history that names it. */
+  removeBasket(id: string): void {
+    this.db.prepare("UPDATE baskets SET removed_at = ? WHERE id = ? AND removed_at IS NULL").run(now(), id);
   }
   deleteBasket(id: string): void {
     this.db.prepare("DELETE FROM baskets WHERE id = ?").run(id);
@@ -1039,14 +1122,14 @@ export class Store {
 
   // ---------------- deposits ----------------
 
-  /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex). */
+  /** Returns the stored deposit, or null if it was already known (dedupe on chain+wallet+tx+logIndex), also when its history was erased since. */
   insertDeposit(d: Omit<DepositRow, "id" | "detectedAt">): DepositRow | null {
     const id = randomUUID();
     // A transaction is in one block: seen again in another, the chain replaced the first, and its logs may be numbered anew.
     const moved = this.db
       .prepare("SELECT 1 FROM deposits WHERE chain = ? AND wallet_id = ? AND tx_hash = ? AND block_number <> ? LIMIT 1")
       .get(d.chain, d.walletId, d.txHash, d.blockNumber);
-    if (moved) return null;
+    if (moved || this.db.prepare("SELECT 1 FROM erased_deposits WHERE wallet_id = ? AND tx_hash = ?").get(d.walletId, d.txHash)) return null;
     const res = this.db
       .prepare(
         `INSERT OR IGNORE INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, from_address, block_number, block_time, status, note, usd_value, simulated, detected_at)
@@ -1091,8 +1174,34 @@ export class Store {
 
   // ---------------- executions ----------------
 
+  /**
+   * Nothing is queued on a wallet without a key any more. Whoever queues has read the wallet and then waited for the chain, and it can be
+   * removed meanwhile, so it is looked at again in the write itself (here and in insertBridgeOp).
+   */
+  assertNotRemoved(...walletIds: string[]): void {
+    for (const id of walletIds)
+      if (this.db.prepare("SELECT 1 FROM wallets WHERE id = ? AND removed_at IS NOT NULL").get(id))
+        throw new HttpError(409, "wallet_removed", "This wallet was removed; nothing was changed");
+  }
+  /**
+   * Where a payment asked for earlier goes, which the address book may still allow: the wallet of ours there, when it was removed since then
+   * (ISO) and its key with it. One removed before that is paid on purpose, as an address of the book; a watched one had no key here to lose.
+   */
+  removedDestination(chain: ChainKey, address: string | null, askedAt: string): string | null {
+    if (address === null) return null;
+    const gone = this.db
+      .prepare("SELECT id, address FROM wallets WHERE chain = ? AND removed_at >= ? AND key_source NOT IN ('watch', 'contract')")
+      .all(chain, askedAt) as { id: string; address: string }[];
+    return gone.find((w) => normalizeAsset(chain, w.address) === normalizeAsset(chain, address))?.id ?? null;
+  }
+  /** Called right before the write, with no wait in between. What one request waits for is checked by the wallet itself (api/funding.ts). */
+  assertDestinationKept(chain: ChainKey, address: string | null, askedAt: string): void {
+    const gone = this.removedDestination(chain, address, askedAt);
+    if (gone) this.assertNotRemoved(gone);
+  }
   /** Insert-if-absent; the unique indexes make planning idempotent across restarts and rescans. */
   insertExecution(e: NewExecution): ExecutionRow | null {
+    this.assertNotRemoved(e.walletId);
     const id = randomUUID();
     const t = now();
     const res = this.db
@@ -1312,6 +1421,7 @@ export class Store {
     ] as const) {
       if (val) where.push(`${col} = ?`), args.push(val);
     }
+    if (q.walletId && where.length === 1) where.push(OF_WALLET);
     const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM executions ${w}`).get(...args) as Row).c);
     const rows = this.db
@@ -1549,8 +1659,10 @@ export class Store {
       if (q.chain) where.push("COALESCE(json_extract(b.plan, '$.lane'), s.chain) = ?"), p.push(q.chain);
       if (q.strategyId) where.push("b.strategy_id = ?"), p.push(q.strategyId);
       if (q.type === "failed")
+        // From the few that failed to their batches: asked batch by batch, every one read all that ever failed.
         where.push(
-          "EXISTS (SELECT 1 FROM executions x WHERE x.status = 'failed' AND (x.batch_id = b.id OR x.parent_id IN (SELECT id FROM executions WHERE batch_id = b.id)))",
+          `b.id IN (SELECT x.batch_id FROM executions x WHERE x.status = 'failed'
+             UNION ALL SELECT pe.batch_id FROM executions x JOIN executions pe ON pe.id = x.parent_id WHERE x.status = 'failed')`,
         );
       add(`SELECT 'batch' AS kind, b.id AS id, b.created_at AS at FROM batches b JOIN strategies s ON s.id = b.strategy_id WHERE ${where.join(" AND ")}`, p);
     }
@@ -1600,9 +1712,15 @@ export class Store {
       add(`SELECT 'execution' AS kind, e.id AS id, e.created_at AS at FROM executions e WHERE ${where.join(" AND ")}`, p);
     }
 
-    const union = selects.join(" UNION ALL ");
-    const total = Number((this.db.prepare(`SELECT COUNT(*) c FROM (${union})`).get(...args) as Row).c);
-    const rows = this.db.prepare(`SELECT kind, id, at FROM (${union}) ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, q.limit, q.offset) as Row[];
+    return this.feedPage(selects.join(" UNION ALL "), args, q, flat);
+  }
+  /** A grouped view reads everything to order it, so its page counts along. A flat one stops after the page, and is counted apart. */
+  private feedPage(union: string, args: (string | number)[], q: { limit: number; offset: number }, flat: boolean): { items: FeedRef[]; total: number } {
+    const count = () => Number((this.db.prepare(`SELECT COUNT(*) c FROM (${union})`).get(...args) as Row).c);
+    const rows = this.db
+      .prepare(`SELECT kind, id, at${flat ? "" : ", COUNT(*) OVER () AS total_rows"} FROM (${union}) ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...args, q.limit, q.offset) as Row[];
+    const total = flat ? count() : totalOf(rows, q.offset, count);
     return { items: rows.map((r) => ({ kind: r.kind as FeedRef["kind"], id: String(r.id), at: String(r.at) })), total };
   }
 
@@ -1842,9 +1960,10 @@ function basketRow(r: Row): Basket {
 /**
  * A strategy as the engine reads it. `lane` and `primary` are set only on a lane view (engine/lanes.ts): the strategy as one
  * chain of its lanes sees it, with that chain's wallet. `primary` keeps what the strategy itself is (its own wallet, DEX and destination), so
- * the configuration fingerprint is the same whichever lane computes it.
+ * the configuration fingerprint is the same whichever lane computes it. `removedAt`: only the history reads it (strategyRecords).
  */
 export type StrategyRow = Omit<Strategy, "state" | "lanes"> & {
+  removedAt?: string;
   lane?: ChainKey;
   primary?: { chain: ChainKey; walletId: string; dex: Strategy["dex"]; destination: Strategy["destination"] };
 };
@@ -1894,6 +2013,7 @@ function strategyRow(r: Row): StrategyRow {
     // Refined by the API view (draft vs paused, closing vs settlement_pending); open/closing/archived is what gates changes.
     lifecycle: r.lifecycle === "archived" ? "archived" : r.lifecycle === "closing" ? "closing" : r.enabled ? "active" : "paused",
     closedAt: r.closed_at ? String(r.closed_at) : null,
+    ...(r.removed_at ? { removedAt: String(r.removed_at) } : {}),
     laneTransfers: r.lane_transfers === undefined ? true : Number(r.lane_transfers) !== 0,
     walletId: String(r.wallet_id),
     chain: r.chain as ChainKey,

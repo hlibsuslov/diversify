@@ -400,6 +400,7 @@ export const REFUSALS: ServerTextTable = [
     "Цього токена немає в каталозі мережі {chain}. Спершу імпортуйте його.",
     "This token is not in the catalog of {chain}. Import it first.",
   ],
+  ["This token is not in the catalog", "Цього токена немає в каталозі. Спершу імпортуйте його.", "This token is not in the catalog. Import it first."],
   ["No {commodity} token is in the catalog", "У каталозі немає токена для {commodity}"],
   [
     "{symbol} is the symbol of several assets: {names}",
@@ -495,6 +496,73 @@ export const REFUSALS: ServerTextTable = [
     "Used by: {names:list}",
     "Кошик використовують стратегії: {names}. Спершу виберіть у них інший кошик.",
     "Strategies use this basket: {names}. Pick another basket in them first.",
+  ],
+  ["Give the strategy another basket, or close it.", "Виберіть у стратегії інший кошик або закрийте її."],
+  ["This wallet is used by: {names:list}", "Гаманець використовують стратегії: {names}", "Strategies use this wallet: {names}"],
+  ["Close the strategy first; its history is kept.", "Спершу закрийте стратегію: її історія збережеться."],
+  ["Money on this wallet still belongs to a strategy's pot", "На гаманці ще є гроші з каси стратегії", "Money on this wallet still belongs to a strategy"],
+  ["Let the strategy spend it, or close the strategy and release its pot.", "Дайте стратегії їх витратити або закрийте її та звільніть касу."],
+  [
+    "Something on this wallet has not ended yet: a trade, a transfer or a deposit",
+    "На гаманці ще не завершено купівлю, переказ або депозит",
+    "A trade, a transfer or a deposit on this wallet has not ended yet",
+  ],
+  [
+    "In Activity, let it finish, answer what waits for you, or cancel what was not sent yet.",
+    "В «Активності» дочекайтеся завершення, дайте відповідь там, де її чекають, або скасуйте те, що ще не надіслано.",
+  ],
+  [
+    "A strategy's money went into a transaction that was given up without proof that it never landed",
+    "Транзакцію з грошима стратегії припинено, але не доведено, що вона не пройшла",
+    "A transaction with a strategy's money was given up, and nothing proves that it never went through",
+  ],
+  ["Check it on an explorer and settle it in Books.", "Перевірте її в оглядачі блоків і закрийте в «Обліку»."],
+  [
+    "Transactions from or to this wallet were given up, and nothing proves that they never landed",
+    "Транзакції з цього гаманця або на нього припинено, але не доведено, що вони не пройшли",
+  ],
+  [
+    "Check each on an explorer. If none can still land, delete the wallet and confirm that you checked them (transactionsChecked).",
+    "Перевірте кожну в оглядачі блоків. Якщо жодна вже не пройде, видаліть гаманець і підтвердьте, що перевірили їх.",
+    "Check each on an explorer. If none can still land, delete the wallet and confirm that you checked them.",
+  ],
+  [
+    "These strategies send what they buy to this wallet: {names:list}",
+    "На цей гаманець надсилають куплене стратегії: {names}",
+    "These strategies send what they buy here: {names}",
+  ],
+  ["Give them another destination first.", "Спершу виберіть у них іншу адресу."],
+  [
+    "This is your primary wallet on {chain}: closed strategies' money goes back to it",
+    "Це ваш основний гаманець у мережі {chain}: на нього повертаються гроші закритих стратегій",
+  ],
+  ["Choose another primary wallet first.", "Спершу виберіть інший основний гаманець."],
+  ["A transfer to this wallet has not landed yet", "Переказ на цей гаманець ще не надійшов"],
+  [
+    "Wait until it lands, or cancel it in Activity while nothing was sent.",
+    "Зачекайте, доки він надійде, або скасуйте його в «Активності», якщо ще нічого не надіслано.",
+  ],
+  ["This wallet was removed; nothing was changed", "Цей гаманець видалено, тож нічого не змінено", "This wallet was removed, so nothing was changed"],
+  ["Settle it in Books: say there what the explorer shows.", "Закрийте це в «Обліку»: там укажіть, що показує оглядач блоків."],
+  ["A trade or transfer of this strategy has not been settled yet", "Купівлю або переказ цієї стратегії ще не завершено"],
+  [
+    "Money has moved through this strategy: close it before deleting it",
+    "Через цю стратегію вже йшли гроші: спершу закрийте її",
+    "Money has moved through this strategy: close it first",
+  ],
+  [
+    "Close it (close_strategy): its pot is released or transferred, and it is archived. Then delete it.",
+    "Закрийте стратегію, і вона піде в архів. Тоді її можна видалити.",
+    "Close the strategy; once it is archived, it can be deleted.",
+  ],
+  [
+    "It traded or moved money in the last 24 hours, and the daily limits count that",
+    "За останню добу тут були купівлі або перекази, і їх рахують денні ліміти",
+  ],
+  [
+    "Remove it a day after its last trade, or set history to be kept (Settings).",
+    "Видаліть за добу після останньої купівлі або ввімкніть збереження історії в налаштуваннях.",
+    "Delete it a day after its last trade, or turn on keeping history in Settings.",
   ],
   [
     "Strategies run on deposit wallets",
@@ -1068,6 +1136,7 @@ export const REFUSALS: ServerTextTable = [
     "Уже виконується перевірок: {n}. Зачекайте, доки одна завершиться.",
     "{n} checks are already running. Wait for one to finish.",
   ],
+  ["{n:num} checks are already waiting", "Уже чекають перевірки: {n}. Спробуйте за хвилину.", "{n} checks are already waiting. Try again in a minute."],
   [
     "A {kind} operation is already running; wait for it to finish",
     "Така перевірка вже триває. Зачекайте, доки вона завершиться.",

@@ -6,8 +6,6 @@ import {
   LIQUIDITY_LADDER_USD,
   liquidityRefreshMs,
   measurementCovers,
-  NO_FILL_STATUSES,
-  quotedBothWays,
   normalizeAsset,
   ownSizeUsd,
   type ChainKey,
@@ -19,6 +17,7 @@ import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { nextRunOf } from "./lanes.ts";
 import { measureCost, providerOf, type MeasureBudget } from "./liquidity-budget.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
+import { mergeMeasurement, saveMeasurement, unanswered } from "./measurements.ts";
 import { lastTradability, NotInCatalogError } from "./tradability.ts";
 
 /**
@@ -85,7 +84,7 @@ export type EnqueueResult =
 export interface LiquidityWatchDeps {
   store: Store;
   chainEnabled: (chain: ChainKey) => boolean;
-  assess: (i: { chain: ChainKey; token: string; sizesUsd: number[]; stopAfterNoFill: boolean }) => Promise<Tradability>;
+  assess: (i: { chain: ChainKey; token: string; sizesUsd: number[]; stopAfterNoFill: boolean; keep: false }) => Promise<Tradability>;
   /** A real buy is due: pending and due now, or being quoted or simulated. */
   buysDue: () => boolean;
   /** Each provider's share for measuring; none: unbudgeted (tests, the simulator). */
@@ -113,47 +112,12 @@ interface Row {
 }
 
 const ORDER = "ORDER BY priority, queued_at, rowid";
-const unanswered = (s: Tradability["sizes"][number]) => s.status === "PROVIDER_UNAVAILABLE";
-/** The venue is shut: it said nothing about the token. */
-const shut = (s: Tradability["sizes"][number]) => s.status === "MARKET_CLOSED" && !quotedBothWays(s);
 const sizesOf = (row: Row): number[] => JSON.parse(row.sizes) as number[];
 const missingOf = (row: Row): number[] | null => (row.missing === null ? null : (JSON.parse(row.missing) as number[]));
 
 /** Adds a buy size to a token's own sizes, the oldest out past MAX_OWN_SIZES. */
 function addSize(sizes: number[], usd: number): number[] {
   return [...sizes.filter((s) => s !== usd), usd].slice(-MAX_OWN_SIZES);
-}
-
-/**
- * One measurement out of the last one and a new one (ADR 0007, partial profiles). A full measurement keeps from the last one only
- * the sizes it asked about and the venue didn't answer or was shut for, and only when they are less than a day old; a retry of missing sizes keeps
- * everything else of the last one. Sizes past the first one that doesn't fill are dropped (the ladder stops there). Each size keeps
- * when it was quoted; the measurement's own time is the oldest of them. Null when no size is answered at all.
- */
-export function mergeMeasurement(prev: Tradability | null, next: Tradability, retry: boolean, now: number): Tradability | null {
-  const at = (s: Tradability["sizes"][number], t: Tradability) => s.checkedAt ?? t.checkedAt;
-  const bySize = new Map<number, Tradability["sizes"][number]>();
-  if (retry && prev) for (const s of prev.sizes) bySize.set(s.usd, { ...s, checkedAt: at(s, prev) });
-  for (const s of next.sizes) {
-    const old = prev?.sizes.find((p) => p.usd === s.usd);
-    const young = old !== undefined && prev !== null && !unanswered(old) && !shut(old) && now - Date.parse(at(old, prev)) < LIQUIDITY_CAP_MAX_AGE_MS;
-    if (!unanswered(s) && !(shut(s) && young)) bySize.set(s.usd, { ...s, checkedAt: at(s, next) });
-    else if (young && prev) bySize.set(s.usd, { ...old, checkedAt: at(old, prev) });
-    else if (!bySize.has(s.usd)) bySize.set(s.usd, { ...s, checkedAt: at(s, next) });
-  }
-  const sizes = [...bySize.values()].sort((a, b) => a.usd - b.usd);
-  const stop = sizes.findIndex((s) => NO_FILL_STATUSES.has(s.status));
-  if (stop !== -1) sizes.splice(stop + 1);
-  if (!sizes.some((s) => !unanswered(s))) return null;
-  const ok = sizes.filter((s) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS");
-  const oldest = Math.min(...sizes.map((s) => Date.parse(s.checkedAt ?? next.checkedAt)));
-  return {
-    ...next,
-    checkedAt: new Date(oldest).toISOString(),
-    sizes,
-    maxTradableUsd: ok.length ? Math.max(...ok.map((s) => s.usd)) : null,
-    status: sizes[0]?.status ?? "UNKNOWN",
-  };
 }
 
 export class LiquidityWatch {
@@ -382,7 +346,10 @@ export class LiquidityWatch {
       if (!retrying && retry !== null) this.db.prepare("UPDATE liquidity_due SET missing = NULL WHERE chain = ? AND token = ?").run(row.chain, row.token);
       const fresh = { ...row, missing: retrying ? row.missing : null };
       const provider = providerOf(row.chain);
-      const budget = provider && this.deps.budget ? this.deps.budget.waitMs(provider, this.cost(fresh), now, { looked: row.priority === PRIORITY.looked }) : 0;
+      const budget =
+        provider && this.deps.budget
+          ? this.deps.budget.waitMs(provider, this.cost(fresh), now, row.priority === PRIORITY.looked ? { looked: true } : { ownPace: true })
+          : 0;
       if (budget > 0) {
         wait = Math.min(wait, budget);
         continue;
@@ -408,8 +375,6 @@ export class LiquidityWatch {
 
     const { store } = this.deps;
     const key = `${row.chain}:${row.token}`;
-    const kvKey = `tradability:${row.chain}:${row.token}`;
-    const before = lastTradability(store, row.chain, row.token);
     const retry = row.missing !== null;
     const provider = providerOf(row.chain);
     const now = () => this.now().getTime();
@@ -417,14 +382,13 @@ export class LiquidityWatch {
     try {
       await this.refreshMarket(row);
       const sizesUsd = this.sizesToMeasure(row);
-      const t = await withRpcPriority(3, () => this.deps.assess({ chain: row.chain, token: row.token, sizesUsd, stopAfterNoFill: true }));
+      const t = await withRpcPriority(3, () => this.deps.assess({ chain: row.chain, token: row.token, sizesUsd, stopAfterNoFill: true, keep: false }));
       if (provider) this.deps.budget?.spend(provider, this.cost(row, t.sizes.length), now());
-      // assessTradability stored what it got; what is kept is that merged with the last one (answered sizes are never thrown away).
-      // A try where the venue answered nothing changes nothing.
-      const merged = t.sizes.some((s) => !unanswered(s)) ? mergeMeasurement(before, t, retry, now()) : null;
-      if (merged) store.setKv(kvKey, merged);
-      else if (before) store.setKv(kvKey, before);
-      else store.db.prepare("DELETE FROM settings WHERE key = ?").run(kvKey);
+      // Merged with the last one (answered sizes are never thrown away), read now: a person's check may have stored a newer one while this
+      // was quoting. A try where the venue answered nothing changes nothing.
+      const last = lastTradability(store, row.chain, row.token);
+      const merged = t.sizes.some((s) => !unanswered(s)) ? mergeMeasurement(last, t, retry, now()) : null;
+      if (merged) saveMeasurement(store, row.chain, row.token, merged);
       // Still to measure: what the venue didn't answer this time (a size shown from the last try is not a new answer).
       const kept = new Set((merged ?? t).sizes.map((s) => s.usd));
       const missing = t.sizes.filter((s) => unanswered(s) && kept.has(s.usd)).map((s) => s.usd);

@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { CHAINS, destinationAddresses, NATIVE, normalizeAsset, type ChainKey, type WalletUse } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { leasesOf, openLeases, usedHdIndexes } from "../db/lease-store.ts";
-import type { Store, WalletRow } from "../db/store.ts";
+import type { Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { derivationPath } from "../vault/hd.ts";
 import { walletAad } from "../vault/vault.ts";
 import { getPrimary } from "./primary-wallet.ts";
 import { scanGaps } from "./scan-gaps.ts";
-import { spendState, unsettledBuys } from "./settlement.ts";
+import { spendState, unprovenBuys } from "./settlement.ts";
 import { unresolvedWithdrawals, withdrawReturnKey } from "./withdrawals.ts";
 
 /**
@@ -58,18 +58,23 @@ export const WALLET_POOL_STATUS: Record<WalletPoolErrorCode, number> = {
 export const isPoolWallet = (w: Pick<WalletRow, "role" | "keySource" | "hdIndex">): boolean =>
   w.role === "deposit" && w.keySource === "seed" && w.hdIndex !== null && w.hdIndex >= FIRST_INDEX;
 
-/**
- * Kept out of the pool while it has another job: the chain's primary wallet (closed strategies' money is returned there) and one an open
- * strategy sends its purchases to. A strategy running there would invest what was sent home, or mix two strategies' tokens.
- */
-function hasOtherJob(store: Store, w: WalletRow): boolean {
-  const here = (address: string) => normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+const isAddressOf =
+  (w: WalletRow) =>
+  (address: string): boolean =>
+    normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+
+/** The chain's primary wallet: closed strategies' money is returned there. */
+export function isPrimary(store: Store, w: WalletRow): boolean {
   const primary = getPrimary(store, w.chain);
-  return (
-    (primary !== null && here(primary.address)) ||
-    store.listStrategies().some((s) => s.lifecycle !== "archived" && destinationAddresses(s.destination).some((a) => here(a)))
-  );
+  return primary !== null && isAddressOf(w)(primary.address);
 }
+
+/** The strategies that are not archived and send what they buy to this wallet. */
+export const sendersTo = (store: Store, w: WalletRow): StrategyRow[] =>
+  store.listStrategies().filter((s) => s.lifecycle !== "archived" && destinationAddresses(s.destination).some(isAddressOf(w)));
+
+/** Kept out of the pool while it has another job: a strategy running there would invest what was sent home, or mix two strategies' tokens. */
+const hasOtherJob = (store: Store, w: WalletRow): boolean => isPrimary(store, w) || sendersTo(store, w).length > 0;
 
 const ENDED = "('failed', 'skipped', 'cancelled')";
 
@@ -80,9 +85,9 @@ const ENDED = "('failed', 'skipped', 'cancelled')";
 const isUnproven = (store: Store, id: string): boolean =>
   spendState(store.getExecution(id)!).kind === "uncertain" && !store.hasReturnedCredit(withdrawReturnKey(id));
 
-/** Whether money may still arrive here from another wallet of ours: a strategy opened now would take it for its own deposit. */
-function isRecipient(store: Store, w: WalletRow): boolean {
-  const here = (address: string) => normalizeAsset(w.chain, address) === normalizeAsset(w.chain, w.address);
+/** What another wallet of ours may still pay here: a transfer or move under way, and the trades that ended without proof. */
+export function incoming(store: Store, w: WalletRow): { underWay: boolean; unproven: string[] } {
+  const here = isAddressOf(w);
   const sends = store.db
     .prepare(
       `SELECT id, to_address, status IN ${OPEN_EXECUTION} AS open FROM executions
@@ -90,24 +95,48 @@ function isRecipient(store: Store, w: WalletRow): boolean {
     )
     .all(w.chain) as { id: string; to_address: string; open: number }[];
   const moves = store.db.prepare(`SELECT recipient FROM bridge_ops WHERE dest_chain = ? ${AND_OPEN_MOVE}`).all(w.chain) as { recipient: string }[];
-  return sends.some((e) => here(e.to_address) && (e.open === 1 || isUnproven(store, e.id))) || moves.some((m) => here(m.recipient));
+  const mine = sends.filter((e) => here(e.to_address));
+  return {
+    underWay: mine.some((e) => e.open === 1) || moves.some((m) => here(m.recipient)),
+    unproven: mine.filter((e) => e.open === 0 && isUnproven(store, e.id)).map((e) => e.id),
+  };
 }
 
-/** Whether something on the wallet, or on its way to it, has not ended: strategies' money, a trade, transfer or move, a held deposit. */
-export function isBusy(store: Store, w: WalletRow): boolean {
-  const any = (sql: string) => store.db.prepare(sql).get(w.id) !== undefined;
+/** Whether money may still arrive here from another wallet of ours: a strategy opened now would take it for its own deposit. */
+function isRecipient(store: Store, w: WalletRow): boolean {
+  const { underWay, unproven } = incoming(store, w);
+  return underWay || unproven.length > 0;
+}
+
+/** What on the wallet has not ended: strategies' money waiting to be spent ("pot"), or a trade, transfer, move or held deposit ("work"). */
+export function openOn(store: Store, walletId: string): "pot" | "work" | null {
+  const any = (sql: string) => store.db.prepare(sql).get(walletId) !== undefined;
+  if (any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1")) return "pot";
+  if (
+    any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
+    any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
+    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`)
+  )
+    return "work";
+  return null;
+}
+
+/** The wallet's transfers, forwards and manual buys that ended without proof that they never landed. */
+export function unprovenOn(store: Store, walletId: string): string[] {
   // +kind: by status, the few that failed; by kind SQLite would read every transfer ever made.
   const ended = store.db
     .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND +kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
-    .all(w.id) as { id: string }[];
+    .all(walletId) as { id: string }[];
+  return ended.map((e) => e.id).filter((id) => isUnproven(store, id));
+}
+
+/** Whether something on the wallet, or on its way to it, has not ended or was never explained: whose money it is gets settled first. */
+export function isBusy(store: Store, w: WalletRow): boolean {
   return (
-    any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1") ||
-    any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
-    any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
-    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`) ||
+    openOn(store, w.id) !== null ||
     unresolvedWithdrawals(store, w.id).length > 0 ||
-    unsettledBuys(store, w.id).length > 0 ||
-    ended.some((e) => isUnproven(store, e.id)) ||
+    unprovenBuys(store, w.id).length > 0 ||
+    unprovenOn(store, w.id).length > 0 ||
     // Money or blocks of the wallet that no record explains: whose it is gets settled before someone else has the address.
     scanGaps(store).some((g) => g.walletId === w.id) ||
     isRecipient(store, w)
@@ -126,7 +155,7 @@ const offered = (store: Store, chain: ChainKey, { mayTake }: LeaseFacts): Wallet
 
 /** What a wallet is to the strategies, as the panel shows it. */
 export function walletUse(store: Store, w: WalletRow): WalletUse {
-  const named = (id: string) => ({ id, name: store.getStrategy(id)?.name ?? "" });
+  const named = (id: string) => ({ id, name: store.strategyRecord(id)?.name ?? "" });
   const leases = leasesOf(store.db, w.id);
   const open = leases.filter((l) => l.releasedAt === null);
   const now = new Set(open.map((l) => l.strategyId));
@@ -146,6 +175,7 @@ export function walletUse(store: Store, w: WalletRow): WalletUse {
     strategies: open.map((l) => named(l.strategyId)),
     before: [...before]
       .map(([id, until]) => ({ ...named(id), until }))
+      .filter((b) => b.name !== "") // its history was erased
       .sort((a, b) => b.until.localeCompare(a.until))
       .slice(0, 5),
   };
@@ -188,7 +218,8 @@ export function deriveNext(app: App, chain: ChainKey, id: string, prefer?: numbe
       "Unlock the vault, then save again.",
     );
   const used = usedHdIndexes(app.store.db, chain);
-  const here = new Set(app.store.listWallets().flatMap((w) => (w.chain === chain ? [w.address] : [])));
+  // An address that was removed counts too: it comes back only by its own key.
+  const here = new Set(app.store.walletRecords().flatMap((w) => (w.chain === chain ? [w.address] : [])));
   if (prefer !== undefined && prefer >= FIRST_INDEX && !used.has(prefer)) {
     const k = deriveAt(app, chain, id, prefer);
     if (!here.has(k.address)) return k;

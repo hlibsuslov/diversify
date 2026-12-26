@@ -145,7 +145,8 @@ describe("DELETE /api/wallets/:id refuses", () => {
     expect(app.store.getWallet(w.id)?.secret).toBeInstanceOf(Uint8Array);
     expect(app.store.getStrategy(s.id)).not.toBeNull();
     expect(walletEvents().some((m) => m.includes("removed"))).toBe(false);
-    // The same request from the owner goes through: what was refused is the key, not the request.
+    // The same request from the owner goes through: what was refused is the key, not the request. No money went through the strategy.
+    expect((await call("DELETE", `/api/strategies/${s.id}`)).status).toBe(200);
     expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
   });
 
@@ -159,14 +160,12 @@ describe("DELETE /api/wallets/:id refuses", () => {
 
   it.each(["signed", "submitted"] as const)("a wallet with a %s transaction: the record that tracks and re-broadcasts it must survive", async (status) => {
     const w = await keyedWallet();
-    const s = await strategy(w.id);
-    const e = addExecution(w.id, status, { strategyId: s.id });
+    const e = addExecution(w.id, status);
     const res = await call<Err>("DELETE", `/api/wallets/${w.id}`);
     expect(res.status).toBe(409);
-    expect(res.body.error).toBe("in_flight");
+    expect(res.body.error).toBe("wallet_unsettled");
     expect(app.store.getWallet(w.id)?.secret).toBeInstanceOf(Uint8Array);
     expect(statusOf(e.id)).toBe(status);
-    expect(app.store.getStrategy(s.id)).not.toBeNull();
   });
 
   it("a request without a sign-in session, and an owner session from another origin", async () => {
@@ -195,7 +194,7 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     const res = await call<{ ok: boolean }>("DELETE", `/api/wallets/${w.id}`);
     expect(res).toEqual({ status: 200, body: { ok: true } });
     expect((await call<Wallet[]>("GET", "/api/wallets")).body.map((x) => x.id)).toEqual([keep.id]);
-    expect(app.store.db.prepare("SELECT COUNT(*) AS n FROM wallets WHERE id = ?").get(w.id)).toEqual({ n: 0 });
+    expect(app.store.db.prepare("SELECT secret FROM wallets WHERE id = ?").get(w.id)).toEqual({ secret: null });
     expect(walletEvents()[0]).toBe(`Wallet 'Deposits' removed (${w.address}) — its encrypted key was deleted`);
   });
 
@@ -205,19 +204,18 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     expect(walletEvents()[0]).toBe(`Wallet 'Watched' removed (${COLD})`);
   });
 
-  it("delete a wallet whose trades are not signed yet: they, its strategies and its deposits go with it; other wallets keep theirs", async () => {
+  it("delete a wallet whose trades have ended: they and its deposits stay as history; other wallets keep theirs", async () => {
     const w = await keyedWallet();
     const other = await keyedWallet("Other");
-    const s = await strategy(w.id);
     const keep = await strategy(other.id);
-    const gone = STATUSES.filter((st) => st !== "signed" && st !== "submitted").map((st) => addExecution(w.id, st, { strategyId: s.id }));
+    const waiting = addExecution(w.id, "pending");
     const theirs = [addExecution(other.id, "pending", { strategyId: keep.id }), addExecution(other.id, "submitted")];
-    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(1); // the gas money
+    expect((await call<Err>("DELETE", `/api/wallets/${w.id}`)).body.error).toBe("wallet_unsettled");
+    app.store.updateExecution(waiting.id, { status: "confirmed" });
 
     expect((await call("DELETE", `/api/wallets/${w.id}`)).status).toBe(200);
-    for (const e of gone) expect(app.store.getExecution(e.id), e.status).toBeNull();
-    expect(app.store.getStrategy(s.id)).toBeNull();
-    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(0);
+    expect(statusOf(waiting.id)).toBe("confirmed");
+    expect(app.store.listDeposits({ walletId: w.id, limit: 10, offset: 0 }).total).toBe(1); // the gas money
     // Another wallet's transaction in flight never blocks this one, and nothing of the other wallet changes.
     expect(theirs.map((e) => statusOf(e.id))).toEqual(["pending", "submitted"]);
     expect(app.store.getStrategy(keep.id)).not.toBeNull();
@@ -246,7 +244,7 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     expect(app.store.getWallet(off.id)).toBeNull();
   });
 
-  it("delete the destination of a queued withdrawal: the withdrawal is then refused, not sent to an address whose key is gone", async () => {
+  it("delete the destination of a queued withdrawal: refused until the money is there", async () => {
     const from = await keyedWallet("Hot");
     const to = await keyedWallet("Spare", 0n);
     const queued = await call<Execution>("POST", "/api/withdraw", {
@@ -258,18 +256,15 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     });
     expect(queued.status, JSON.stringify(queued.body)).toBe(200);
 
+    expect(await call("DELETE", `/api/wallets/${to.id}`)).toMatchObject({ status: 409, body: { error: "wallet_expects_money" } });
+    expect((await app.executor.drive(queued.body.id)).status).toBe("confirmed");
+    expect(await app.chains.mock.getBalance(to.address, NATIVE)).toBe(E18 / 10n);
     expect((await call("DELETE", `/api/wallets/${to.id}`)).status).toBe(200);
-    const done = await app.executor.drive(queued.body.id);
-    expect(done.status).toBe("failed");
-    expect(done.error).toMatch(/not in the address book/);
-    expect(await app.chains.mock.getBalance(to.address, NATIVE)).toBe(0n);
   });
 
-  // The in-flight guard reads the persisted statuses only. While the executor is between "simulated" and "signed" (its
-  // sign() call awaits the key and, on real chains, the RPC), a delete goes through and the cascade removes the row the
-  // executor is about to write. Nothing is broadcast, and the executor's step must not fail on the vanished row (it used to
-  // read it in its error handler and reject the engine pass).
-  it("delete a wallet while the executor is signing for it, without the engine pass failing", async () => {
+  // While the executor is between "simulated" and "signed" its sign() call awaits the key and, on real chains, the RPC: a trade that has
+  // not ended refuses the delete at every step, so the row the executor is about to write stays.
+  it("delete a wallet only once the executor is through with it: not while it is signing", async () => {
     const w = await keyedWallet("Hot", 2n * E18);
     const buy = await call<Execution>("POST", "/api/trade/execute", {
       walletId: w.id,
@@ -291,8 +286,8 @@ describe("DELETE /api/wallets/:id lets the owner", () => {
     tick.mockRestore();
 
     await expect(app.executor.tick()).resolves.toBeUndefined();
-    // Either the delete waits for the signature to settle, or it wins and nothing signed for the deleted wallet is sent.
-    expect(deleted === 409 || broadcast.mock.calls.length === 0).toBe(true);
+    expect(deleted).toBe(409);
+    expect(broadcast).toHaveBeenCalled();
   });
 });
 

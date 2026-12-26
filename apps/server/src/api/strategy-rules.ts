@@ -2,6 +2,7 @@ import {
   addressFamily,
   CHAINS,
   type ChainKey,
+  destinationAddresses,
   destinationOn,
   itemChain,
   NATIVE,
@@ -14,13 +15,15 @@ import { isValidSolanaAddress } from "../chains/solana/keys.ts";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { assertNotLookalike, HttpError, isOwner } from "./request.ts";
+import { assertNotLookalike, HttpError, isOwner, requireOwner } from "./request.ts";
+import { recipientsNow } from "./funding.ts";
+import { walletsFor } from "./key-reach.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { basketTokens, type OverAllocation, overAllocations } from "../engine/planner.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { openLeases } from "../db/lease-store.ts";
 import { ensureLaneWallets } from "../engine/lane-wallets.ts";
-import { type LeaseFacts, takeWallet } from "../engine/wallet-pool.ts";
+import { leaseFacts, type LeaseFacts, takeWallet } from "../engine/wallet-pool.ts";
 import { toHttp } from "./routes-keys.ts";
 import { strategyChains } from "../engine/lanes.ts";
 import { sameDestination } from "../engine/delivery.ts";
@@ -35,8 +38,18 @@ export function strategyOr404(app: App, id: string): StrategyRow {
 
 export const namesOf = (strategies: StrategyRow[]) => strategies.map(({ id, name }) => ({ id, name }));
 
+/** The strategies a basket is still for. An archived one buys nothing more; one that is closing may still settle buys by its baskets. */
 export const usedBy = (app: App, basketId: string) =>
-  app.store.listStrategies().filter((s) => (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)));
+  app.store
+    .listStrategies()
+    .filter(
+      (s) => s.lifecycle !== "archived" && (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)),
+    );
+
+/** Removing something may erase its history for good, when the owner chose that (ADR 0029): never by an API key. */
+export function assertMayErase(app: App, req: FastifyRequest, hasHistory: boolean): void {
+  if (hasHistory && app.store.getSettings().history.onRemove === "erase") requireOwner(req, "removing something erases its history (Settings)");
+}
 
 /** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
 export const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();
@@ -222,6 +235,20 @@ export function assertDestinationAllowed(
       "owner_required",
       "Owner session required: only the owner can change a strategy's destination address or delivery policy. An API key can't, whatever its scope.",
     );
+}
+
+/**
+ * What saving a strategy reads from the network, and the check of where it sends what it buys: asked right before the save, also for a wallet
+ * of ours that was removed while the network answered.
+ */
+export async function saveFacts(app: App, req: FastifyRequest, chains: readonly ChainKey[]) {
+  const assertKept = recipientsNow(app);
+  const facts = await leaseFacts(app, chains, walletsFor(app, req));
+  const assertDestination = (chain: ChainKey, before: StrategyInput["destination"], after: StrategyInput["destination"]): void => {
+    assertDestinationAllowed(req, chain, before, after);
+    assertKept(destinationAddresses(after));
+  };
+  return { facts, assertDestination };
 }
 
 export const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({

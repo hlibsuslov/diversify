@@ -2,7 +2,7 @@ import { type Balance, laneCoinAddress, NATIVE, normalizeAsset, StableCoin, Trus
 import type { z } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
-import type { WalletRow } from "../db/store.ts";
+import { OF_WALLET, type WalletRow } from "../db/store.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { basketTokens } from "./planner.ts";
 
@@ -27,7 +27,7 @@ export async function walletBalances(app: App, w: WalletRow, extra: readonly str
   }
   const seen = app.store.db
     .prepare(
-      "SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL",
+      `SELECT DISTINCT asset FROM deposits WHERE wallet_id = ? UNION SELECT DISTINCT asset_out FROM executions WHERE wallet_id = ? AND asset_out IS NOT NULL AND ${OF_WALLET}`,
     )
     .all(w.id, w.id) as { asset: string }[];
   for (const row of seen) assets.add(row.asset);

@@ -55,7 +55,7 @@ interface Loaded {
 function load(store: Store, batchId: string): Loaded | null {
   const batch = store.getBatch(batchId);
   if (!batch) return null;
-  const strategy = store.getStrategy(batch.strategyId);
+  const strategy = store.strategyRecord(batch.strategyId);
   const executions = store.batchExecutions(batchId);
   const forwardOf = new Map<string, ExecutionRow>();
   for (const child of store.childExecutions(executions.map((e) => e.id))) if (child.parentId && child.kind === "forward") forwardOf.set(child.parentId, child);
@@ -63,7 +63,7 @@ function load(store: Store, batchId: string): Loaded | null {
   const chain = batch.plan.lane ?? strategy?.chain ?? executions[0]?.chain;
   if (!chain) return null;
   const walletId = strategy ? (store.lanesOf(strategy).find((l) => l.chain === chain)?.walletId ?? strategy.walletId) : null;
-  return { batch, strategy, wallet: walletId ? store.getWallet(walletId) : null, chain, credits: store.batchCredits(batchId), executions, forwardOf };
+  return { batch, strategy, wallet: walletId ? store.walletRecord(walletId) : null, chain, credits: store.batchCredits(batchId), executions, forwardOf };
 }
 
 /** The batch an id belongs to: a batch id, a buy of the batch, or the transfer that followed one. */
@@ -95,7 +95,7 @@ function destinationLabel(store: Store, chain: ChainKey, address: string): strin
   const a = normalizeAsset(chain, address);
   return (
     addressBook(store).find((e) => e.chain === chain && e.address === a)?.label ??
-    store.listWallets().find((w) => w.chain === chain && normalizeAsset(chain, w.address) === a)?.label ??
+    store.walletRecords().find((w) => w.chain === chain && normalizeAsset(chain, w.address) === a)?.label ??
     null
   );
 }
@@ -170,7 +170,7 @@ export async function buildTrace(store: Store, prices: Pick<PriceService, "value
   }
 
   const legs: TraceLeg[] = l.executions.map((e) => ({ execution: publicExecution(e), priceUsd: priceOf(store, e), delivery: deliveryOf(store, l, e) }));
-  const basket = batch.basketId ? store.getBasket(batch.basketId) : null;
+  const basket = batch.basketId ? store.basketRecord(batch.basketId) : null;
   return {
     batch: {
       id: batch.id,

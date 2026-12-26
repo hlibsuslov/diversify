@@ -202,7 +202,10 @@ describe("the owner's commands", () => {
       return !asRoute.test(sources) && !asCall.test(sources);
     });
     // Reached by a tool that builds the address from its argument (manage_execution), or measured in one go (refresh_token_analysis).
-    expect(uncovered.map((r) => `${r.method} ${r.path}`).filter((r) => !/executions\/:id\/|tradability|tokens\/:chain\/:address\/refresh/.test(r))).toEqual([]);
+    // The panel's check of one token (.../check): get_tradability quotes the same at any sizes, and waits for the answer.
+    expect(
+      uncovered.map((r) => `${r.method} ${r.path}`).filter((r) => !/executions\/:id\/|tradability|tokens\/:chain\/:address\/(refresh|check)/.test(r)),
+    ).toEqual([]);
   });
   it("are never MCP tools, and no name is used twice", () => {
     const mcp = new Set(createTools().map((t) => t.name));

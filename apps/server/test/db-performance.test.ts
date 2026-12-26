@@ -2,9 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { App } from "../src/app.ts";
 import { closeDb, openDb, type Db } from "../src/db/db.ts";
 import { runMaintenance } from "../src/db/maintenance.ts";
+import { MarketStore } from "../src/db/market-store.ts";
+import { PriceDaysStore } from "../src/db/price-days-store.ts";
 import { COLUMNS_BUT_QUOTE, Store } from "../src/db/store.ts";
+import { errorReport } from "../src/engine/error-report.ts";
+import { portfolio } from "../src/engine/portfolio.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { unsettledBuys } from "../src/engine/settlement.ts";
 
@@ -18,6 +23,8 @@ const NEW_INDEXES = [
   "deposits_wallet",
   "events_level",
   "events_type",
+  "executions_bought",
+  "executions_wallet",
 ];
 
 let store: Store;
@@ -100,11 +107,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe("schema v6", () => {
+describe("schema", () => {
   it("creates the new indexes on a fresh database", () => {
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
     for (const index of NEW_INDEXES) expect(names).toContain(index);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
   });
 
   it("upgrades a v5 database in place and keeps its data", () => {
@@ -137,7 +144,7 @@ describe("schema v6", () => {
       first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11: credits.simulated, asset availability
       first.exec(
-        "ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 5",
+        "DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 5",
       );
       closeDb(first);
 
@@ -179,10 +186,11 @@ describe("schema v6", () => {
       first.exec("DROP INDEX credits_reserved; ALTER TABLE credits DROP COLUMN reserved_for; ALTER TABLE credits DROP COLUMN source_batch_id; DROP TABLE runs"); // v12
       first.exec("ALTER TABLE credits DROP COLUMN simulated; DROP TABLE asset_status"); // v11
       first.exec(
-        "ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 8",
+        "DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 8",
       );
-      const old = new Store(first);
-      old.insertWallet({ id: "w1", chain: "solana", address: "A".repeat(44), label: "kept", role: "deposit", secret: null });
+      first
+        .prepare("INSERT INTO wallets (id, chain, address, label, role, enabled, created_at) VALUES ('w1', 'solana', ?, 'kept', 'deposit', 1, ?)")
+        .run("A".repeat(44), "2026-12-01T00:00:00.000Z");
       first
         .prepare(
           "INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES ('s1', 'w1', 'solana', 's', 1, '{}', ?, ?)",
@@ -197,7 +205,7 @@ describe("schema v6", () => {
       closeDb(first);
 
       const upgraded = openDb(path);
-      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 32 });
+      expect(upgraded.prepare("PRAGMA user_version").get()).toEqual({ user_version: 34 });
       expect(upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'executions_not_before'").all()).toHaveLength(1);
       const s = new Store(upgraded);
       expect(s.getExecution("old")).toMatchObject({ status: "confirmed", usdValue: 25, notBefore: null });
@@ -334,6 +342,78 @@ describe("hot queries use an index", () => {
   it("the activity feed: loose trades from the unbatched index, per-kind views from the kind index", () => {
     expect(plansOf(() => store.activityFeed({ type: "all", limit: 20, offset: 0 })).join("\n")).toContain("executions_unbatched");
     expect(plansOf(() => store.activityFeed({ type: "forward", limit: 20, offset: 0 })).join("\n")).toContain("executions_kind");
+  });
+
+  it("the feed's failed view goes from the trades that failed to their batches, never from every batch to them", () => {
+    for (const id of ["bought", "sent", "fine"])
+      db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES (?, ?, '{}', ?)").run(id, strategyId, new Date().toISOString());
+    addExecution({ batchId: "bought", status: "failed" });
+    // The buy went through and the transfer after it did not: the batch counts as failed too.
+    const buy = addExecution({ batchId: "sent" });
+    db.prepare("UPDATE executions SET parent_id = ? WHERE id = ?").run(buy, addExecution({ kind: "forward", status: "failed" }));
+    addExecution({ batchId: "fine" });
+    const loose = addExecution({ status: "failed" });
+    const failed = (limit: number, offset: number) => store.activityFeed({ type: "failed", limit, offset });
+    const plans = plansOf(() => failed(20, 0));
+    expect(plans.join("\n")).toContain("SEARCH b USING INDEX sqlite_autoindex_batches_1 (id=?)");
+    expect(plans.join("\n")).not.toContain("SCAN b");
+    expect(
+      failed(20, 0)
+        .items.map((i) => i.id)
+        .sort(),
+    ).toEqual(["bought", loose, "sent"].sort());
+  });
+
+  it("a page of the feed counts everything in the same read, and a page past the end still says how much there is", () => {
+    const page = (offset: number) => store.activityFeed({ type: "all", limit: 20, offset });
+    const reads = (fn: () => unknown) => {
+      const prepared = vi.spyOn(db, "prepare");
+      fn();
+      const { length } = prepared.mock.calls;
+      prepared.mockRestore();
+      return length;
+    };
+    expect(reads(() => page(0))).toBe(1);
+    expect(page(0)).toMatchObject({ total: 61, items: { length: 20 } });
+    expect(page(1000)).toEqual({ items: [], total: 61 });
+  });
+
+  it("the confirmed purchases are read from their covering index alone, never from the trades themselves", () => {
+    const app = { store, prices: { storedPrice: () => null } } as unknown as App;
+    const plans = plansOf(() => (portfolio(app, {}), new PriceDaysStore(store).bought(), new MarketStore(store).inUse(["solana"])));
+    const purchases = plans.filter((p) => /^(SCAN|SEARCH) executions\b/.test(p));
+    expect(purchases).toHaveLength(4);
+    for (const p of purchases) expect(p).toContain("USING COVERING INDEX executions_bought");
+    expect(portfolio(app, {}).buys).toEqual({ live: 0, paper: 60 });
+  });
+
+  it("all trades of a wallet are read by wallet; its open ones still by status", () => {
+    const plans = plansOf(() => store.listExecutions({ walletId, limit: 20, offset: 0 }));
+    expect(plans.filter((p) => p.includes("executions_wallet (wallet_id=?"))).toHaveLength(2);
+    expect(store.listExecutions({ walletId, limit: 20, offset: 0 })).toMatchObject({ total: 61, items: { length: 20 } });
+    const open = plansOf(() => (store.openBuysFrom(walletId, "USDC", "none"), store.listExecutions({ walletId, status: "pending", limit: 20, offset: 0 })));
+    expect(open.join("\n")).not.toContain("executions_wallet");
+  });
+
+  it("what succeeded since the errors is bounded by time, not by status", () => {
+    const plans = plansOf(() => errorReport({ store } as App, { days: 7 }));
+    expect(plans.join("\n")).toContain("SEARCH executions USING INDEX executions_created (created_at>?)");
+    expect(plans.join("\n")).not.toContain("executions_status");
+  });
+
+  it("a page of tokens is ordered by keys alone, then its tokens are read by address, and its assessments in one read", () => {
+    for (let i = 0; i < 30; i++) {
+      const address = `T${String(i).padStart(2, "0")}`;
+      store.upsertTokenSeed({ chain: "solana", address, symbol: address, name: "n", decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });
+      store.setKv(`tradability:solana:${address}`, { sizes: [], maxTradableUsd: null, status: "NO_ROUTE", checkedAt: "2026-12-26T00:00:00.000Z" });
+    }
+    const plans = plansOf(() => store.queryTokens({ sort: "symbol", limit: 5, offset: 20 } as Parameters<Store["queryTokens"]>[0]));
+    expect(plans.join("\n")).toContain("SEARCH tokens USING INDEX sqlite_autoindex_tokens_1 (chain=? AND address=?)");
+    const page = store.queryTokens({ sort: "symbol", limit: 5, offset: 20 } as Parameters<Store["queryTokens"]>[0]);
+    expect(page.items.map((t) => t.address)).toEqual(["T20", "T21", "T22", "T23", "T24"]);
+    expect(page.total).toBe(30);
+    expect(plansOf(() => store.tradabilitySummaries(page.items)).filter((p) => /\bsettings\b/.test(p))).toHaveLength(1);
+    expect(Object.keys(store.tradabilitySummaries(page.items))).toEqual(page.items.map((t) => `solana:${t.address}`));
   });
 });
 

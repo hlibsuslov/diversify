@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { applyProviderSettings } from "./engine/providers.ts";
+import { AvailabilityChecks } from "./engine/availability-checks.ts";
 import { AssetHealth } from "./engine/asset-health.ts";
 import { Operations } from "./engine/operations.ts";
 import { MAINNET_CHAINS, setExplorerOverrides, type LoopHealth, type ProviderStatus } from "@diversify/shared";
@@ -71,6 +72,8 @@ export interface App {
   operations: Operations;
   /** Measures liquidity by itself: a queue of tokens quoted one at a time behind real buys (engine/liquidity-watch.ts). */
   liquidity: LiquidityWatch;
+  /** The checks a person starts by asking about one token (engine/availability-checks.ts). */
+  checks: AvailabilityChecks;
   /** Health of the outside providers the engine depends on: reference prices, RPC endpoints. */
   providerStatus(): ProviderStatus[];
   /** Whether each background loop still goes round (engine/loop.ts). */
@@ -97,6 +100,25 @@ function upkeep(store: Store, config: Config, bus: EventBus): void {
   } catch (err) {
     bus.log("warn", "maintenance", `Database upkeep failed: ${(err as Error).message}`);
   }
+}
+
+/** What quotes tokens to know them, not to buy: the background queue and the checks a person asks for, on one budget. */
+function measuring(
+  { store, chains, catalog, bus, config }: Pick<App, "store" | "chains" | "catalog" | "bus" | "config">,
+  over: Partial<LiquidityWatchDeps> = {},
+): Pick<App, "liquidity" | "checks"> {
+  const budget = new MeasureBudget(store, { jupiterKeyed: () => Boolean(config.jupiterApiKey) });
+  const liquidity = new LiquidityWatch({
+    store,
+    chainEnabled: (chain) => chains.enabled(chain),
+    assess: (i) => assessTradability({ store, chains, catalog }, i),
+    buysDue: () => buysDue(store),
+    budget,
+    refreshMarket: (chain, address) => catalog.refreshMarket(chain, [address]),
+    log: (message, data) => bus.log("warn", "liquidity.watch", message, data),
+    ...over,
+  });
+  return { liquidity, checks: new AvailabilityChecks({ store, chains, catalog, budget }) };
 }
 
 export async function createApp(config: Config, opts: { dbPath?: string; liquidity?: Partial<LiquidityWatchDeps> } = {}): Promise<App> {
@@ -182,16 +204,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     bus.log("warn", "settings", "Trading mode reset to paper: DIVERSIFY_ALLOW_LIVE is not set");
   }
 
-  const liquidity = new LiquidityWatch({
-    store,
-    chainEnabled: (chain) => chains.enabled(chain),
-    assess: (i) => assessTradability({ store, chains, catalog }, i),
-    buysDue: () => buysDue(store),
-    budget: new MeasureBudget(store, { jupiterKeyed: () => Boolean(config.jupiterApiKey) }),
-    refreshMarket: (chain, address) => catalog.refreshMarket(chain, [address]),
-    log: (message, data) => bus.log("warn", "liquidity.watch", message, data),
-    ...opts.liquidity,
-  });
+  const { liquidity, checks } = measuring({ store, chains, catalog, bus, config }, opts.liquidity);
 
   const laneFunder = new LaneFunder({ store, chains, prices, vault, bus, config, relay, scheduler, onStarted: () => void bridge.tick() });
   const reclaimer = new RentReclaimer({ store, chains, vault, bus, config, feeLevel: DEFAULT_FEE_LEVEL, onQueued: () => executor.wake() });
@@ -236,6 +249,7 @@ export async function createApp(config: Config, opts: { dbPath?: string; liquidi
     },
     operations: new Operations(store),
     liquidity,
+    checks,
     telegram: new TelegramBot({
       config,
       store,

@@ -28,6 +28,8 @@ import { queueWithdrawal } from "./withdrawals.ts";
 export const CONVERT_MAX_PREMIUM_PCT = 2;
 /** How long a preview's confirmation holds: quotes move, so it is short. */
 export const CONVERT_PLAN_TTL_MS = 5 * 60_000;
+/** When the plan with this expiry was previewed (ISO): what it says holds from then on. */
+export const previewedAt = (expiresAt: string): string => new Date(Date.parse(expiresAt) - CONVERT_PLAN_TTL_MS).toISOString();
 /** The network fees of the operation may come out this much over the preview's estimate before it needs a new confirmation. */
 export const CONVERT_FEE_HEADROOM = 1.25;
 
@@ -319,6 +321,7 @@ function legOf(store: Store, e: ExecutionRow): ConvertResultLeg {
   // A bought asset that was to be paid to someone else: direct (the swap paid it) or forwarded (bought to the wallet, then sent).
   const forwarded = e.toAddress !== null && e.delivery !== "direct" && e.delivery !== "none";
   if (!forwarded) return { ...base, action, amountIn: e.amountIn, status: "done", received: e.actualOut, error: null };
+  if (e.params.recipientRemoved === true) return failed("Bought, but not sent on: it stays on the wallet. Its recipient was removed.");
   if (!fwd || WAITING.has(fwd.status) || fwd.status === "signed" || fwd.status === "submitted" || fwd.status === "simulated") {
     return { ...base, action, amountIn: e.amountIn, status: "delivering", received: null, error: fwd?.error ?? null };
   }

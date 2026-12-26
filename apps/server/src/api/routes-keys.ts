@@ -178,45 +178,9 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
     // generate), but not an address it may control itself: a watch-only address, or a private key it already knows.
     if (body.mode === "watch") requireOwner(req, "adding a watch-only address");
     if (body.mode === "import") requireOwner(req, "importing a private key");
-    const d = driver(body.chain);
-    const id = randomUUID();
-    const taken = (address: string) => app.store.listWallets().some((w) => w.chain === body.chain && w.address === address);
-    let address: string;
-    let secret: Uint8Array | null = null;
-    let seedSlot: { index: number; path: string } | null = null;
-
-    if (body.mode === "watch") {
-      if (!d.isValidAddress(body.address)) throw new HttpError(400, "bad_address", "Invalid address for this network");
-      address = normalizeAsset(body.chain, body.address);
-    } else {
-      if (!app.vault.unlocked) throw new HttpError(423, "vault_locked", "Unlock the vault to store private keys");
-      let raw: Uint8Array | null = null;
-      try {
-        if (body.mode === "derive") {
-          const k = deriveNext(app, body.chain, id);
-          address = k.address;
-          secret = k.secret;
-          seedSlot = { index: k.index, path: k.path };
-        } else if (body.mode === "generate") {
-          const k = d.generateKey();
-          raw = k.secret;
-          address = normalizeAsset(body.chain, k.address);
-        } else {
-          try {
-            raw = d.parseSecret(body.privateKey);
-            address = normalizeAsset(body.chain, d.addressFromSecret(raw));
-          } catch (err) {
-            throw new HttpError(400, "bad_key", `Invalid private key: ${(err as Error).message}`);
-          }
-        }
-        if (raw) secret = app.vault.encrypt(raw, walletAad({ id, chain: body.chain, address }));
-      } catch (err) {
-        throw toHttp(err);
-      } finally {
-        raw?.fill(0);
-      }
-    }
-    if (taken(address)) throw new HttpError(409, "duplicate", "This wallet is already added");
+    const { id, address, secret, seedSlot } = walletToAdd(app, driver(body.chain), body);
+    if (app.store.listWallets().some((w) => w.chain === body.chain && w.address === address))
+      throw new HttpError(409, "duplicate", "This wallet is already added");
     const w = app.store.insertWallet({
       id,
       chain: body.chain,
@@ -250,6 +214,50 @@ export function registerKeyRoutes(r: ZodApi, app: App): void {
       return noStore(reply, { privateKey, format: solana ? ("base58" as const) : ("hex" as const) });
     },
   );
+}
+
+interface WalletToAdd {
+  id: string;
+  address: string;
+  secret: Uint8Array | null;
+  seedSlot: { index: number; path: string } | null;
+}
+
+/** The address and sealed key of a wallet about to be added. One that was removed comes back as itself: its key is sealed under the id its history has. */
+function walletToAdd(app: App, d: ChainDriver, body: WalletCreate): WalletToAdd {
+  if (body.mode === "watch") {
+    if (!d.isValidAddress(body.address)) throw new HttpError(400, "bad_address", "Invalid address for this network");
+    const address = normalizeAsset(body.chain, body.address);
+    return { id: app.store.idForAddress(body.chain, address), address, secret: null, seedSlot: null };
+  }
+  if (!app.vault.unlocked) throw new HttpError(423, "vault_locked", "Unlock the vault to store private keys");
+  let raw: Uint8Array | null = null;
+  try {
+    if (body.mode === "derive") {
+      const id = randomUUID();
+      const k = deriveNext(app, body.chain, id);
+      return { id, address: k.address, secret: k.secret, seedSlot: { index: k.index, path: k.path } };
+    }
+    let address: string;
+    if (body.mode === "generate") {
+      const k = d.generateKey();
+      raw = k.secret;
+      address = normalizeAsset(body.chain, k.address);
+    } else {
+      try {
+        raw = d.parseSecret(body.privateKey);
+        address = normalizeAsset(body.chain, d.addressFromSecret(raw));
+      } catch (err) {
+        throw new HttpError(400, "bad_key", `Invalid private key: ${(err as Error).message}`);
+      }
+    }
+    const id = app.store.idForAddress(body.chain, address);
+    return { id, address, secret: app.vault.encrypt(raw, walletAad({ id, chain: body.chain, address })), seedSlot: null };
+  } catch (err) {
+    throw toHttp(err);
+  } finally {
+    raw?.fill(0);
+  }
 }
 
 export function toHttp(err: unknown): unknown {

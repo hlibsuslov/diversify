@@ -122,7 +122,7 @@ Errors come with structuredContent.error: code, retryable and nextAction. Follow
 
 ## Closing a strategy
 
-A strategy money went through is never deleted (that would erase its history). preview_strategy_close shows its pot, the unsigned buys closing cancels and the buys still settling; with the human's approval close_strategy releases the pot to the wallet or moves it to another open strategy on the same wallet (transferToStrategyId), sells nothing and pays no address. It is archived once its last buys settle.
+A strategy money went through is closed before it can be deleted; its history stays in the portfolio. preview_strategy_close shows its pot, the unsigned buys closing cancels and the buys still settling; with the human's approval close_strategy releases the pot to the wallet or moves it to another open strategy on the same wallet (transferToStrategyId), sells nothing and pays no address. It is archived once its last buys settle.
 
 ## Converting balances into one asset and sending it
 

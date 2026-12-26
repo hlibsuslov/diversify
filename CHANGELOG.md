@@ -9,6 +9,45 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (deleting keeps history)
+
+- An archived strategy can be deleted. A deleted wallet, strategy or basket leaves every list and stops working, and what was bought with it stays in the
+  portfolio, the analytics and Activity. Purchases lost with a wallet deleted before this version are not brought back.
+- Settings › Mode & limits, "Deleted wallets and strategies": keep the history (the default) or erase it with them. API: `PATCH /api/settings/history`, the owner's
+  session only.
+- A wallet with transactions that were given up without proof lists them with links; once the owner confirms that they were checked, it can be deleted. API and
+  command line: `transactionsChecked`, `--transactions-checked`.
+
+### Fixed (deleting)
+
+- A basket or a wallet could not be deleted while an archived strategy had used it.
+- Deleting a wallet erased its strategies, deposits and purchases from the statistics.
+- Nothing is queued any more to or from a wallet that was deleted while the payment was being prepared.
+
+### Changed (wide screens and the token list)
+
+- Pages use the width of the screen, up to a 21:9 ultrawide; text and forms keep a readable width.
+- The token list has numbered pages and 50, 100, 250 or 500 tokens on a page. The page and its size are in the address, and Back returns to the page before.
+- The line with the age of each token source is gone from Tokens; only a source that is out of date is named.
+
+### Changed (speed)
+
+- Portfolio, analytics, Activity and the token list are read from the database 1.5 to 15 times faster, and Activity › Failed no longer takes tens of seconds with
+  a long history (`docs/PERFORMANCE.md`). Long API answers are sent compressed.
+
+### Added (availability of a token)
+
+- Press a token's availability to check it now: one usual buy and the way back, in a few seconds, ahead of background measuring and always behind real buys. Its
+  details measure every size, each shown as it is answered. API: `POST` and `GET /api/tokens/:chain/:address/check`, open to every key scope.
+
+### Changed (availability of a token)
+
+- Looking through the asset finder (`GET /api/assets/catalog`, `browse_assets`) no longer queues measurements. An asset is measured when it is opened.
+
+### Fixed (availability of a token)
+
+- `POST /api/tradability` replaced a token's measured sizes with the ones it asked about, answered or not. It now adds to them and keeps each size's own time.
+
 ### Fixed (RPC nodes)
 
 - Solana: when the public nodes don't carry the deposit scans, your own endpoint does all of them, less often to spare its quota, instead of refusing them for

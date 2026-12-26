@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { Link } from "react-router";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { CASH, type Basket } from "@diversify/shared";
@@ -200,7 +201,20 @@ interface TableProps extends BasketActionHandlers {
 }
 
 /** One row per basket, in columns that line up, so baskets compare; a row opens to every asset. */
-export function BasketTable({ baskets, drafts, buyColumn, ...actions }: TableProps) {
+export function BasketTable({ baskets, ...rest }: TableProps) {
+  // A very wide screen lists them in two tables side by side, read down then across, so a row is never stretched thin.
+  const wide = useMediaQuery("(min-width: 2200px)");
+  const half = Math.ceil(baskets.length / 2);
+  if (!wide || baskets.length < 4) return <BasketList baskets={baskets} {...rest} />;
+  return (
+    <div className="grid grid-cols-2 items-start gap-6">
+      <BasketList baskets={baskets.slice(0, half)} {...rest} />
+      <BasketList baskets={baskets.slice(half)} {...rest} />
+    </div>
+  );
+}
+
+function BasketList({ baskets, drafts, buyColumn, ...actions }: TableProps) {
   const t = useT();
   return (
     <div className="overflow-hidden rounded-xl border bg-card">

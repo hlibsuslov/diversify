@@ -20,6 +20,7 @@ import {
   TokenPatch,
   TokenQuery,
   Wallet,
+  WalletRemove,
   WalletUpdate,
   Withdraw,
   WithdrawalGroup,
@@ -31,7 +32,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import { assertKeyBuyLimit, countedShareOf, isKeyCountedBuy, type KeyBuy, keyBuyOf, recountKeyBuys, setKeyBuy } from "../engine/key-buys.ts";
 import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
-import { assertSameMode, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
+import { askedNow, assertAsAsked, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { feeReserveOf, swapFeeReserve, transferFeeReserve } from "./fee-reserve.ts";
 import { walletResiduals } from "../engine/residuals.ts";
 import { walletBalances } from "../engine/wallet-balances.ts";
@@ -43,6 +44,7 @@ import type { App } from "../app.ts";
 import type { ChainDriver } from "../chains/types.ts";
 import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
+import { removeWallet } from "../engine/removal.ts";
 import { settleUnspent } from "../engine/settlement.ts";
 import { walletUse } from "../engine/wallet-pool.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
@@ -87,6 +89,21 @@ function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void 
   }
 }
 
+function logRemoval(app: App, w: WalletRow, { erased, unproven }: ReturnType<typeof removeWallet>): void {
+  if (unproven.length)
+    app.bus.log(
+      "warn",
+      "wallets.unproven",
+      `Wallet '${w.label}': the owner checked that nothing given up on can still land: ${unproven.map((t) => t.hash).join(", ")}`,
+      { walletId: w.id, transactions: unproven },
+    );
+  app.bus.log(
+    "warn",
+    "wallets",
+    `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}${erased ? "; its history was erased" : ""}`,
+  );
+}
+
 type Status = Execution["status"];
 
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
@@ -123,22 +140,11 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     return publicWallet(wallet(req.params.id));
   });
 
-  r.delete("/api/wallets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
+  r.delete("/api/wallets/:id", { schema: { params: IdParam, body: WalletRemove, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
+    requireOwner(req, "removing a wallet");
     const w = wallet(req.params.id);
-    const busy = app.store.executionsByStatus(["signed", "submitted"]).some((e) => e.walletId === w.id);
-    if (busy) throw new HttpError(409, "in_flight", "Wallet has transactions in flight; wait for them to settle");
-    // A wallet of a strategy's lane holds money owed to that lane: removing it would take the credits with it.
-    if (app.store.isLaneWallet(w.id))
-      throw new HttpError(
-        409,
-        "lane_wallet",
-        "This wallet is a chain of a strategy with a basket on several chains: its money and history are on it",
-        "Disable the wallet instead.",
-        { strategies: app.store.strategiesOnWallet(w.id).map(({ id, name }) => ({ id, name })) },
-      );
-    app.store.deleteWallet(w.id);
-    app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);
+    logRemoval(app, w, removeWallet(app.store, w, req.body?.transactionsChecked));
     return { ok: true as const };
   });
 
@@ -253,6 +259,10 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         "This buy was deferred and its money is back in the strategy's pot; it will be bought again from there. Retrying it would spend the money twice",
       );
     }
+    if (to === "pending") {
+      app.store.assertNotRemoved(e.walletId);
+      app.store.assertDestinationKept(e.chain, e.toAddress, e.createdAt);
+    }
     // Conditional on the status read above, so it can't overwrite a move the engine made in between. A cancelled batch buy gives its
     // money back to the pot in the same transaction (nothing was signed: only unsigned states can be cancelled).
     const next = app.store.transaction(() => {
@@ -342,8 +352,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
   r.post("/api/trade/execute", { schema: { body: ManualTrade, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
     const w = wallet(req.body.walletId);
-    const { killSwitch, tradingMode: mode } = app.store.getSettings();
-    if (killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
+    const asked = askedNow(app);
+    if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     // A recipient other than the wallet itself: the owner's choice from the address book. Requests without one are what they were.
     let to: string | null = null;
     if (req.body.to !== undefined) {
@@ -360,13 +370,13 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       const feeReserve = await manualBuyRoom(app, w, { assetIn, assetOut, amountIn: req.body.amountIn, toAddress: to });
       const key = keyBuyer(app, req);
       const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
-      assertSameMode(app, mode);
+      assertAsAsked(app, asked, w.chain, to);
       assertKeyReach(app, req);
       // No await between the limit and the insert: two at once can't both take the last of it.
       if (buy) assertKeyBuyLimit(app.store, buy, buy.usd);
       return app.store.insertExecution({
         kind: "manual_buy",
-        mode,
+        mode: asked.mode,
         status: "pending",
         chain: w.chain,
         walletId: w.id,
@@ -381,7 +391,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           slippageBps: req.body.slippageBps,
           dex: req.body.dex,
           maxPriceImpactBps: 1_000,
-          runMode: mode,
+          runMode: asked.mode,
           ...(feeReserve > 0n ? { feeReserve: feeReserve.toString() } : {}),
           ...(to ? { delivery: req.body.delivery } : {}),
           ...(buy ? { apiBuy: buy } : {}),
@@ -395,7 +405,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.post("/api/withdraw", { config: WITHDRAW_LIMIT, schema: { body: Withdraw, response: { 200: Execution } } }, async (req) => {
     requireAdmin(req);
-    const mode = app.store.getSettings().tradingMode;
+    const asked = askedNow(app);
     const w = wallet(req.body.walletId);
     if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
     if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
@@ -456,7 +466,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
       if (again) return again;
       // Read inside the wallet's turn: what another withdrawal of this wallet queued meanwhile is counted.
       const room = await roomOf(app, w, a, req.body.to);
-      assertSameMode(app, mode);
+      assertAsAsked(app, asked, w.chain, req.body.to);
       const coin = a === NATIVE;
       // The coin pays its own fee: what the free part can't pay of it is taken from strategies' coin with the amount. A token's fee is
       // paid in coin too, taken apart (committedFee).
@@ -485,7 +495,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         }
       }
       if (committed > 0n || committedFee > 0n) {
-        if (mode !== "live") {
+        if (asked.mode !== "live") {
           throw new HttpError(
             409,
             "paper_mode",
@@ -499,7 +509,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           asset: a,
           amount: req.body.amount,
           to: req.body.to,
-          mode,
+          mode: asked.mode,
           feeReserve: room.feeReserve,
           ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
           ...(req.body.groupId ? { groupId: req.body.groupId } : {}),

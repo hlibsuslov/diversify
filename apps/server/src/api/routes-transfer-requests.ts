@@ -172,6 +172,7 @@ export function registerTransferRequestRoutes(r: ZodApi, app: App): void {
       assertSameMode(app, mode);
       // The balances and fees were waited for: rejected, lapsed or stopped meanwhile, nothing is sent.
       approvableOrThrow(app, t.id);
+      app.store.assertNotRemoved(to.id);
       const approved: TransferRequest = { ...t, status: "approved", decidedAt: new Date().toISOString(), groupId };
       // Decided and queued together, with no wait in between: a rejection from here on finds the request approved.
       app.store.transaction(() => {

@@ -31,6 +31,22 @@ describe("Jupiter's pace", () => {
     for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(40);
   });
 
+  it("lets a check a person asked for go after a buy's request and before background ones", async () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      order.push(new URL(url).searchParams.get("query") ?? "");
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const jupiter = new JupiterClient({ minIntervalMs: 40 });
+    const measuring = ["m1", "m2"].map((q) => withRpcPriority(3, () => jupiter.findToken(q)));
+    const look = withRpcPriority(2, () => jupiter.findToken("look"));
+    const buy = jupiter.findToken("buy");
+    await vi.advanceTimersByTimeAsync(200);
+    await Promise.all([...measuring, look, buy]);
+    expect(order).toEqual(["m1", "buy", "look", "m2"]);
+  });
+
   it("keeps first come, first served among requests of the same kind", async () => {
     const order: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {

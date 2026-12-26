@@ -350,9 +350,24 @@ describe("sync status", () => {
 
   it("a chain without deposit wallets needs nothing", () => {
     const { store, monitor } = harness();
-    store.deleteWallet("w1");
+    store.removeWallet("w1");
     expect(monitor.syncStatus().find((c) => c.chain === "ethereum")?.state).toBe("no_wallets");
   });
+});
+
+it("a scan still running when its wallet is removed stores nothing: neither a deposit nor a position", async () => {
+  const { store, monitor, driver } = harness();
+  await monitor.tick("ethereum"); // baseline at 1000
+  driver.safe = 1010n;
+  driver.found = [deposit("0xlate", 1005n)];
+  driver.delayMs = 500;
+  const scan = monitor.tick("ethereum");
+  await vi.waitFor(() => expect(driver.scanCalls).toHaveLength(2));
+  expect(store.listDeposits({ limit: 1, offset: 0 }).total).toBe(0);
+  store.removeWallet("w1");
+  await scan;
+  expect(store.listDeposits({ limit: 1, offset: 0 }).total).toBe(0);
+  expect(store.getCursor("w1")).toBeNull();
 });
 
 describe("polling loop", () => {
@@ -423,13 +438,13 @@ describe("polling loop", () => {
   it("gives a wallet added while the chain is idle its first scan within seconds", async () => {
     vi.useFakeTimers();
     const { store, monitor, driver } = harness({ pollMs: 1000, pollIdleMs: 60_000 });
-    store.deleteWallet("w1");
+    store.removeWallet("w1");
     monitor.start();
     await vi.advanceTimersByTimeAsync(ACTIVE_WINDOW_MS + 5000); // idle: next tick is a minute away
-    store.insertWallet({ id: "w2", chain: "ethereum", address: WALLET, label: "new", role: "deposit", secret: null });
+    store.insertWallet({ id: "w1", chain: "ethereum", address: WALLET, label: "new", role: "deposit", secret: null });
     await vi.advanceTimersByTimeAsync(4000);
     expect(driver.scanCalls).toEqual([null]);
-    expect(store.getCursor("w2")).toBe("1000");
+    expect(store.getCursor("w1")).toBe("1000");
     monitor.stop();
   });
 

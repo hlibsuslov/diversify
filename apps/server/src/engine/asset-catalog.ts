@@ -16,11 +16,12 @@ import {
   THEMES_OF_KIND,
 } from "@diversify/shared";
 import type { TokenCatalog } from "../tokens/catalog.ts";
-import { type BuyTerms, buyTerms, explainRanked, networkFees, type PlacementDeps, type PlacementToken, placementToken, rankTokens } from "./placement.ts";
+import { type BuyTerms, buyTerms, explainRanked, networkFees, type PlacementDeps, placementToken, rankTokens } from "./placement.ts";
 
 /**
  * The asset catalog's pages (GET /api/assets/catalog, docs/adr/0012-asset-catalog.md): the assets of a kind, each with the option the
- * placement rules rank first. It has no ranking of its own, reads stored measurements only, and queues a few of a page's options.
+ * placement rules rank first. It has no ranking of its own and only reads: a list looked through asks no venue, however long it is. An
+ * asset is measured when somebody opens it (engine/placement.ts).
  */
 
 /** The ranked pages and the chains' fees are kept this long. */
@@ -31,8 +32,6 @@ const GROUPS_KEPT_MS = 5 * 60_000;
 const READ_AT_ONCE = 250;
 /** Ranked pages kept at once: more than a person turns in half a minute. */
 const MAX_PAGES = 100;
-/** Measurements one page asks for (ADR 0007: a look has 10 places for everyone). */
-export const MEASURED_PER_PAGE = 5;
 
 export interface AssetCatalogDeps extends PlacementDeps {
   funds: Pick<TokenCatalog["funds"], "asOf">;
@@ -110,22 +109,16 @@ export class AssetCatalogPages {
       networkFeeUsd,
       fundingPct,
     };
-    const ranked: { asset: CatalogAsset; tokens: PlacementToken[]; options: ReturnType<typeof rankTokens> }[] = [];
+    const rows: AssetCatalog["rows"] = [];
     for (const grouped of shown.slice(q.offset, q.offset + q.limit)) {
       // The tokens as they are now: a halt since the grouping counts.
       const asset = { ...grouped, tokens: grouped.tokens.map((t) => this.deps.store.getToken(t.chain, t.address) ?? t) };
       const tokens = asset.tokens.map(placementToken);
-      ranked.push({ asset, tokens, options: rankTokens(this.deps, tokens, ctx) });
+      const options = explainRanked(this.deps, tokens, rankTokens(this.deps, tokens, ctx), ctx);
+      const row = catalogRow(asset, options, q.buyUsd);
+      // A list waits for no place in the queue: it asked for none.
+      rows.push(row.wait?.why === "queue_full" ? { ...row, wait: null } : row);
       // Between rows everything else gets its turn: a page is up to 150 options, and the engine runs on this thread.
-      await nextTurn();
-    }
-    this.measure(
-      ranked.map((r) => r.options),
-      ctx,
-    );
-    const rows: AssetCatalog["rows"] = [];
-    for (const r of ranked) {
-      rows.push(catalogRow(r.asset, explainRanked(this.deps, r.tokens, r.options, ctx), q.buyUsd));
       await nextTurn();
     }
     const themes = THEMES_OF_KIND[q.kind].map((theme) => ({ theme, count: all.filter((a) => a.theme === theme).length }));
@@ -140,22 +133,5 @@ export class AssetCatalogPages {
       session: crypto ? null : isUsMarketOpen(now) ? "open" : "closed",
       fundsAsOf: crypto ? null : this.deps.funds.asOf(),
     };
-  }
-
-  /** One option of each row, from the top of the page: its best, or the first that may become it and isn't measured lately. */
-  private measure(rows: ReturnType<typeof rankTokens>[], ctx: PlacementContext): void {
-    const { liquidity } = this.deps;
-    if (!liquidity) return;
-    let waiting = 0;
-    for (const options of rows) {
-      for (const o of options) {
-        if (waiting >= MEASURED_PER_PAGE) return;
-        if (o.eligible === false) break;
-        const asked = liquidity.enqueueSpare({ chain: o.chain, address: o.address, buyUsd: ctx.buyUsd }, { maxCostPct: ctx.rules.maxOneWayCostPct });
-        if (liquidity.position(o.chain, o.address) !== null) waiting++;
-        // Measured lately and still not the best: the next one may be.
-        if (asked !== "fresh" || o.recommended) break;
-      }
-    }
   }
 }

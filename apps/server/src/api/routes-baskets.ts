@@ -10,7 +10,7 @@ import { isClosed } from "../engine/lifecycle.ts";
 import { keyTransaction, walletsFor } from "./key-reach.ts";
 import { replanAfterChange } from "./routes-replan.ts";
 import { configVersion } from "../engine/replan.ts";
-import { namesOf, usedBy, assertDeliveryFamilies, promisedBy, assertNotOverAllocated, ensureLanes, logMovesOff } from "./strategy-rules.ts";
+import { namesOf, usedBy, assertDeliveryFamilies, assertMayErase, promisedBy, assertNotOverAllocated, ensureLanes, logMovesOff } from "./strategy-rules.ts";
 import { checkBasket } from "./basket-check.ts";
 import { validateBasket, savedAnswer, alternativesOf, describeDiff } from "./basket-rules.ts";
 
@@ -111,8 +111,13 @@ export function registerBasketRoutes(r: ZodApi, app: App): void {
   r.delete("/api/baskets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
     const users = usedBy(app, req.params.id);
-    if (users.length) throw new HttpError(409, "in_use", `Used by: ${users.map((s) => s.name).join(", ")}`);
-    app.store.deleteBasket(req.params.id);
+    if (users.length)
+      throw new HttpError(409, "in_use", `Used by: ${users.map((s) => s.name).join(", ")}`, "Give the strategy another basket, or close it.", {
+        strategies: namesOf(users),
+      });
+    assertMayErase(app, req, true);
+    if (app.store.getSettings().history.onRemove === "erase") app.store.deleteBasket(req.params.id);
+    else app.store.removeBasket(req.params.id);
     return { ok: true as const };
   });
 }

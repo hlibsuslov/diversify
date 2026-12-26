@@ -1,20 +1,26 @@
 import { useState } from "react";
 import type { Strategy } from "@diversify/shared";
-import { ArchiveIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "lucide-react";
+import { ArchiveIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, Trash2Icon } from "lucide-react";
 import { Collapsible } from "radix-ui";
+import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import { useArchivedStrategies } from "@/hooks/use-strategies";
+import { useErasesHistory } from "@/hooks/use-settings";
+import { useArchivedStrategies, useDeleteStrategy } from "@/hooks/use-strategies";
 import { formatDate } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 
 /**
  * Closed strategies, out of the way: read-only, kept for their history (their buys stay in Activity, their books in
- * reconciliation). Collapsed by default and absent when there are none.
+ * reconciliation) until the owner deletes them. Collapsed by default and absent when there are none.
  */
 export function ArchivedStrategies({ walletLabel, onDuplicate }: { walletLabel: (id: string) => string; onDuplicate: (s: Strategy) => void }) {
   const t = useT();
   const archived = useArchivedStrategies();
+  const remove = useDeleteStrategy();
+  const erases = useErasesHistory();
   const [open, setOpen] = useState(false);
+  const [deleting, setDeleting] = useState<Strategy | null>(null);
   const list = archived.data ?? [];
   if (list.length === 0) return null;
   return (
@@ -34,14 +40,34 @@ export function ArchivedStrategies({ walletLabel, onDuplicate }: { walletLabel: 
               <span className="text-muted-foreground">
                 {walletLabel(s.walletId)} · {t("strategies.archive.closedAt", { date: formatDate(s.closedAt) })}
               </span>
-              <Button variant="ghost" size="sm" aria-label={t("common.duplicateNamed", { name: s.name })} onClick={() => onDuplicate(s)}>
-                <CopyIcon data-icon="inline-start" />
-                {t("common.duplicate")}
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="sm" aria-label={t("common.duplicateNamed", { name: s.name })} onClick={() => onDuplicate(s)}>
+                  <CopyIcon data-icon="inline-start" />
+                  {t("common.duplicate")}
+                </Button>
+                <Button variant="ghost" size="sm" aria-label={t("common.deleteNamed", { name: s.name })} onClick={() => setDeleting(s)}>
+                  <Trash2Icon data-icon="inline-start" />
+                  {t("common.delete")}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
       </Collapsible.Content>
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={t("strategies.list.deleteTitle", { name: deleting?.name ?? "" })}
+        description={t(erases ? "common.historyErased" : "common.historyKept")}
+        confirmLabel={t("strategies.list.deleteConfirm")}
+        variant="destructive"
+        pending={remove.isPending}
+        onConfirm={async () => {
+          if (!deleting) return;
+          await remove.mutateAsync(deleting.id);
+          toast.success(t("strategies.list.deleted"));
+        }}
+      />
     </Collapsible.Root>
   );
 }

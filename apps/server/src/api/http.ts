@@ -2,6 +2,8 @@ import { DOOR_HEADER } from "@diversify/shared";
 import { KeyBuyLimitError } from "../engine/key-buys.ts";
 import { existsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -31,6 +33,7 @@ import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
+import { registerCheckRoutes } from "./routes-checks.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
 import { registerTransferRequestRoutes } from "./routes-transfer-requests.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
@@ -95,6 +98,8 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/cross-chain$/],
   // The engine closing token accounts by itself signs live transactions nobody confirmed one by one: the owner's switch (ADR 0026).
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/reclaim-rent$/],
+  // Whether removing something erases what was bought with it, for good (ADR 0029).
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/settings\/history$/],
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/crosschain\/bridges(\/|$)/],
   // Writes credits back to the pots: the owner's decision after reading the dry run.
   [/^POST$/, /^\/api\/diagnostics\/reconciliation\/repair$/],
@@ -112,6 +117,7 @@ const READ_POSTS: RegExp[] = [
   /^\/api\/strategies\/[^/]+\/next-split$/,
   // Tradability: quotes only, nothing moves.
   /^\/api\/tradability$/,
+  /^\/api\/tokens\/[^/]+\/[^/]+\/check$/,
   /^\/api\/baskets\/[^/]+\/tradability$/,
   // A basket checked before it is saved: the same rules, nothing stored or measured.
   /^\/api\/baskets\/check$/,
@@ -153,6 +159,22 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
     (method === "PATCH" && /^\/api\/strategies\/[^/]+$/.test(path)) ||
     (method === "POST" && (path === "/api/settings/kill-switch" || path === "/api/owner-questions"))
   );
+}
+
+const pack = promisify(gzip);
+/** The length from which an answer is worth packing: a shorter one is a few packets either way. */
+const PACK_FROM = 8 * 1024;
+
+/** A long JSON answer, packed for a client that takes gzip. The panel's files come packed from the build. */
+async function packed(req: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
+  // An answer marked no-store may hold a secret: sent as it is.
+  if (typeof payload !== "string" || payload.length < PACK_FROM || reply.hasHeader("cache-control")) return payload;
+  reply.header("vary", "accept-encoding");
+  if (!/\bgzip\b/.test(String(req.headers["accept-encoding"]))) return payload;
+  // Off the event loop: the engine's steps don't wait for it.
+  const small = await pack(payload);
+  reply.header("content-encoding", "gzip");
+  return small;
 }
 
 export async function buildServer(app: App): Promise<FastifyInstance> {
@@ -220,13 +242,13 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   });
 
   // Every response, including errors and the web app. No script-src on purpose: index.html carries a small inline boot script.
-  server.addHook("onSend", async (_req, reply, payload) => {
+  server.addHook("onSend", async (req, reply, payload) => {
     reply.header("x-frame-options", "DENY");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "no-referrer");
     // A route's own, stricter policy (the icons) is kept.
     if (!reply.hasHeader("content-security-policy")) reply.header("content-security-policy", "frame-ancestors 'none'");
-    return payload;
+    return packed(req, reply, payload);
   });
 
   server.setErrorHandler((err, req, reply) => {
@@ -264,6 +286,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerDiagnosticsRoutes(api, app);
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
+  registerCheckRoutes(api, app);
   registerPrimaryRoutes(api, app);
   registerTransferRequestRoutes(api, app);
   registerConvertRoutes(api, app);

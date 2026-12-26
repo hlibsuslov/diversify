@@ -117,10 +117,11 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
   }
 
   const succeededAt = new Map<string, string>();
+  // +status: by date, the days asked for; by status SQLite would read every trade that ever confirmed.
   const done = store.db
     .prepare(
       `SELECT kind, chain, strategy_id, wallet_id, asset_in, asset_out, MAX(updated_at) AS at FROM executions
-       WHERE created_at >= ? AND status = 'confirmed' GROUP BY kind, chain, strategy_id, wallet_id, asset_in, asset_out`,
+       WHERE created_at >= ? AND +status = 'confirmed' GROUP BY kind, chain, strategy_id, wallet_id, asset_in, asset_out`,
     )
     .all(since) as unknown as (FailedRow & { at: string })[];
   const succeeded = (subject: string, at: string) => {
@@ -158,8 +159,8 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
       });
   }
 
-  const strategies = new Map(store.listStrategies().map((s) => [s.id, s]));
-  const baskets = store.listBaskets();
+  const strategies = new Map(store.strategyRecords().map((s) => [s.id, s]));
+  const baskets = store.basketRecords();
   const paid = store.db
     .prepare(
       `SELECT strategy_id, chain, MAX(fee_usd) AS fee FROM executions
