@@ -1,5 +1,6 @@
 import { type ApiKeyScope, DeviceLoginResult, DeviceLoginStarted, Whoami } from "@diversify/shared";
-import { cliUserAgent, createClient, DiversifyApiError } from "../client.ts";
+import { cliUserAgent, createClient, DiversifyApiError, isInsecureRemote } from "../client.ts";
+import { safeText } from "../format.ts";
 import { z } from "zod";
 import { checkWritable, saveCredential, savedSession, type ConfigFiles } from "./credentials.ts";
 import { CliError, EXIT } from "./exit.ts";
@@ -42,6 +43,15 @@ async function begin(o: Asking, asks: { grant: "key"; scope: ApiKeyScope } | nul
       throw new CliError(EXIT.failed, "server_too_old", "This engine is older than this command and can't let a terminal in this way.", tooOld);
     throw error;
   }
+}
+
+/**
+ * What a person reads while the terminal waits: the code, then where to type it. The link to a loopback address opens only in a browser on
+ * the machine this runs on, which over SSH is another one, so it says so.
+ */
+export function howToConfirm({ userCode, url }: Pick<PanelLogin, "userCode" | "url">, where: string): string {
+  const local = !isInsecureRemote(url) && url.startsWith("http:");
+  return `Code: ${safeText(userCode, 20)}\n${where} Waiting…\n${local ? "In a browser on this machine:" : "Or open"} ${safeText(url, 500)}\n`;
 }
 
 const linkTo = (o: Asking, page: string, userCode: string): string => `${o.baseUrl}${page}=${userCode}`;

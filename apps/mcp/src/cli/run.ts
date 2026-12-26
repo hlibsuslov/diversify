@@ -13,7 +13,7 @@ import { answerShell, completionScript, COMPLETION_HELP } from "./completion.ts"
 import { forgetCredential, resolveCredentials, savedProfiles, type ConfigFiles, type Credentials } from "./credentials.ts";
 import { CliError, EXIT, exitCodeOf, jsonText, usageError } from "./exit.ts";
 import { about, commandHelp, commandList, commandsBrief, commandsJson, isAutoConfirm, mainHelp } from "./help.ts";
-import { loginInPanel, loginWithKey } from "./login.ts";
+import { howToConfirm, loginInPanel, loginWithKey } from "./login.ts";
 import { agentCommand, AGENT_HELP } from "./agent-command.ts";
 import { connectCommand, CONNECT_HELP } from "./connect.ts";
 import { MCP_HELP, mcpCommand } from "./mcp-command.ts";
@@ -225,8 +225,7 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
       profile,
       fetch: io.fetch,
       wait: io.wait,
-      show: ({ userCode, url: page }) =>
-        io.err(`Open ${safeText(page, 500)}\nand confirm the code ${safeText(userCode, 20)} with the master password. Waiting…\n`),
+      show: (w) => io.err(howToConfirm(w, "Confirm it with the master password in the panel: Settings > Account.")),
     });
     io.err(
       `Signed in to ${baseUrl}${under(profile)} as the owner ${safeText(address, 100)}, until ${safeText(expiresAt.slice(0, 16).replace("T", " "), 16)} UTC.\n`,
