@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { FileInputIcon } from "lucide-react";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { toast } from "sonner";
 import type { ChainKey, Token } from "@diversify/shared";
@@ -49,8 +50,10 @@ export function ImportTokenDialog({ defaultChain, onImported }: { defaultChain: 
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline" size="lg">
-          {t("tokens.import.trigger")}
+        {/* In the section's toolbar: the name gives way to the icon where the row is too narrow for both buttons. */}
+        <Button variant="outline" size="lg" title={t("tokens.import.trigger")}>
+          <FileInputIcon />
+          <span className="sr-only @xs:not-sr-only @2xl:sr-only @4xl:not-sr-only">{t("tokens.import.trigger")}</span>
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">

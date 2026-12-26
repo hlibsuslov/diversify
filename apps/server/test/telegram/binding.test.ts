@@ -153,8 +153,10 @@ describe("binding and authorization", () => {
     const cfg = h.app.store.getKv<TelegramConfig>(TELEGRAM_KV)!;
     const { bindCodeHash: _h, bindExpiresAt: _e, ...legacy } = cfg;
     h.app.store.setKv(TELEGRAM_KV, { ...legacy, boundUserId: String(OWNER.id) });
-    expect(h.bot.status()).toMatchObject({ status: "active", bindExpiresAt: null });
+    expect(h.bot.status()).toMatchObject({ status: "active", boundUsername: null, bindExpiresAt: null });
     await h.bot.handleUpdate(message(OWNER, "/status"));
+    // Bound before the name was kept: the panel learns it from the owner's next message.
+    expect(h.bot.status().boundUsername).toBe("owner_name");
     expect(h.tg.sent().at(-1)!.text).toContain("diversify · PAPER");
     // Re-saving the same bot and owner keeps the binding and issues no code.
     const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "owner_name", password: PASSWORD });
@@ -281,10 +283,23 @@ describe("binding and authorization", () => {
     }
   });
 
+  it("the bound account's name follows Telegram; nobody else's message changes it, and a new bot forgets it", async () => {
+    await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
+    expect(h.bot.status().boundUsername).toBe("owner_name");
+    await h.bot.handleUpdate(message(STRANGER, "/status"));
+    expect(h.bot.status().boundUsername).toBe("owner_name");
+    await h.bot.handleUpdate(message({ id: OWNER.id, username: "Renamed" }, "/status"));
+    expect(h.bot.status()).toMatchObject({ boundUsername: "renamed", ownerUsername: "owner_name", boundUserId: String(OWNER.id) });
+    await h.bot.handleUpdate(message({ id: OWNER.id }, "/status"));
+    expect(h.bot.status().boundUsername).toBeNull();
+    await configure(h, "someone_new");
+    expect(h.bot.status()).toMatchObject({ boundUserId: null, boundUsername: null });
+  });
+
   it("changing the owner username keeps the binding", async () => {
     await h.bot.handleUpdate(message(OWNER, `/start ${code}`));
     const patched = await h.call<TelegramStatus>("PATCH", "/api/integrations/telegram", { ownerUsername: "new_owner", notifications: { deposits: false } });
-    expect(patched.body).toMatchObject({ ownerUsername: "new_owner", boundUserId: String(OWNER.id), status: "active" });
+    expect(patched.body).toMatchObject({ ownerUsername: "new_owner", boundUserId: String(OWNER.id), boundUsername: "owner_name", status: "active" });
     expect(patched.body.notifications.deposits).toBe(false);
     expect(patched.body.notifications.batches).toBe(true);
   });

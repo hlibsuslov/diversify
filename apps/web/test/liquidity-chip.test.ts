@@ -1,7 +1,7 @@
 /** What a liquidity chip says for each state of a profile, and the ladder its popover tabulates. */
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LiquidityGrade } from "@diversify/shared";
-import { chipLabel, chipModel, chipText, ladderRows, lookupChipModel } from "../src/components/common/liquidity-chip-model.ts";
+import { badgeText, chipLabel, chipModel, chipText, depthText, ladderRows, lookupChipModel } from "../src/components/common/liquidity-chip-model.ts";
 import type { LiquidityView } from "../src/hooks/use-liquidity.ts";
 import { setLocale, TRANSLATORS } from "../src/lib/i18n/core.ts";
 
@@ -117,6 +117,34 @@ describe("chip text", () => {
     setLocale("uk");
     expect(chipText(chipModel(view()), TRANSLATORS.uk).name).toBe("Глибока");
     expect(chipLabel(chipModel(view({ queued: true, steps: [], grade: "unknown", checkedAt: null })), TRANSLATORS.uk)).toBe("Вимірюємо…");
+  });
+});
+
+describe("a list's badge and its details", () => {
+  const none = { steps: [], comfortableUsd: null, limitUsd: null, testedUpToUsd: null, checkedAt: null };
+  const badge = (profile: LiquidityView, state: "ready" | "failed" = "ready") => badgeText(lookupChipModel(profile, state), t);
+
+  it("is a word, without the size, the age or the pools", () => {
+    expect(badge(view())).toBe("Deep");
+    expect(badge(view({ grade: "ok" }))).toBe("OK");
+    expect(badge(view({ grade: "thin" }))).toBe("Thin");
+    expect(badge(view({ grade: "closed" }))).toBe("Closed");
+  });
+
+  it("never gives a missing measurement a grade's word, and keeps the reasons apart", () => {
+    expect(badge(view({ ...none, grade: "unknown", poolsUsd: 2_350_000 }))).toBe("N/A");
+    expect(badge(view({ grade: "unknown", testedUpToUsd: 1_000, buyUsd: 5_000 }))).toBe("Untested");
+    expect(badge(view({ stale: true }))).toBe("Outdated");
+    expect(badge(view(), "failed")).toBe("No answer");
+  });
+
+  it("names a measured depth only when quotes gave one: pools never stand in for it", () => {
+    const depth = (profile: LiquidityView) => depthText(chipModel(profile), profile, t);
+    expect(depth(view())).toBe("Up to $10K+");
+    expect(depth(view({ grade: "thin", limitUsd: 100 }))).toBe("$100 max");
+    expect(depth(view({ grade: "unknown", testedUpToUsd: 1_000, buyUsd: 5_000 }))).toBe("Tested up to $1K");
+    expect(depth(view({ ...none, grade: "unknown", poolsUsd: 2_350_000 }))).toBeNull();
+    expect(depth(view({ stale: true }))).toBeNull();
   });
 });
 

@@ -122,7 +122,7 @@
       // keeps the focus and points at the active row with aria-activedescendant, so the rows are divs with the option
       // role, picked by click or by Enter in the search box. There is no native element for a multi-select list with
       // rich rows.
-      "includes": ["apps/web/src/components/common/asset-picker.tsx"],
+      "includes": ["apps/web/src/components/common/asset-picker.tsx", "apps/web/src/components/common/picker-rows.tsx"],
       "linter": {
         "rules": {
           "a11y": {

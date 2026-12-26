@@ -43,8 +43,9 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
 
   // The mock "opens" the bind link after a few seconds; the page follows by itself.
   await expect(badge(page, "settings.telegram.statusActive")).toBeVisible({ timeout: 20_000 });
-  await expect(telegram(page)).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
-  await expect(reports(page)).toContainText(t("settings.reports.delivering"));
+  await expect(telegram(page)).toContainText("@satoshi_owner");
+  await expect(telegram(page)).toContainText(t("settings.telegram.accountId", { id: "100200300" }));
+  await expect(reports(page)).not.toContainText(t("settings.reports.notBound"));
 });
 
 test("notifications: waiting for the bind — a fresh link, then cancelling the setup asks first", async ({ page }) => {
@@ -68,7 +69,7 @@ test("notifications: waiting for the bind — a fresh link, then cancelling the 
   await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
 });
 
-test("notifications: delivering — reports counted the same on both pages, a username change keeps the recipient", async ({ page }) => {
+test("notifications: delivering — reports counted the same on both pages, moving them to another account", async ({ page }) => {
   await page.goto("/settings/notifications?mock=tg-active");
   await expect(badge(page, "settings.telegram.statusActive")).toBeVisible();
   await expect(reports(page)).toContainText(t("settings.integrations.reportsOn", { on: 5, total: 6 }));
@@ -81,21 +82,31 @@ test("notifications: delivering — reports counted the same on both pages, a us
     await expect(reports(page)).toContainText(t("settings.integrations.reportsOn", { on: 6, total: 6 }));
   });
 
-  await test.step("who may bind is a permission: it asks, names the current recipient, and leaves it as it is", async () => {
-    await page.getByLabel(t("settings.telegram.ownerUsername")).fill("@new_owner");
-    await page.getByRole("button", { name: t("settings.telegram.saveUsername") }).click();
-    const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
-    await dialog.getByRole("button", { name: t("common.cancel") }).click();
-    await expect(dialog).toBeHidden();
-    await page.getByRole("button", { name: t("settings.telegram.saveUsername") }).click();
-    await page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: t("settings.telegram.saveUsername") })
+  await test.step("another account is one step: its name, the password, its link; the reports stay where they are meanwhile", async () => {
+    const change = telegram(page).getByRole("button", { name: t("settings.telegram.changeAccount") });
+    await expect(telegram(page)).toContainText("@satoshi_owner");
+    await change.click();
+    const field = page.getByLabel(t("settings.telegram.accountField"));
+    await expect(field).toBeFocused();
+    // Closing the form gives the focus back to the row it was opened from.
+    await telegram(page)
+      .getByRole("button", { name: t("common.cancel") })
       .click();
-    await expect(page.getByText(t("settings.telegram.usernameUpdated"))).toBeVisible();
-    await expect(telegram(page)).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
-    await expect(telegram(page).getByRole("button", { name: t("settings.telegram.saveUsername") })).toBeDisabled();
+    await expect(change).toBeFocused();
+
+    await change.click();
+    await field.fill("@new_owner");
+    await telegram(page)
+      .getByRole("button", { name: t("settings.telegram.bindGetLink") })
+      .click();
+    await expect(page.getByRole("dialog")).toContainText(t("settings.telegram.linkTitle", { owner: "@new_owner" }));
+    await confirmPassword(page, "settings.telegram.bindGetLink");
+    await expect(telegram(page)).toContainText(t("settings.telegram.waitingTitle", { owner: "@new_owner" }));
+    await expect(telegram(page)).toContainText(t("settings.telegram.movingDesc", { recipient: "@satoshi_owner" }));
+    await expect(telegram(page).getByRole("link", { name: t("settings.telegram.bindNow") })).toBeVisible();
+    // The mock "opens" the link; the new account takes over and the step goes away.
+    await expect(telegram(page).getByRole("definition").filter({ hasText: "@new_owner" })).toBeVisible({ timeout: 20_000 });
+    await expect(telegram(page).getByRole("link", { name: t("settings.telegram.bindNow") })).toHaveCount(0);
   });
 
   await test.step("the summary time is saved with the bar, or dropped", async () => {
@@ -162,7 +173,7 @@ test("notifications: disconnecting names the bot and the recipient and asks firs
   await page.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("@diversify_demo_bot");
-  await expect(dialog).toContainText(t("settings.telegram.recipientValue", { id: "100200300" }));
+  await expect(dialog).toContainText("@satoshi_owner");
   await dialog.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
   await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
   await expect(reports(page)).toHaveCount(0);

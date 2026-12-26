@@ -7,8 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { DataPagination } from "@/components/common/data-pagination";
 import { PAGE } from "@/components/layout/frame";
-import { PageHead, PageTitle } from "@/components/layout/sub-nav";
-import { StrategiesNav } from "@/features/strategies/strategies-nav";
+import { PageTitle } from "@/components/layout/sub-nav";
+import { SectionAction } from "@/features/strategies/strategies-section";
 import { SourceAges } from "@/components/common/catalog-sources";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
@@ -67,28 +67,24 @@ export default function TokensPage() {
   return (
     <div className={PAGE.wide}>
       <PageTitle>{t("strategies.nav.tokens")}</PageTitle>
-      <PageHead
-        nav={<StrategiesNav />}
-        actions={
-          <>
-            <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
-            <Button
-              variant="outline"
-              size="lg"
-              disabled={sync.isPending}
-              onClick={() =>
-                sync.mutate(
-                  { ...(filters.chain && { chain: filters.chain }) },
-                  { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
-                )
-              }
-            >
-              {sync.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-              {t("tokens.page.sync")}
-            </Button>
-          </>
-        }
-      />
+      <SectionAction>
+        <ImportTokenDialog defaultChain={filters.chain} onImported={open} />
+        <Button
+          variant="outline"
+          size="lg"
+          disabled={sync.isPending}
+          title={t("tokens.page.sync")}
+          onClick={() =>
+            sync.mutate(
+              { ...(filters.chain && { chain: filters.chain }) },
+              { onSuccess: ({ added }) => toast.success(added > 0 ? t.plural("tokens.page.added", added) : t("tokens.page.upToDate")) },
+            )
+          }
+        >
+          {sync.isPending ? <Spinner /> : <RefreshCwIcon />}
+          <span className="sr-only @5xl:not-sr-only">{t("tokens.page.sync")}</span>
+        </Button>
+      </SectionAction>
       <TokenFilterBar
         filters={filters}
         tags={tags}

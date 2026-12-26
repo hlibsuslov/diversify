@@ -9,6 +9,23 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (choosing an asset)
+
+- The token list shows liquidity as one short badge (Deep, OK, Thin, N/A); pressing it opens the details: measured depth, pools, price against the share,
+  last measured. A popover on a desktop, a sheet on a phone; it never picks the row. Names have the width the numbers took.
+
+### Changed (Strategies toolbar)
+
+- Strategies and Baskets are one sliding switch in the centre of the page, Tokens is a search button beside it, "New strategy" and "New basket" stand in
+  the same place. "Find an asset" moved to the baskets' filters. Addresses are the same.
+
+### Changed (Telegram settings)
+
+- Settings › Notifications: the bot and the account it writes to are two rows, each with its own "Change", in place of seven rows of buttons. Moving the
+  reports to another account is one step: its username, the master password, its link. The reports are one list. On a phone the page is about half as long.
+- The account that gets the reports is shown by its username, not only by its id: `boundUsername` in the Telegram status of the API. An account bound
+  before this version shows its id until it next writes to the bot or presses a button there.
+
 ### Changed (basket editor)
 
 - The basket window shows the weights first: one line per token (asset, chain, cost of one buy, weight), and the basket's total, chains, typical batch and

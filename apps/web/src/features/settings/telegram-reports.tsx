@@ -6,25 +6,22 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { usePatchTelegram } from "@/hooks/use-telegram";
 import { useT, type MessageKey } from "@/lib/i18n";
-import { countReports, deliveryOf, isSummaryTime, REPORT_GROUPS, type Delivery, type ReportEvent } from "./notifications-model";
+import { countReports, deliveryOf, isSummaryTime, REPORTS, type Delivery, type ReportEvent } from "./notifications-model";
 import { RowStatus, trackRow } from "./row-status";
-import { focusFirstInvalid, SettingsGroup, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
+import { focusFirstInvalid, SettingsGroup, SettingsNote, SettingsRow, SettingsSaveBar, SettingsSection } from "./settings-section";
 
-const DELIVERY: Record<Exclude<Delivery, "off">, MessageKey> = {
-  delivering: "settings.reports.delivering",
-  notBound: "settings.reports.notBound",
-  failing: "settings.reports.failing",
-};
+const UNDELIVERED = { notBound: "settings.reports.notBound", failing: "settings.reports.failing" } as const satisfies Partial<Record<Delivery, MessageKey>>;
 
 /**
- * What the bot reports, grouped the way money moves. Switches apply at once (apply model 1: safe and reversible) and move
- * when the server has saved them; the summary time is typed, so it is saved with the bar. The section says whether the
- * choices are actually being delivered, and they are kept while they are not.
+ * What the bot reports: one list, in the order money moves. Switches apply at once (apply model 1: safe and reversible) and
+ * move when the server has saved them; the summary time is typed, so it is saved with the bar. The section speaks up only
+ * while the choices are not being delivered; they are kept meanwhile.
  */
 export function TelegramReports({ status }: { status: TelegramStatus }) {
   const t = useT();
   const { on, total } = countReports(status.notifications);
   const delivery = deliveryOf(status);
+  const summary = useSummaryTime(status);
 
   return (
     <SettingsSection
@@ -32,28 +29,37 @@ export function TelegramReports({ status }: { status: TelegramStatus }) {
       icon={BellRingIcon}
       title={t("settings.telegram.sendWhen")}
       badge={<Badge variant="neutral">{t("settings.integrations.reportsOn", { on, total })}</Badge>}
-      description={delivery !== "off" && t(DELIVERY[delivery])}
+      description={(delivery === "notBound" || delivery === "failing") && t(UNDELIVERED[delivery])}
     >
-      {REPORT_GROUPS.map((group) => (
-        <div key={group.id} className="flex flex-col gap-2">
-          <h3 id={`reports-${group.id}`} className="px-0.5 text-sm font-medium">
-            {t(group.label)}
-          </h3>
-          {group.id === "summary" ? (
-            <SummaryGroup status={status} events={group.events} />
-          ) : (
-            <SettingsGroup list>
-              {group.events.map((ev) => (
-                <ReportRow key={ev.key} status={status} event={ev} />
-              ))}
-            </SettingsGroup>
-          )}
-        </div>
-      ))}
-      <p className="flex items-start gap-2 px-0.5 text-sm text-muted-foreground">
+      <SettingsGroup list>
+        {REPORTS.map((event) => (
+          <SettingsRow
+            as="li"
+            key={event.key}
+            inline
+            className="py-3"
+            htmlFor={`tg-${event.key}`}
+            label={t(event.label)}
+            help={event.key === "dailySummary" ? <SummaryHelp status={status} hint={t(event.hint)} summary={summary} /> : t(event.hint)}
+            error={event.key === "dailySummary" ? (summary.error ?? undefined) : undefined}
+          >
+            <ReportSwitch status={status} event={event} />
+          </SettingsRow>
+        ))}
+      </SettingsGroup>
+      <SettingsSaveBar
+        dirty={summary.dirty}
+        pending={summary.pending}
+        scope={t("settings.reports.summaryTimeScope")}
+        onSave={summary.save}
+        onDiscard={summary.discard}
+      >
+        {t("settings.reports.summaryTimeHelp", { time: summary.time })}
+      </SettingsSaveBar>
+      <SettingsNote className="settings-flat py-3">
         <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        {t("settings.reports.alwaysSent")}
-      </p>
+        <span>{t("settings.reports.alwaysSent")}</span>
+      </SettingsNote>
     </SettingsSection>
   );
 }
@@ -77,17 +83,8 @@ function ReportSwitch({ status, event }: { status: TelegramStatus; event: Report
   );
 }
 
-function ReportRow({ status, event }: { status: TelegramStatus; event: ReportEvent }) {
-  const t = useT();
-  return (
-    <SettingsRow as="li" inline htmlFor={`tg-${event.key}`} label={t(event.label)} help={t(event.hint)}>
-      <ReportSwitch status={status} event={event} />
-    </SettingsRow>
-  );
-}
-
-/** The daily summary: on or off at once; its time is edited, checked and saved with the bar (or dropped). */
-function SummaryGroup({ status, events }: { status: TelegramStatus; events: readonly ReportEvent[] }) {
+/** The time of the daily summary: edited, checked, then saved with the bar or dropped. */
+function useSummaryTime(status: TelegramStatus) {
   const t = useT();
   const patch = usePatchTelegram();
   const saved = status.notifications.dailySummaryAtUtc;
@@ -95,7 +92,6 @@ function SummaryGroup({ status, events }: { status: TelegramStatus; events: read
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const time = draft ?? saved;
-  const dirty = draft !== null && draft !== saved;
 
   function save() {
     if (!isSummaryTime(time)) {
@@ -106,45 +102,35 @@ function SummaryGroup({ status, events }: { status: TelegramStatus; events: read
     setError(null);
     patch.mutate({ notifications: { dailySummaryAtUtc: time } }, { onSuccess: () => setDraft(null) });
   }
+  function discard() {
+    setDraft(null);
+    setError(null);
+  }
+  return { time, error, dirty: draft !== null && draft !== saved, pending: patch.isPending, edit: setDraft, save, discard };
+}
 
+/** What the summary holds, and when it comes: beside it where there is room, under it on a phone. */
+function SummaryHelp({ status, hint, summary }: { status: TelegramStatus; hint: string; summary: ReturnType<typeof useSummaryTime> }) {
+  const t = useT();
   return (
-    <>
-      <SettingsGroup list>
-        {events.map((event) => (
-          <SettingsRow as="li" key={event.key} htmlFor={`tg-${event.key}`} label={t(event.label)} help={t(event.hint)} error={error ?? undefined}>
-            <label htmlFor="tg-summary-time" className="sr-only">
-              {t("settings.telegram.summaryTime")}
-            </label>
-            <Input
-              id="tg-summary-time"
-              type="time"
-              size="lg"
-              value={time}
-              disabled={!status.notifications.dailySummary}
-              aria-invalid={Boolean(error)}
-              aria-describedby="tg-summary-time-unit"
-              onChange={(e) => setDraft(e.target.value)}
-              className="w-36 tabular-nums"
-            />
-            <span id="tg-summary-time-unit" className="text-sm text-muted-foreground">
-              UTC
-            </span>
-            <ReportSwitch status={status} event={event} />
-          </SettingsRow>
-        ))}
-      </SettingsGroup>
-      <SettingsSaveBar
-        dirty={dirty}
-        pending={patch.isPending}
-        scope={t("settings.reports.summaryTimeScope")}
-        onSave={save}
-        onDiscard={() => {
-          setDraft(null);
-          setError(null);
-        }}
-      >
-        {t("settings.reports.summaryTimeHelp", { time })}
-      </SettingsSaveBar>
-    </>
+    <span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <span>{hint}</span>
+      <span className="flex items-center gap-2">
+        <label htmlFor="tg-summary-time" className="sr-only">
+          {t("settings.telegram.summaryTime")}
+        </label>
+        <Input
+          id="tg-summary-time"
+          type="time"
+          value={summary.time}
+          disabled={!status.notifications.dailySummary}
+          aria-invalid={Boolean(summary.error)}
+          aria-describedby="tg-summary-time-unit"
+          onChange={(e) => summary.edit(e.target.value)}
+          className="w-36 tabular-nums"
+        />
+        <span id="tg-summary-time-unit">UTC</span>
+      </span>
+    </span>
   );
 }

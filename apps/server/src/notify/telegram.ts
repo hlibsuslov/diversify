@@ -114,6 +114,8 @@ export interface TelegramConfig {
   sealedBy?: "file";
   ownerUsername: string;
   boundUserId: string | null;
+  /** Shown in the panel, never checked; absent in configs bound before it was kept, until that account next writes. */
+  boundUsername?: string | null;
   botUsername: string | null;
   notifications: TelegramNotifications;
   /** sha256 (hex) of the pending one-time bind code; absent in configs saved before bind codes. */
@@ -286,6 +288,7 @@ export class TelegramBot {
         ownerUsername: null,
         status: "off",
         boundUserId: null,
+        boundUsername: null,
         bindExpiresAt: null,
         lastError: null,
         notifications: { ...DEFAULT_NOTIFICATIONS },
@@ -297,6 +300,7 @@ export class TelegramBot {
       ownerUsername: cfg.ownerUsername,
       status: this.lastError ? "error" : cfg.boundUserId ? "active" : "waiting_for_start",
       boundUserId: cfg.boundUserId,
+      boundUsername: cfg.boundUsername ?? null,
       bindExpiresAt: pending ? new Date(pending.expiresAt).toISOString() : null,
       lastError: this.lastError,
       notifications: { ...DEFAULT_NOTIFICATIONS, ...cfg.notifications },
@@ -340,6 +344,7 @@ export class TelegramBot {
         ownerUsername: owner,
         botUsername,
         boundUserId: keepBinding ? prev!.boundUserId : null,
+        boundUsername: keepBinding ? (prev!.boundUsername ?? null) : null,
         bindCodeHash: fresh ? fresh.hash : (prev?.bindCodeHash ?? null),
         bindExpiresAt: fresh ? fresh.expiresAt : (prev?.bindExpiresAt ?? null),
         notifications: { ...DEFAULT_NOTIFICATIONS, ...prev?.notifications, ...input.notifications },
@@ -631,10 +636,19 @@ export class TelegramBot {
 
     // Strangers, groups and channels get nothing back, not even an error.
     if (!cfg.boundUserId || String(from.id) !== cfg.boundUserId) return;
+    this.keepUsername(from);
     if (u.callback_query) return this.onCallback(u.callback_query, cfg.boundUserId);
     const m = u.message;
     if (!m || m.chat.type !== "private") return;
     await this.onCommand(commandOf(m.text), cfg.boundUserId, this.sentAt(m));
+  }
+
+  /** The bound account may rename itself: the panel shows the name it writes under now. */
+  private keepUsername(from: TgUser): void {
+    const cfg = this.config();
+    const boundUsername = from.username ? normalizeUsername(from.username) : null;
+    if (!cfg || cfg.boundUserId !== String(from.id) || (cfg.boundUsername ?? null) === boundUsername) return;
+    this.deps.store.setKv(TELEGRAM_KV, { ...cfg, boundUsername } satisfies TelegramConfig);
   }
 
   /** True when the update was a valid bind attempt and has been answered. Wrong, expired or used codes: false, silently. */
@@ -650,7 +664,8 @@ export class TelegramBot {
     const boundUserId = String(from.id);
     const previous = cfg.boundUserId;
     // Single use: the hash is gone in the same write that binds.
-    this.deps.store.setKv(TELEGRAM_KV, { ...cfg, boundUserId, bindCodeHash: null, bindExpiresAt: null } satisfies TelegramConfig);
+    const boundUsername = from.username ? normalizeUsername(from.username) : null;
+    this.deps.store.setKv(TELEGRAM_KV, { ...cfg, boundUserId, boundUsername, bindCodeHash: null, bindExpiresAt: null } satisfies TelegramConfig);
     this.lastError = null;
     this.deps.bus.log("warn", "telegram.audit", previous && previous !== boundUserId ? "Telegram re-bound to another account" : "Telegram bound", {
       userId: boundUserId,

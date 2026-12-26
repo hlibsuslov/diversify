@@ -133,6 +133,41 @@ export function chipLabel(model: ChipModel, t: Translate): string {
   return detail ? `${name} · ${detail}` : name;
 }
 
+/**
+ * The one or two words a list's badge has room for. A state with no grade keeps its own word, so a missing measurement never reads as
+ * a bad one; the full name and the numbers are in the badge's details and its accessible name.
+ */
+export function badgeText(model: Pick<ChipModel, "tone">, t: Translate): string {
+  switch (model.tone) {
+    case "beyond":
+    case "between":
+      return t("liquidity.short.untested");
+    case "unknown":
+    case "closed":
+    case "failed":
+      return t(`liquidity.short.${model.tone}`);
+    default:
+      return t(`liquidity.${model.tone}`);
+  }
+}
+
+/** How far quotes proved the token, as the details name it; null when the state names no size of its own. */
+export function depthText(model: ChipModel, profile: LiquidityView | undefined, t: Translate): string | null {
+  const usd = model.usd === null ? null : sizeText(model.usd);
+  switch (model.tone) {
+    case "deep":
+    case "ok":
+      return usd && t("liquidity.details.upTo", { usd: model.atTestedMax ? `${usd}+` : usd });
+    case "thin":
+      return usd && t("liquidity.max", { usd });
+    case "beyond":
+    case "between":
+      return profile?.testedUpToUsd == null ? null : t("liquidity.tested", { usd: sizeText(profile.testedUpToUsd) });
+    default:
+      return null;
+  }
+}
+
 export interface LadderRow {
   usd: number;
   /** One way, %; null when this size didn't fill. */

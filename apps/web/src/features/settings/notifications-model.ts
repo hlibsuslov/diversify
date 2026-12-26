@@ -1,5 +1,5 @@
 import type { TelegramNotifications, TelegramStatus } from "@diversify/shared";
-import type { MessageKey } from "@/lib/i18n";
+import type { MessageKey, Translate } from "@/lib/i18n";
 
 export type ReportKey = Exclude<keyof TelegramNotifications, "dailySummaryAtUtc">;
 
@@ -9,52 +9,23 @@ export interface ReportEvent {
   hint: MessageKey;
 }
 
-export interface ReportGroup {
-  id: "money" | "buys" | "problems" | "summary";
-  label: MessageKey;
-  events: readonly ReportEvent[];
-}
-
 /**
  * What the bot can report, in the order money moves: funds come in, the strategy buys, something goes wrong, the day ends.
- * The groups follow the engine's own triggers (notify/telegram.ts onStream): "deposit"; "scheduler.batch" and confirmed or
- * paper-filled buys; failed or skipped buys and the gas check; the daily summary. A channel other than Telegram would
- * render the same groups with its own switches.
+ * They follow the engine's own triggers (notify/telegram.ts onStream): "deposit"; "scheduler.batch" and confirmed or
+ * paper-filled buys; failed or skipped buys and the gas check; the daily summary.
  */
-export const REPORT_GROUPS: readonly ReportGroup[] = [
-  {
-    id: "money",
-    label: "settings.reports.groupMoney",
-    events: [{ key: "deposits", label: "settings.telegram.evDeposits", hint: "settings.telegram.evDepositsHint" }],
-  },
-  {
-    id: "buys",
-    label: "settings.reports.groupBuys",
-    events: [
-      { key: "batches", label: "settings.telegram.evBatches", hint: "settings.telegram.evBatchesHint" },
-      { key: "confirmations", label: "settings.telegram.evConfirmations", hint: "settings.telegram.evConfirmationsHint" },
-    ],
-  },
-  {
-    id: "problems",
-    label: "settings.reports.groupProblems",
-    events: [
-      { key: "failures", label: "settings.telegram.evFailures", hint: "settings.telegram.evFailuresHint" },
-      { key: "lowGas", label: "settings.telegram.evLowGas", hint: "settings.telegram.evLowGasHint" },
-    ],
-  },
-  {
-    id: "summary",
-    label: "settings.reports.groupSummary",
-    events: [{ key: "dailySummary", label: "settings.telegram.dailySummary", hint: "settings.telegram.dailySummaryHint" }],
-  },
+export const REPORTS: readonly ReportEvent[] = [
+  { key: "deposits", label: "settings.telegram.evDeposits", hint: "settings.telegram.evDepositsHint" },
+  { key: "batches", label: "settings.telegram.evBatches", hint: "settings.telegram.evBatchesHint" },
+  { key: "confirmations", label: "settings.telegram.evConfirmations", hint: "settings.telegram.evConfirmationsHint" },
+  { key: "failures", label: "settings.telegram.evFailures", hint: "settings.telegram.evFailuresHint" },
+  { key: "lowGas", label: "settings.telegram.evLowGas", hint: "settings.telegram.evLowGasHint" },
+  { key: "dailySummary", label: "settings.telegram.dailySummary", hint: "settings.telegram.dailySummaryHint" },
 ];
-
-const REPORT_KEYS: readonly ReportKey[] = REPORT_GROUPS.flatMap((g) => g.events.map((e) => e.key));
 
 /** How many of the reports are switched on, counted from the saved choices (both Settings pages show this number). */
 export function countReports(n: TelegramNotifications): { on: number; total: number } {
-  return { on: REPORT_KEYS.filter((k) => n[k]).length, total: REPORT_KEYS.length };
+  return { on: REPORTS.filter((r) => n[r.key]).length, total: REPORTS.length };
 }
 
 /**
@@ -90,6 +61,15 @@ export const TELEGRAM_STATUS = {
 
 /** "@name" whether or not the server kept the "@". */
 export const handle = (u: string) => (u.startsWith("@") ? u : `@${u}`);
+
+/**
+ * Who gets the reports now, in words; null while nobody is bound. By name only once Telegram has told it: `ownerUsername` is
+ * who may bind next, not who is bound.
+ */
+export function recipientOf(status: TelegramStatus, t: Translate): string | null {
+  if (status.boundUserId === null) return null;
+  return status.boundUsername ? handle(status.boundUsername) : t("settings.telegram.recipientValue", { id: status.boundUserId });
+}
 
 /** A typed username as the server stores it (normalizeUsername): no "@", no spaces, lower case. */
 export const bareUsername = (u: string) => u.trim().replace(/^@/, "").toLowerCase();

@@ -48,12 +48,19 @@ function useTelegramMutation<V>(fn: (v: V) => Promise<unknown>, silent = false) 
 
 /** Saves the bot token and owner username. The token is write-only: the server never returns it. */
 export const useSetupTelegram = () => useBindMutation((v: TelegramSetup) => api.put<TelegramSetupResult>("/integrations/telegram", v), true);
-/** A new one-time bind link, for the master password; the current binding stays until it is used. */
-export const useRebindTelegram = () =>
-  useBindMutation((password: string) => api.post<TelegramSetupResult>("/integrations/telegram/rebind", { password }), true);
 /**
- * Not optimistic (Settings apply model 1): a switch or the username moves when the server has saved it, and a refusal leaves
- * it where it was. The answer is the new status, so both Settings pages update from it at once.
+ * A new one-time bind link, for the master password; the current binding stays until it is used. For another account its
+ * username is saved too, after the password was accepted: a wrong one changes nothing.
+ */
+export const useTelegramLink = () =>
+  useBindMutation(async ({ password, ownerUsername }: { password: string; ownerUsername?: string }) => {
+    const res = await api.post<TelegramSetupResult>("/integrations/telegram/rebind", { password });
+    if (ownerUsername === undefined) return res;
+    return { ...res, ...(await api.patch<TelegramStatus>("/integrations/telegram", { ownerUsername })) };
+  }, true);
+/**
+ * What the bot reports. Not optimistic (Settings apply model 1): a switch moves when the server has saved it, and a refusal
+ * leaves it where it was. The answer is the new status, so both Settings pages update from it at once.
  */
 export function usePatchTelegram() {
   const qc = useQueryClient();
