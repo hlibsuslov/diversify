@@ -748,7 +748,7 @@ describe("read tool handlers", () => {
       sources: defaultSources(),
       gasReserve: { ethereum: "5000000000000000" },
       confirmations: { ethereum: 3 },
-      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: false },
+      marketData: { dexscreener: true, tokenLists: false },
       maxDepositAgeSec: 3600,
       globalMaxTradeUsd: 250,
       globalDailyCapUsd: null,
@@ -774,7 +774,7 @@ describe("read tool handlers", () => {
     const text = textOf(await tool("get_settings").call({}, ctx));
     expect(text).toContain("max trade $250.00, daily cap none");
     expect(text).toContain("gas top-up: on (refill to x3)");
-    expect(text).toContain("jupiterTokens off");
+    expect(text).toContain("tokenLists off");
     expect(text).toContain("Uniswap API off, KyberSwap off");
   });
 });

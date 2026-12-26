@@ -3794,8 +3794,6 @@ export const uk: typeof en = {
       dexscreenerDesc: "Ціни, ліквідність, обсяг, вік пари.",
       tokenLists: "Публічні списки токенів",
       tokenListsDesc: "Списки Uniswap, PancakeSwap та подібні.",
-      jupiter: "Список токенів Jupiter",
-      jupiterDesc: "Дані токенів Solana. Зберігається, але ще не читається.",
       unsaved: "Незбережені зміни",
       discard: "Скасувати зміни",
       save: "Зберегти",

@@ -96,7 +96,7 @@ export function defaultSettings(): Omit<Settings, "liveAllowedByEnv"> {
     killSwitch: false,
     gasReserve: Object.fromEntries(keys.map((k) => [k, CHAINS[k].defaultGasReserve])),
     confirmations: Object.fromEntries(keys.map((k) => [k, CHAINS[k].defaultConfirmations])),
-    marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+    marketData: { dexscreener: true, tokenLists: true },
     maxDepositAgeSec: 86_400,
     globalMaxTradeUsd: null,
     globalDailyCapUsd: null,

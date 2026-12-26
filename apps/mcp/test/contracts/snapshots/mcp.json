@@ -3799,6 +3799,22 @@
      "enabled": {
       "type": "boolean"
      },
+     "laneUsage": {
+      "type": "object",
+      "properties": {
+       "inTransitUsd": {
+        "type": "number"
+       },
+       "todayUsd": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "inTransitUsd",
+       "todayUsd"
+      ],
+      "additionalProperties": false
+     },
      "adapters": {
       "type": "array",
       "items": {
@@ -12337,9 +12353,6 @@
         "type": "boolean"
        },
        "tokenLists": {
-        "type": "boolean"
-       },
-       "jupiterTokens": {
         "type": "boolean"
        }
       },

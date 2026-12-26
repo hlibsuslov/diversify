@@ -17541,17 +17541,13 @@
       "dexscreener": {
        "type": "boolean"
       },
-      "jupiterTokens": {
-       "type": "boolean"
-      },
       "tokenLists": {
        "type": "boolean"
       }
      },
      "required": [
       "dexscreener",
-      "tokenLists",
-      "jupiterTokens"
+      "tokenLists"
      ],
      "type": "object"
     },
@@ -26938,17 +26934,13 @@
       "dexscreener": {
        "type": "boolean"
       },
-      "jupiterTokens": {
-       "type": "boolean"
-      },
       "tokenLists": {
        "type": "boolean"
       }
      },
      "required": [
       "dexscreener",
-      "tokenLists",
-      "jupiterTokens"
+      "tokenLists"
      ],
      "type": "object"
     },

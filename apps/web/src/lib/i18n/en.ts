@@ -3781,8 +3781,6 @@ export const en = {
       dexscreenerDesc: "Prices, liquidity, volume, pair age.",
       tokenLists: "Public token lists",
       tokenListsDesc: "Uniswap, PancakeSwap and similar lists.",
-      jupiter: "Jupiter token list",
-      jupiterDesc: "Solana token data. Saved, not read yet.",
       unsaved: "Unsaved changes",
       discard: "Discard",
       save: "Save",
