@@ -29,7 +29,6 @@ export function draw({ lines, cursor }, { columns, rows, theme }) {
   /** The 256 colours every terminal has beyond its first 16. */
   const rgb = (c) => {
     if (Array.isArray(c)) return c;
-    if (theme.own[c]) return theme.own[c];
     if (c < 16) throw new Error(`Colour ${c} is the terminal's own`);
     if (c >= 232) return [0, 1, 2].map(() => 8 + (c - 232) * 10);
     return [36, 6, 1].map((n) => Math.floor((c - 16) / n) % 6).map((v) => (v === 0 ? 0 : 55 + v * 40));

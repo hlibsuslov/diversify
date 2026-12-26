@@ -295,6 +295,11 @@ deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets o
 
 ## Terminal
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/cli-dark.gif">
+  <img alt="The diversify command line on test data: the portfolio, turning a strategy on, a 60 USDC deposit buying LINK, TSLAx and XAUt step by step, and the setup for Codex" src="docs/media/cli.gif">
+</picture>
+
 `diversify` is the engine from a terminal: every MCP tool as a command, and after signing in everything the owner can do in the
 panel. It is part of this repository and runs inside the engine's container, or with Node 24 and `pnpm install`, no build:
 
@@ -444,4 +449,4 @@ The experimental non-custodial vault contracts (unaudited) live in
 
 Code: [MIT](LICENSE). The hlixli name, logo and animation are © their owner and are not covered by the MIT license.
 
-README images are built by `scripts/frame-screenshots.py` from the mock-UI captures in `docs/media/screens`.
+The terminal recording is made by `node scripts/cli-demo/record.mjs` from test data. README images are built by `scripts/frame-screenshots.py` from the mock-UI captures in `docs/media/screens`.

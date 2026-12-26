@@ -26,10 +26,9 @@ const TICK = 100;
 const PROMPT = "\x1b[38;5;114mme@laptop\x1b[39m \x1b[2m~\x1b[22m $ ";
 const ENGINE = "http://127.0.0.1:8787";
 const AGENT_KEY = "demo-agent";
-/** `own`: the grey behind what was typed is meant for dark terminals; a light one has its own idea of that colour, as light themes do. */
 const THEMES = {
-  light: { page: "#ffffff", paper: "#fbfcfe", ink: "#141c33", edge: "#d5dbe6", dots: "#d5dbe6", own: { 237: [228, 233, 242] } },
-  dark: { page: "#0d1117", paper: "#0f1628", ink: "#e9eef8", edge: "#2a3450", dots: "#33405f", own: {} },
+  light: { page: "#ffffff", paper: "#fbfcfe", ink: "#141c33", edge: "#d5dbe6", dots: "#d5dbe6" },
+  dark: { page: "#0d1117", paper: "#0f1628", ink: "#e9eef8", edge: "#2a3450", dots: "#33405f" },
 };
 
 async function record() {
