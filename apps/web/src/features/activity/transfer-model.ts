@@ -35,6 +35,18 @@ export const isLaneTransfer = (op: BridgeOp): boolean => op.kind === "lane";
 export const canResolve = (op: BridgeOp): boolean =>
   op.mode !== "paper" && op.state === "RECOVERY_REQUIRED" && (op.kind === "lane" || op.resumeState === "SOURCE_SUBMITTED");
 
+/**
+ * What the server lets the owner resume (BridgeEngine.resume): a transfer that asked for recovery and knows the step to return to.
+ * The panel offers it for the owner's own transfers; a lane transfer is settled instead.
+ */
+export const canResume = (op: BridgeOp): boolean => op.kind !== "lane" && op.state === "RECOVERY_REQUIRED" && Boolean(op.resumeState);
+
+export type ResumeStep = "send" | "check" | "deliver" | "finish";
+
+/** What the engine does next when it returns to `state`. */
+export const resumeStep = (state: BridgeState): ResumeStep =>
+  state === "APPROVED" ? "send" : state === "SOURCE_SUBMITTED" ? "check" : state === "SOURCE_CONFIRMED" || state === "BRIDGE_PENDING" ? "deliver" : "finish";
+
 const newestFirst = (a: BridgeOp, b: BridgeOp) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
 
 /** Transfers that need a look come first, then those moving, each newest first; the finished ones follow, newest first. */

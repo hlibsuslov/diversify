@@ -4191,6 +4191,17 @@ export const en = {
         RECOVERY_REQUIRED: "Needs you",
         FAILED: "Failed",
       },
+      resume: {
+        action: "Continue",
+        title: "Continue this transfer?",
+        next: {
+          send: "The engine sends it from {chain}.",
+          check: "The engine checks the transaction on {chain} again.",
+          deliver: "The engine finishes delivering it to {chain}.",
+          finish: "The money is on {chain}: the engine finishes the transfer.",
+        },
+        done: "Transfer continues",
+      },
       resolve: {
         action: "Resolve",
         title: "Settle this transfer",

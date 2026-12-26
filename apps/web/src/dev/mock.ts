@@ -3,6 +3,7 @@
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host;
  * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off;
+ * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
  * errors: the same failures on several buys and chains)
  */
@@ -217,6 +218,16 @@ if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = fal
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
+// The owner's own transfer, stopped for them: it can be continued from the panel.
+if (flags.has("manual-stuck"))
+  Object.assign(db.bridges.find((b) => b.id === "br_manual") ?? {}, {
+    state: "RECOVERY_REQUIRED",
+    resumeState: "BRIDGE_PENDING",
+    receivedAmount: null,
+    destTxs: [],
+    destTxHash: null,
+    error: "No attestation from Circle by the deadline; the burn is mined, so the money is in transit",
+  });
 
 // ---------- Live stream ----------
 
@@ -660,6 +671,14 @@ route("POST", "/crosschain/bridges/:id/cancel", ({ params }) => {
   const op = find(db.bridges, params.id, "Bridge operation");
   if (op.state !== "PLANNED" && op.state !== "APPROVED") throw new MockHttpError(409, "bad_state", `The operation is ${op.state}: it can't be cancelled`);
   Object.assign(op, { state: "FAILED", error: "Cancelled by the owner; nothing was sent", note: null, updatedAt: new Date().toISOString() });
+  return op;
+});
+// BridgeEngine.resume: only an operation that asked for recovery, back into the step it stopped at.
+route("POST", "/crosschain/bridges/:id/resume", ({ params }) => {
+  const op = find(db.bridges, params.id, "Bridge operation");
+  if (op.state !== "RECOVERY_REQUIRED" || !op.resumeState)
+    throw new MockHttpError(409, "bad_state", "Only an operation that asked for recovery can be resumed");
+  Object.assign(op, { state: op.resumeState, resumeState: null, error: null, note: "Resumed by owner", updatedAt: new Date().toISOString() });
   return op;
 });
 route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
