@@ -231,6 +231,20 @@ describe("--wait", () => {
     expect(r.code).toBe(0);
     expect(r.err).toContain("Weekly mix: mBTC done");
   });
+  it("follows a run whose answer names its buys and not their batch, as the engine's does", async () => {
+    const e = liveEngine({
+      [`POST /api/strategies/${STRATEGY}/run-now`]: () => {
+        e.batch("b1", [buy(bought), buy({ ...bought, id: "x2", assetOut: ETH })]);
+        return { body: { executions: 2 } };
+      },
+      "GET /api/executions": () => ({ body: { items: [buy(bought), buy({ ...bought, id: "x2", assetOut: ETH })], total: 2 } }),
+    });
+    const r = await run(["run-strategy-now", "--strategy-id", STRATEGY, "--yes", "--wait", "--json"], e);
+    expect(JSON.parse(r.out).executionIds).toEqual(["x1", "x2"]);
+    expect(JSON.parse(r.out).outcome).toMatchObject({ operations: [{ id: "b1", state: "done", bought: 2 }] });
+    expect(r.code).toBe(0);
+  });
+
   it("a buy that failed is exit code 1, and the answer is still there", async () => {
     const e: Engine = liveEngine(start(() => e, { status: "failed", error: "No route" }));
     const r = await run(["run-strategy-now", "--strategy-id", STRATEGY, "--yes", "--wait", "--pick", "outcome.operations.state,executions"], e);
