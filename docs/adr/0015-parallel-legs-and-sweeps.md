@@ -1,6 +1,6 @@
 # ADR 0015: Legs of a Solana batch run in parallel; bought tokens leave in one transaction
 
-- Status: accepted for the branch; the owner confirms it with the merge and by turning the two settings on
+- Status: accepted; merged to main. Both settings are off until the owner turns them on
 - Date: 2026-12-22
 - Scope: `apps/server/src/engine/{wallet-work,executor}.ts`, `apps/server/src/chains/solana/{driver,swap-guard}.ts`
 - Builds options 2 and 4 of `docs/design/buy-speed.md`. No database migration. The money rules in AGENTS.md stay as they are

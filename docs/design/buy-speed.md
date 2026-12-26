@@ -210,8 +210,6 @@ same of a wide basket (2026-12-25): from 20 tokens on Solana without a key, one 
 3. Option 4 only if 1 and 2 leave batches slow, limited to 2 legs paid in a token, behind a setting that is off by default.
 4. Option 3: no.
 
-Questions for the owner are in `docs/tasks/QUESTIONS.md` (2026-12-18, buy speed).
-
 ## Parallel buys and shared forwards (built 2026-12-22, ADR 0015)
 
 `DIVERSIFY_PARALLEL_LEGS` and `DIVERSIFY_SWEEP`. From the deposit's credit to the last token delivered, on a simulated clock

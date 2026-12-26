@@ -1,6 +1,8 @@
 # Buying on other chains: what the owner sees
 
-Status: design, nothing built. Base: `main` at `cbd740b`. Seen on the mock panel at 360, 768 and 1280 px, light and dark, English
+Status: built and merged (`feat/lanes-ux`): the create and second-chain choice, send amounts per chain, "Where it went", theme chips
+and metal groups in the asset finder, the Cross-chain text and the engine's "off means no split" (ADR 0011). The text below is the
+design as written: its problems and screens describe the panel before it, so check the code for a detail. Base: `main` at `cbd740b`. Seen on the mock panel at 360, 768 and 1280 px, light and dark, English
 and Ukrainian. Binding rules: `AGENTS.md` ("Money", "Asset placement"), `docs/CHAIN_LANES.md`, `docs/design/cross-chain-ux.md`.
 
 **Owner's decisions.** Existing strategies stay exactly as they are. New strategies and baskets nearly always cover one or two
