@@ -1,10 +1,10 @@
 /**
  * Settings › Notifications: the reports are counted from the saved choices (both Settings pages show the same number), every
- * report the engine knows sits in exactly one group, and "set up" is told apart from "delivered".
+ * report the engine knows is listed exactly once, and "set up" is told apart from "delivered".
  */
 import { TelegramNotifications, type TelegramStatus } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { bareUsername, countReports, deliveryOf, handle, isSummaryTime, REPORT_GROUPS } from "../src/features/settings/notifications-model.ts";
+import { bareUsername, countReports, deliveryOf, handle, isSummaryTime, recipientOf, REPORTS } from "../src/features/settings/notifications-model.ts";
 
 const ALL_ON = { deposits: true, batches: true, confirmations: true, failures: true, lowGas: true, dailySummary: true, dailySummaryAtUtc: "08:00" };
 
@@ -15,6 +15,7 @@ function status(over: Partial<TelegramStatus>): TelegramStatus {
     ownerUsername: "owner",
     status: "active",
     boundUserId: "100200300",
+    boundUsername: "owner",
     bindExpiresAt: null,
     lastError: null,
     notifications: ALL_ON,
@@ -22,9 +23,9 @@ function status(over: Partial<TelegramStatus>): TelegramStatus {
   };
 }
 
-describe("report groups", () => {
-  it("hold every switch of the API once, and nothing else", () => {
-    const keys = REPORT_GROUPS.flatMap((g) => g.events.map((e) => e.key)).sort();
+describe("the list of reports", () => {
+  it("holds every switch of the API once, and nothing else", () => {
+    const keys = REPORTS.map((r) => r.key).sort();
     const api = Object.keys(TelegramNotifications.shape)
       .filter((k) => k !== "dailySummaryAtUtc")
       .sort();
@@ -50,6 +51,15 @@ describe("delivery", () => {
     expect(deliveryOf(status({ status: "waiting_for_start", boundUserId: null }))).toBe("notBound");
     expect(deliveryOf(status({ status: "error", lastError: "401" }))).toBe("failing");
     expect(deliveryOf(status({ status: "off", configured: false }))).toBe("off");
+  });
+});
+
+describe("who gets the reports", () => {
+  const t = ((key: string, vars?: { id: string }) => `${key}:${vars?.id}`) as Parameters<typeof recipientOf>[1];
+  it("is the account Telegram named, else its id, and never the one that may bind next", () => {
+    expect(recipientOf(status({ ownerUsername: "next_owner" }), t)).toBe("@owner");
+    expect(recipientOf(status({ ownerUsername: "next_owner", boundUsername: null }), t)).toBe("settings.telegram.recipientValue:100200300");
+    expect(recipientOf(status({ boundUserId: null, boundUsername: null }), t)).toBeNull();
   });
 });
 

@@ -1994,6 +1994,8 @@ export const TelegramStatus = z.object({
    */
   status: z.enum(["off", "waiting_for_start", "active", "error"]),
   boundUserId: z.string().nullable(),
+  /** The bound account's username as Telegram last gave it: for showing only, the id is what is checked. null: none, or not seen yet. */
+  boundUsername: z.string().nullable(),
   /** When the pending bind code expires; null when none is pending. The code itself is never in a GET. */
   bindExpiresAt: Iso.nullable(),
   lastError: z.string().nullable(),

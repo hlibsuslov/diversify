@@ -3043,7 +3043,10 @@ function mockBind() {
   );
   db.telegram = { ...db.telegram, bindExpiresAt: expiresAt };
   clearTimeout(telegramTimer);
-  telegramTimer = setTimeout(() => (db.telegram = { ...db.telegram, status: "active", boundUserId: "100200300", bindExpiresAt: null }), 7000);
+  telegramTimer = setTimeout(
+    () => (db.telegram = { ...db.telegram, status: "active", boundUserId: "100200300", boundUsername: db.telegram.ownerUsername, bindExpiresAt: null }),
+    7000,
+  );
   return { ...db.telegram, bind: { code, url: `https://t.me/${db.telegram.botUsername}?start=${code}`, expiresAt } };
 }
 route("PUT", "/integrations/telegram", ({ body }) => {
@@ -3055,6 +3058,7 @@ route("PUT", "/integrations/telegram", ({ body }) => {
     ownerUsername: String(body.ownerUsername).replace(/^@/, ""),
     status: "waiting_for_start",
     boundUserId: null,
+    boundUsername: null,
     lastError: null,
     notifications: { ...db.telegram.notifications, ...body.notifications },
   };

@@ -9,6 +9,13 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed (Telegram settings)
+
+- Settings › Notifications: the bot and the account it writes to are two rows, each with its own "Change", in place of seven rows of buttons. Moving the
+  reports to another account is one step: its username, the master password, its link. The reports are one list. On a phone the page is about half as long.
+- The account that gets the reports is shown by its username, not only by its id: `boundUsername` in the Telegram status of the API. An account bound
+  before this version shows its id until it next writes to the bot or presses a button there.
+
 ### Changed (basket editor)
 
 - The basket window shows the weights first: one line per token (asset, chain, cost of one buy, weight), and the basket's total, chains, typical batch and

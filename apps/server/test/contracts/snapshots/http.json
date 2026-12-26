@@ -2511,6 +2511,12 @@
       "null"
      ]
     },
+    "boundUsername": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "configured": {
      "type": "boolean"
     },
@@ -2579,6 +2585,7 @@
     "ownerUsername",
     "status",
     "boundUserId",
+    "boundUsername",
     "bindExpiresAt",
     "lastError",
     "notifications"
@@ -33096,6 +33103,12 @@
       "null"
      ]
     },
+    "boundUsername": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "configured": {
      "type": "boolean"
     },
@@ -33164,6 +33177,7 @@
     "ownerUsername",
     "status",
     "boundUserId",
+    "boundUsername",
     "bindExpiresAt",
     "lastError",
     "notifications",
