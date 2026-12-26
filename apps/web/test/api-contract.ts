@@ -6,6 +6,8 @@
  */
 import {
   ActivityFeedPage,
+  HistoryNames,
+  HistorySettings,
   ActivityTrace,
   AddressBookCreate,
   AddressBookEntry,
@@ -407,6 +409,15 @@ export const ROUTES: Record<string, RouteContract> = {
       { path: "/settings/cross-chain", body: { enabled: false } },
     ],
   },
+  "PATCH /settings/history": {
+    declared: "Settings",
+    schema: Settings,
+    input: HistorySettings,
+    samples: () => [
+      { path: "/settings/history", body: { onRemove: "erase" } },
+      { path: "/settings/history", body: { onRemove: "keep" } },
+    ],
+  },
   "PATCH /settings/reclaim-rent": {
     declared: "Settings",
     schema: Settings,
@@ -566,7 +577,11 @@ export const ROUTES: Record<string, RouteContract> = {
     input: WalletUpdate,
     samples: (s) => [{ path: `/wallets/${keyWallet(s).id}`, body: { label: "Renamed", enabled: false } }],
   },
-  "DELETE /wallets/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/wallets/${keyWallet(s).id}` }] },
+  "DELETE /wallets/:id": {
+    declared: "Ok",
+    schema: Ok,
+    samples: (s) => [{ path: `/wallets/${pick(s.wallets, "wallet no strategy uses", (w) => w.use?.strategies.length === 0).id}` }],
+  },
   "GET /wallets/:id/balances": {
     declared: "z.array(Balance)",
     schema: z.array(Balance),
@@ -807,7 +822,11 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: Strategy,
     samples: (s) => s.strategies.map((st) => ({ path: `/strategies/${st.id}`, body: { enabled: !st.enabled } })),
   },
-  "DELETE /strategies/:id": { declared: "Ok", schema: Ok, samples: (s) => [{ path: `/strategies/${pick(s.strategies, "strategy").id}` }] },
+  "DELETE /strategies/:id": {
+    declared: "Ok",
+    schema: Ok,
+    samples: (s) => [{ path: `/strategies/${pick(s.strategies, "archived strategy", (x) => x.lifecycle === "archived").id}` }],
+  },
   "GET /primary-wallets": { declared: "PrimaryWallets", schema: PrimaryWallets, samples: () => [{ path: "/primary-wallets" }] },
   "GET /market": { declared: "MarketStatus", schema: MarketStatus, samples: () => [{ path: "/market" }] },
   "POST /strategies/pricing-policy": {
@@ -992,6 +1011,7 @@ export const ROUTES: Record<string, RouteContract> = {
   },
 
   // ---------- activity, deposits, executions (routes-activity.ts, routes-trading.ts) ----------
+  "GET /activity/names": { declared: "HistoryNames", schema: HistoryNames, samples: () => [{ path: "/activity/names" }] },
   "GET /activity/feed": {
     declared: "ActivityFeedPage",
     schema: ActivityFeedPage,

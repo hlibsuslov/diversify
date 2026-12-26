@@ -1732,6 +1732,11 @@ export const ReclaimRentSettings = z.object({ enabled: z.boolean() });
 export type ReclaimRentSettings = z.infer<typeof ReclaimRentSettings>;
 export const DEFAULT_RECLAIM_RENT: ReclaimRentSettings = { enabled: false };
 
+/** What becomes of the purchases of a wallet, strategy or basket the owner removes: kept in the statistics, or erased for good (ADR 0029). */
+export const HistorySettings = z.object({ onRemove: z.enum(["keep", "erase"]) });
+export type HistorySettings = z.infer<typeof HistorySettings>;
+export const DEFAULT_HISTORY: HistorySettings = { onRemove: "keep" };
+
 export const Settings = z.object({
   tradingMode: z.enum(["paper", "live"]),
   /** Server env DIVERSIFY_ALLOW_LIVE=true. Without it live mode cannot be enabled. */
@@ -1786,6 +1791,8 @@ export const Settings = z.object({
    * Off by default. Changed only through PATCH /api/settings/reclaim-rent (owner session): it makes the engine sign live transactions.
    */
   reclaimRent: ReclaimRentSettings.default(DEFAULT_RECLAIM_RENT),
+  /** Changed only through PATCH /api/settings/history (owner session). */
+  history: HistorySettings.default(DEFAULT_HISTORY),
   /** The owner's own explorers, contract checkers, AI assistant and RPC nodes. Changed only through PATCH /api/settings/sources (owner session). */
   sources: Sources,
 });
@@ -1801,6 +1808,7 @@ export const SettingsPatch = Settings.omit({
   keySends: true,
   keyBuys: true,
   reclaimRent: true,
+  history: true,
 })
   .extend({ gasReserve: z.record(z.string(), GasReserve), defaultPricingPolicy: PricingPolicy })
   .partial();
@@ -1833,6 +1841,8 @@ export type Overview = z.infer<typeof Overview>;
 export const StrategyPerformance = z.object({
   strategyId: Id,
   name: z.string(),
+  /** Deleted by the owner: only what it bought is left of it (ADR 0029). */
+  removed: z.boolean().optional(),
   chain: ChainKey,
   /** Real or test trades: this strategy's results count one of them, never both. Absent on a server older than it. */
   mode: z.enum(["live", "paper"]).optional(),

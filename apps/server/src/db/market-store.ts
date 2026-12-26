@@ -68,8 +68,9 @@ export class MarketStore {
         "SELECT DISTINCT NULL AS chain, asset_out AS address FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND asset_out IS NOT NULL",
       ),
       baskets: of(
-        `SELECT NULL AS chain, json_extract(j.value, '$.token') AS address FROM baskets, json_each(json_extract(baskets.config, '$.items')) j
-         UNION SELECT NULL, a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a`,
+        `SELECT NULL AS chain, json_extract(j.value, '$.token') AS address FROM baskets, json_each(json_extract(baskets.config, '$.items')) j WHERE baskets.removed_at IS NULL
+         UNION SELECT NULL, a.value FROM baskets, json_each(json_extract(baskets.config, '$.items')) j, json_each(COALESCE(json_extract(j.value, '$.alternatives'), '[]')) a
+           WHERE baskets.removed_at IS NULL`,
       ),
       followed: of("SELECT chain, address FROM watchlist UNION SELECT chain, address FROM tokens WHERE favorite = 1"),
     };

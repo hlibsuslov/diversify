@@ -1,5 +1,5 @@
 {
- "version": 32,
+ "version": 33,
  "schema": [
   {
    "type": "index",
@@ -234,7 +234,7 @@
   {
    "type": "index",
    "name": "wallets_hd",
-   "sql": "CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL"
+   "sql": "CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL AND removed_at IS NULL"
   },
   {
    "type": "table",
@@ -254,7 +254,7 @@
   {
    "type": "table",
    "name": "baskets",
-   "sql": "CREATE TABLE baskets ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )"
+   "sql": "CREATE TABLE baskets ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , removed_at TEXT)"
   },
   {
    "type": "table",
@@ -285,6 +285,11 @@
    "type": "table",
    "name": "deposits",
    "sql": "CREATE TABLE deposits ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, tx_hash TEXT NOT NULL, log_index INTEGER NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, from_address TEXT, block_number TEXT NOT NULL, block_time INTEGER, status TEXT NOT NULL, note TEXT, usd_value REAL, simulated INTEGER NOT NULL DEFAULT 0, detected_at TEXT NOT NULL, UNIQUE (chain, wallet_id, tx_hash, log_index) )"
+  },
+  {
+   "type": "table",
+   "name": "erased_deposits",
+   "sql": "CREATE TABLE erased_deposits ( wallet_id TEXT NOT NULL, tx_hash TEXT NOT NULL, PRIMARY KEY (wallet_id, tx_hash) ) WITHOUT ROWID"
   },
   {
    "type": "table",
@@ -359,7 +364,7 @@
   {
    "type": "table",
    "name": "strategies",
-   "sql": "CREATE TABLE strategies ( id TEXT PRIMARY KEY, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, chain TEXT NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , lifecycle TEXT NOT NULL DEFAULT 'open' CHECK (lifecycle IN ('open', 'closing', 'archived')), close_plan TEXT, closed_at TEXT, lane_transfers INTEGER NOT NULL DEFAULT 1)"
+   "sql": "CREATE TABLE strategies ( id TEXT PRIMARY KEY, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, chain TEXT NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , lifecycle TEXT NOT NULL DEFAULT 'open' CHECK (lifecycle IN ('open', 'closing', 'archived')), close_plan TEXT, closed_at TEXT, lane_transfers INTEGER NOT NULL DEFAULT 1, removed_at TEXT)"
   },
   {
    "type": "table",
@@ -384,7 +389,7 @@
   {
    "type": "table",
    "name": "wallets",
-   "sql": "CREATE TABLE wallets ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, address TEXT NOT NULL, label TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('deposit','vault')), secret BLOB, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, key_source TEXT NOT NULL DEFAULT 'standalone', derivation_path TEXT, hd_index INTEGER, vault TEXT, UNIQUE (chain, address) )"
+   "sql": "CREATE TABLE wallets ( id TEXT PRIMARY KEY, chain TEXT NOT NULL, address TEXT NOT NULL, label TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('deposit','vault')), secret BLOB, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, key_source TEXT NOT NULL DEFAULT 'standalone', derivation_path TEXT, hd_index INTEGER, vault TEXT, removed_at TEXT, UNIQUE (chain, address) )"
   },
   {
    "type": "table",

@@ -14,7 +14,7 @@ import { isValidSolanaAddress } from "../chains/solana/keys.ts";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
-import { assertNotLookalike, HttpError, isOwner } from "./request.ts";
+import { assertNotLookalike, HttpError, isOwner, requireOwner } from "./request.ts";
 import { assertInAddressBook } from "./routes-book.ts";
 import { basketTokens, type OverAllocation, overAllocations } from "../engine/planner.ts";
 import { inAddressBook } from "../engine/address-book.ts";
@@ -35,8 +35,18 @@ export function strategyOr404(app: App, id: string): StrategyRow {
 
 export const namesOf = (strategies: StrategyRow[]) => strategies.map(({ id, name }) => ({ id, name }));
 
+/** The strategies a basket is still for. An archived one buys nothing more; one that is closing may still settle buys by its baskets. */
 export const usedBy = (app: App, basketId: string) =>
-  app.store.listStrategies().filter((s) => (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)));
+  app.store
+    .listStrategies()
+    .filter(
+      (s) => s.lifecycle !== "archived" && (s.allocation.mode === "basket" ? s.allocation.basketId === basketId : s.allocation.basketIds.includes(basketId)),
+    );
+
+/** Removing something may erase its history for good, when the owner chose that (ADR 0029): never by an API key. */
+export function assertMayErase(app: App, req: FastifyRequest, hasHistory: boolean): void {
+  if (hasHistory && app.store.getSettings().history.onRemove === "erase") requireOwner(req, "removing something erases its history (Settings)");
+}
 
 /** The baskets an allocation can buy from, sorted so two allocations over the same baskets compare equal. */
 export const basketIdsOf = (a: StrategyInput["allocation"]): string[] => [...(a.mode === "basket" ? [a.basketId] : a.basketIds)].sort();

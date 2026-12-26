@@ -12,6 +12,7 @@ import { CrossChainCard } from "./cross-chain-card";
 import { GasCard } from "./gas-card";
 import { LimitsCard } from "./limits-card";
 import { PricingPolicyCard } from "./pricing-policy-card";
+import { HistoryCard } from "./history-card";
 import { ReclaimRentCard } from "./reclaim-rent-card";
 import type { SettingsPageId } from "./settings-map";
 import { SettingsGroup, SettingsPage, SettingsRow, SettingsSection } from "./settings-section";
@@ -36,7 +37,7 @@ function SettingsDataPage({ page, children }: { page: SettingsPageId; children: 
   );
 }
 
-/** Mode & limits: paper or live and the emergency stop, the global spending limits, the gas reserves, the reclaim of Solana account deposits. Each group saves alone. */
+/** Mode & limits: paper or live and the emergency stop, the global spending limits, the gas reserves, the reclaim of Solana account deposits, the history of what is deleted. Each group saves alone. */
 export function TradingSection() {
   return (
     <SettingsDataPage page="trading">
@@ -47,6 +48,7 @@ export function TradingSection() {
           <LimitsCard key={JSON.stringify([s.globalMaxTradeUsd, s.globalDailyCapUsd])} settings={s} />
           <GasCard key={JSON.stringify([s.gasReserve, s.gasTopUp])} settings={s} />
           <ReclaimRentCard settings={s} />
+          <HistoryCard settings={s} />
         </>
       )}
     </SettingsDataPage>

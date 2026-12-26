@@ -9,12 +9,14 @@ import { openLeases } from "../db/lease-store.ts";
 import { leaseFacts } from "../engine/wallet-pool.ts";
 import { releaseStrandedReservations, movesOffOnNewChain, switchLaneTransfers, strategyChains } from "../engine/lanes.ts";
 import { isClosed } from "../engine/lifecycle.ts";
+import { removeStrategy } from "../engine/removal.ts";
 import { creationByKey, keyTransaction, walletsFor } from "./key-reach.ts";
 import { registerLifecycleRoutes } from "./routes-lifecycle.ts";
 import { registerReplanRoutes, replanAfterChange } from "./routes-replan.ts";
 import { registerPricingRoutes, releaseStaleHolds } from "./routes-pricing.ts";
 import { configFingerprint, configVersion } from "../engine/replan.ts";
 import {
+  assertMayErase,
   strategyOr404,
   basketIdsOf,
   chainFor,
@@ -181,7 +183,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     const now = basketIdsOf(s.allocation);
     if (was.join() !== now.join()) {
       const returned = returnRemovedLegs(app.store, app.bus, s).length;
-      const names = (ids: string[]) => ids.map((id) => app.store.getBasket(id)?.name ?? "deleted basket").join(", ");
+      const names = (ids: string[]) => ids.map((id) => app.store.basketRecord(id)?.name ?? "deleted basket").join(", ");
       app.bus.log(
         "info",
         "strategies",
@@ -253,16 +255,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
   r.delete("/api/strategies/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
     const s = strategyOr404(app, req.params.id);
-    // Deleting would take its credits, batches and runs with it (ON DELETE CASCADE): a strategy money went through is closed instead.
-    if (app.store.strategyHasHistory(s.id)) {
-      throw new HttpError(
-        409,
-        "has_history",
-        "Money has moved through this strategy; deleting it would erase its financial history",
-        "Close it (close_strategy): its pot is released or transferred, its history kept, and it is archived.",
-      );
-    }
-    app.store.deleteStrategy(s.id);
+    assertMayErase(app, req, app.store.strategyHasHistory(s.id));
+    const { erased } = removeStrategy(app.store, s);
+    if (erased !== null) app.bus.log("warn", "strategies", `Strategy '${s.name}' deleted${erased ? "; its history was erased" : ""}`);
     return { ok: true as const };
   });
 

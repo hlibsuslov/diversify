@@ -596,7 +596,7 @@ describe("the history of basket edits", () => {
     expect(app.store.listEvents({ type: "baskets", limit: 10 }).filter((e) => /changed/.test(e.message))).toHaveLength(0);
   });
 
-  it("belongs to the strategies that use the basket, across a rotation, and goes when the basket is deleted", async () => {
+  it("belongs to the strategies that use the basket, across a rotation, and stays when the basket is deleted", async () => {
     const w = await setupWallet();
     const a = await newBasket([{ token: mBTC, weightBps: 10_000 }], "A");
     const b = await newBasket([{ token: mETH, weightBps: 10_000 }], "B");
@@ -622,7 +622,7 @@ describe("the history of basket edits", () => {
     expect((await changes(rotation.body.id)).map((c) => c.basketName)).toEqual(["B", "A"]);
     expect(app.store.basketChanges([spare], "mock", 10)).toHaveLength(1);
     expect((await call("DELETE", `/api/baskets/${spare}`)).status).toBe(200);
-    expect(app.store.basketChanges([spare], "mock", 10)).toEqual([]);
+    expect(app.store.basketChanges([spare], "mock", 10)).toHaveLength(1);
   });
 });
 

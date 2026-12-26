@@ -43,6 +43,7 @@ import type { App } from "../app.ts";
 import type { ChainDriver } from "../chains/types.ts";
 import { publicExecution, publicWallet, type DepositRow, type ExecutionRow, type WalletRow } from "../db/store.ts";
 import { DEFAULT_FEE_LEVEL, nativeFeeReserve } from "../engine/executor.ts";
+import { removeWallet } from "../engine/removal.ts";
 import { settleUnspent } from "../engine/settlement.ts";
 import { walletUse } from "../engine/wallet-pool.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
@@ -125,20 +126,14 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 
   r.delete("/api/wallets/:id", { schema: { params: IdParam, response: { 200: Ok } } }, async (req) => {
     requireAdmin(req);
+    requireOwner(req, "removing a wallet");
     const w = wallet(req.params.id);
-    const busy = app.store.executionsByStatus(["signed", "submitted"]).some((e) => e.walletId === w.id);
-    if (busy) throw new HttpError(409, "in_flight", "Wallet has transactions in flight; wait for them to settle");
-    // A wallet of a strategy's lane holds money owed to that lane: removing it would take the credits with it.
-    if (app.store.isLaneWallet(w.id))
-      throw new HttpError(
-        409,
-        "lane_wallet",
-        "This wallet is a chain of a strategy with a basket on several chains: its money and history are on it",
-        "Disable the wallet instead.",
-        { strategies: app.store.strategiesOnWallet(w.id).map(({ id, name }) => ({ id, name })) },
-      );
-    app.store.deleteWallet(w.id);
-    app.bus.log("warn", "wallets", `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}`);
+    const { erased } = removeWallet(app.store, w);
+    app.bus.log(
+      "warn",
+      "wallets",
+      `Wallet '${w.label}' removed (${w.address})${w.hasKey ? " — its encrypted key was deleted" : ""}${erased ? "; its history was erased" : ""}`,
+    );
     return { ok: true as const };
   });
 

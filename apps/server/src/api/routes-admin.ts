@@ -12,6 +12,7 @@ import {
   ReclaimRentSettings,
   EventEntry,
   EventQuery,
+  HistorySettings,
   KeySendChange,
   KillSwitchChange,
   LIVE_CONFIRM_PHRASE,
@@ -229,8 +230,8 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       vault: vaultStatus(app),
       chains: app.chains.status(),
       counts: {
-        wallets: one("SELECT COUNT(*) FROM wallets"),
-        strategies: one("SELECT COUNT(*) FROM strategies"),
+        wallets: one("SELECT COUNT(*) FROM wallets WHERE removed_at IS NULL"),
+        strategies: one("SELECT COUNT(*) FROM strategies WHERE removed_at IS NULL"),
         activeStrategies: one("SELECT COUNT(*) FROM strategies WHERE enabled = 1"),
         deposits24h: one("SELECT COUNT(*) FROM deposits WHERE detected_at >= ? AND (note IS NULL OR note NOT LIKE 'lane:%')", since),
         executions24h: one("SELECT COUNT(*) FROM executions WHERE created_at >= ?", since),
@@ -355,6 +356,21 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     if (req.body.enabled === before.enabled) return settingsView(app, req.principal);
     app.store.updateSettings({ reclaimRent: { enabled: req.body.enabled } });
     app.bus.log("warn", "settings.audit", `Automatic return of Solana token-account rent ${req.body.enabled ? "ON" : "off"}`, {
+      by: req.principal?.address ?? "local",
+      ip: req.ip,
+      before,
+      after: req.body,
+    });
+    return settingsView(app, req.principal);
+  });
+
+  // What becomes of the purchases of what is removed (ADR 0029): "erase" can't be undone. Owner only, never an API key.
+  r.patch("/api/settings/history", { schema: { body: HistorySettings, response: { 200: Settings } } }, async (req) => {
+    requireOwner(req);
+    const before = app.store.getSettings().history;
+    if (req.body.onRemove === before.onRemove) return settingsView(app, req.principal);
+    app.store.updateSettings({ history: { onRemove: req.body.onRemove } });
+    app.bus.log("warn", "settings.audit", `Removing a wallet, strategy or basket now ${req.body.onRemove === "erase" ? "ERASES" : "keeps"} its history`, {
       by: req.principal?.address ?? "local",
       ip: req.ip,
       before,

@@ -2252,6 +2252,7 @@ export function buildSettings(): Settings {
     keySends: { dailyUsd: 500 },
     keyBuys: { dailyUsd: 500 },
     reclaimRent: { enabled: false },
+    history: { onRemove: "keep" },
     venues: {
       jupiterOrder: { enabled: false, minAdvantageBps: 50 },
       uniswapApi: { enabled: false, minAdvantageBps: 50 },

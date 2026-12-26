@@ -246,7 +246,7 @@ function finishIfSettled(store: Store, id: string): StrategyLifecycle {
   if (!s || s.lifecycle !== "closing") return s ? lifecycleOf(store, s) : "archived";
   const plan = ClosePotAction.safeParse(store.closePlanOf(id));
   movePot(store, s, plan.success ? plan.data : { action: "release" });
-  if (legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length || openLaneOps(store, id) || openWithdrawals(store, id)) return "settlement_pending";
+  if (unsettledOf(store, id)) return "settlement_pending";
   store.setStrategyLifecycle(id, "archived");
   return "archived";
 }
@@ -271,6 +271,10 @@ export function finishClosing(store: Store): string[] {
   }
   return archived;
 }
+
+/** Whether a buy, delivery, withdrawal or lane transfer of the strategy has not ended. */
+export const unsettledOf = (store: Store, id: string): boolean =>
+  legs(store, id, [...UNSETTLED, ...CANCELLABLE], false).length > 0 || openLaneOps(store, id) > 0 || openWithdrawals(store, id) > 0;
 
 /** Archives a strategy that is off and holds nothing: no pot, nothing in flight. */
 export function archiveStrategy(store: Store, s: StrategyRow): void {

@@ -13,6 +13,7 @@ import { SectionAction } from "@/features/strategies/strategies-section";
 import { PrimaryAction } from "@/components/common/primary-action";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets, useDeleteBasket } from "@/hooks/use-baskets";
+import { useErasesHistory } from "@/hooks/use-settings";
 import { useStrategies } from "@/hooks/use-strategies";
 import { draftIds, useDraftScope } from "@/hooks/use-form-draft";
 import { chainName, ORDERED_CHAIN_KEYS } from "@/lib/chains";
@@ -36,6 +37,8 @@ export default function BasketsPage() {
   const [chain, setChain] = useState<ChainKey | undefined>();
   const [target, setTarget] = useState<BasketTarget | null>(null);
   const [deleting, setDeleting] = useState<Basket | null>(null);
+  const erases = useErasesHistory();
+  const users = (strategies.data ?? []).filter((x) => deleting && usesBasket(x, deleting.id));
   const [params, setParams] = useSearchParams();
   const scope = useDraftScope();
   const [drafts, setDrafts] = useState<ReadonlySet<string>>(() => new Set());
@@ -160,8 +163,11 @@ export default function BasketsPage() {
         onOpenChange={(o) => !o && setDeleting(null)}
         title={t("baskets.page.deleteTitle", { name: deleting?.name ?? "" })}
         description={
-          (strategies.data ?? []).some((x) => deleting && usesBasket(x, deleting.id)) ? t("baskets.page.deleteUsed") : t("baskets.page.deleteUnused")
+          users.length > 0
+            ? t("baskets.page.deleteUsed", { names: users.map((x) => x.name).join(", ") })
+            : t(erases ? "baskets.page.deleteErases" : "baskets.page.deleteUnused")
         }
+        disabled={users.length > 0}
         confirmLabel={t("baskets.page.deleteConfirm")}
         variant="destructive"
         pending={remove.isPending}

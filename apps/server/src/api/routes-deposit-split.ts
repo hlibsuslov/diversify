@@ -71,12 +71,12 @@ export function registerDepositSplitRoute(r: ZodApi, app: App): void {
   r.get("/api/deposits/:id/split", { schema: { params: IdParam, response: { 200: DepositSplit } } }, async (req) => {
     const d = app.store.getDeposit(req.params.id);
     if (!d) throw new HttpError(404, "not_found", "Deposit not found");
-    const wallet = app.store.getWallet(d.walletId);
+    const wallet = app.store.walletRecord(d.walletId);
     const credits = app.store.depositCredits(d.id);
     const trail = moneyTrail(app.store, [d.id]);
     const usd = await app.scheduler.depositUsd(d);
     const out: DepositSplit["strategies"] = [];
-    for (const s of wallet ? app.store.strategiesOnWallet(wallet.id) : []) {
+    for (const s of wallet ? app.store.strategiesOnWallet(wallet.id, { records: true }) : []) {
       const own = credits.filter((c) => c.strategyId === s.id);
       const share = usd === null ? null : Math.round(((usd * s.percentBps) / 10_000) * 100) / 100;
       if (own.length === 0) {

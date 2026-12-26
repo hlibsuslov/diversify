@@ -142,6 +142,19 @@
    "read": true
   },
   {
+   "route": "GET /api/activity/names",
+   "response": {
+    "200": "GET /api/activity/names 200"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
+  },
+  {
    "route": "GET /api/activity/trace/:id",
    "params": "DELETE /api/address-book/:id params",
    "response": {
@@ -1109,6 +1122,15 @@
   {
    "route": "PATCH /api/settings/cross-chain",
    "body": "PATCH /api/settings/cross-chain body",
+   "response": {
+    "200": "GET /api/settings 200"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
+   "route": "PATCH /api/settings/history",
+   "body": "PATCH /api/settings/history body",
    "response": {
     "200": "GET /api/settings 200"
    },
@@ -4398,6 +4420,74 @@
    ],
    "type": "object"
   },
+  "GET /api/activity/names 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "strategies": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "id": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "name"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "wallets": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "id": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "label",
+       "chain",
+       "address"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "wallets",
+    "strategies"
+   ],
+   "type": "object"
+  },
   "GET /api/activity/trace/:id 200": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
@@ -6527,6 +6617,9 @@
          "number",
          "null"
         ]
+       },
+       "removed": {
+        "type": "boolean"
        },
        "strategyId": {
         "minLength": 1,
@@ -14344,6 +14437,9 @@
        },
        "name": {
         "type": "string"
+       },
+       "removed": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -17495,6 +17591,25 @@
       }
      ]
     },
+    "history": {
+     "additionalProperties": false,
+     "default": {
+      "onRemove": "keep"
+     },
+     "properties": {
+      "onRemove": {
+       "enum": [
+        "keep",
+        "erase"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "onRemove"
+     ],
+     "type": "object"
+    },
     "keyBuys": {
      "additionalProperties": false,
      "default": {
@@ -17827,6 +17942,7 @@
     "keySends",
     "keyBuys",
     "reclaimRent",
+    "history",
     "sources"
    ],
    "type": "object"
@@ -27042,6 +27158,22 @@
      "type": "number"
     }
    },
+   "type": "object"
+  },
+  "PATCH /api/settings/history body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "onRemove": {
+     "enum": [
+      "keep",
+      "erase"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "onRemove"
+   ],
    "type": "object"
   },
   "PATCH /api/settings/key-buys body": {

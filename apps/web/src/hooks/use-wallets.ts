@@ -15,7 +15,7 @@ import {
 } from "@diversify/shared";
 import type { ExecutionKind, Page, RevealedKey } from "@/lib/types";
 import { api } from "@/lib/api";
-import { qk } from "@/lib/query-keys";
+import { qk, refreshAfterRemoval } from "@/lib/query-keys";
 
 export function useWallets() {
   return useQuery({ queryKey: qk.wallets, queryFn: () => api.get<Wallet[]>("/wallets") });
@@ -80,7 +80,7 @@ export function useDeleteWallet() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/wallets/${id}`),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: qk.wallets }), qc.invalidateQueries({ queryKey: qk.strategies })]),
+    onSuccess: () => refreshAfterRemoval(qc),
   });
 }
 

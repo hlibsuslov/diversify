@@ -93,20 +93,27 @@ function isRecipient(store: Store, w: WalletRow): boolean {
   return sends.some((e) => here(e.to_address) && (e.open === 1 || isUnproven(store, e.id))) || moves.some((m) => here(m.recipient));
 }
 
-/** Whether something on the wallet, or on its way to it, has not ended: strategies' money, a trade, transfer or move, a held deposit. */
+/** What on the wallet has not ended: strategies' money waiting to be spent ("pot"), or a trade, transfer, move or held deposit ("work"). */
+export function openOn(store: Store, walletId: string): "pot" | "work" | null {
+  const any = (sql: string) => store.db.prepare(sql).get(walletId) !== undefined;
+  if (any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1")) return "pot";
+  return any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
+    any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
+    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`) ||
+    unresolvedWithdrawals(store, walletId).length > 0 ||
+    unsettledBuys(store, walletId).length > 0
+    ? "work"
+    : null;
+}
+
+/** Whether something on the wallet, or on its way to it, has not ended or was never explained: whose money it is gets settled first. */
 export function isBusy(store: Store, w: WalletRow): boolean {
-  const any = (sql: string) => store.db.prepare(sql).get(w.id) !== undefined;
   // +kind: by status, the few that failed; by kind SQLite would read every transfer ever made.
   const ended = store.db
     .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND +kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
     .all(w.id) as { id: string }[];
   return (
-    any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1") ||
-    any(`SELECT 1 FROM executions WHERE wallet_id = ? AND status IN ${OPEN_EXECUTION} LIMIT 1`) ||
-    any("SELECT 1 FROM deposits WHERE wallet_id = ? AND status = 'pending' LIMIT 1") ||
-    any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`) ||
-    unresolvedWithdrawals(store, w.id).length > 0 ||
-    unsettledBuys(store, w.id).length > 0 ||
+    openOn(store, w.id) !== null ||
     ended.some((e) => isUnproven(store, e.id)) ||
     // Money or blocks of the wallet that no record explains: whose it is gets settled before someone else has the address.
     scanGaps(store).some((g) => g.walletId === w.id) ||
@@ -126,7 +133,7 @@ const offered = (store: Store, chain: ChainKey, { mayTake }: LeaseFacts): Wallet
 
 /** What a wallet is to the strategies, as the panel shows it. */
 export function walletUse(store: Store, w: WalletRow): WalletUse {
-  const named = (id: string) => ({ id, name: store.getStrategy(id)?.name ?? "" });
+  const named = (id: string) => ({ id, name: store.strategyRecord(id)?.name ?? "" });
   const leases = leasesOf(store.db, w.id);
   const open = leases.filter((l) => l.releasedAt === null);
   const now = new Set(open.map((l) => l.strategyId));
@@ -146,6 +153,7 @@ export function walletUse(store: Store, w: WalletRow): WalletUse {
     strategies: open.map((l) => named(l.strategyId)),
     before: [...before]
       .map(([id, until]) => ({ ...named(id), until }))
+      .filter((b) => b.name !== "") // its history was erased
       .sort((a, b) => b.until.localeCompare(a.until))
       .slice(0, 5),
   };
@@ -188,7 +196,8 @@ export function deriveNext(app: App, chain: ChainKey, id: string, prefer?: numbe
       "Unlock the vault, then save again.",
     );
   const used = usedHdIndexes(app.store.db, chain);
-  const here = new Set(app.store.listWallets().flatMap((w) => (w.chain === chain ? [w.address] : [])));
+  // An address that was removed counts too: it comes back only by its own key.
+  const here = new Set(app.store.walletRecords().flatMap((w) => (w.chain === chain ? [w.address] : [])));
   if (prefer !== undefined && prefer >= FIRST_INDEX && !used.has(prefer)) {
     const k = deriveAt(app, chain, id, prefer);
     if (!here.has(k.address)) return k;

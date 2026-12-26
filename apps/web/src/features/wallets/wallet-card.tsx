@@ -22,19 +22,17 @@ import { CHAINS, formatUnits, type Balance, type Strategy, type Wallet } from "@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
 import { ChainBadge } from "@/components/common/chain-badge";
-import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Notice } from "@/components/common/notice";
 import { TokenIcon } from "@/components/common/token-icon";
-import { useDeleteWallet, usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
+import { usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
 import { formatDate, formatUsd, timeAgo } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { DeleteWalletDialog } from "./delete-wallet-dialog";
 import { RenameWalletDialog } from "./rename-wallet-dialog";
 import { WalletDetails } from "./wallet-details";
 import { walletCardId, walletRole, type WalletRole } from "./wallet-role";
@@ -233,13 +231,11 @@ export function WalletCard({
 }: WalletCardProps) {
   const t = useT();
   const update = useUpdateWallet();
-  const remove = useDeleteWallet();
   const primary = usePrimaryWallets();
   const setPrimary = useSetPrimaryWallet();
   const [deleting, setDeleting] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [details, setDetails] = useState(false);
-  const [ack, setAck] = useState(false);
   const isPrimary = primary.data?.primary.some((p) => p.chain === wallet.chain && p.walletId === wallet.id) ?? false;
   const role = walletRole({ wallet, strategies: [...strategies, ...lanes], archived, isPrimary });
   const roleMeta = ROLE[role];
@@ -406,32 +402,7 @@ export function WalletCard({
         <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
       </CardContent>
       <RenameWalletDialog wallet={wallet} open={renaming} onOpenChange={setRenaming} />
-      <ConfirmDialog
-        open={deleting}
-        onOpenChange={(o) => {
-          setDeleting(o);
-          if (!o) setAck(false);
-        }}
-        title={t("wallets.card.deleteTitle", { label: wallet.label })}
-        description={wallet.hasKey ? t("wallets.card.deleteWithKey") : t("wallets.card.deleteWatch")}
-        confirmLabel={t("wallets.card.deleteConfirm")}
-        variant="destructive"
-        disabled={wallet.hasKey && !ack}
-        pending={remove.isPending}
-        onConfirm={async () => {
-          await remove.mutateAsync(wallet.id);
-          toast.success(t("wallets.card.deleted", { label: wallet.label }));
-        }}
-      >
-        {wallet.hasKey && (
-          <Field orientation="horizontal">
-            <Checkbox id={`ack-${wallet.id}`} checked={ack} onCheckedChange={(v) => setAck(v === true)} />
-            <FieldLabel htmlFor={`ack-${wallet.id}`} className="font-normal">
-              {t("wallets.card.ack")}
-            </FieldLabel>
-          </Field>
-        )}
-      </ConfirmDialog>
+      <DeleteWalletDialog wallet={wallet} users={[...strategies, ...lanes]} open={deleting} onOpenChange={setDeleting} />
     </Card>
   );
 }

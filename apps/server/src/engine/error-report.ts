@@ -158,8 +158,8 @@ export function errorReport(app: App, q: ErrorReportQuery, now = Date.now()): Er
       });
   }
 
-  const strategies = new Map(store.listStrategies().map((s) => [s.id, s]));
-  const baskets = store.listBaskets();
+  const strategies = new Map(store.strategyRecords().map((s) => [s.id, s]));
+  const baskets = store.basketRecords();
   const paid = store.db
     .prepare(
       `SELECT strategy_id, chain, MAX(fee_usd) AS fee FROM executions

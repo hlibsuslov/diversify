@@ -215,9 +215,9 @@ export function portfolio(app: Pick<App, "store" | "prices">, opts: Scope & { gr
     mode,
     buys: counted.buys,
     strategies: app.store
-      .listStrategies()
+      .strategyRecords()
       .filter((s) => used.has(s.id))
-      .map((s) => ({ id: s.id, name: s.name, archived: s.lifecycle === "archived" })),
+      .map((s) => ({ id: s.id, name: s.name, archived: s.lifecycle === "archived", ...(s.removedAt ? { removed: true } : {}) })),
     ...buildPortfolio(input, { strategyId: opts.strategyId }, opts.groupBy ? { groupBy: opts.groupBy, days: opts.days ?? null } : null),
   };
 }

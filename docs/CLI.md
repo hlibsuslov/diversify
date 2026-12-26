@@ -29,7 +29,7 @@ diversify: your engine from the terminal
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands [words]                 all 174 commands, or those about something
+  diversify commands [words]                 all 175 commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
@@ -765,7 +765,7 @@ Update a strategy. Change a strategy's configuration. It asks for consent. For p
 
 ### delete-strategy
 
-Delete a strategy. Delete a strategy no money ever went through (a draft). It asks for consent.
+Delete a strategy. Delete a strategy. It asks for consent.
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
 
@@ -1171,6 +1171,12 @@ Moving money between networks: switch and limits. Moving money between networks.
 Reclaim Solana account deposits automatically: on or off. Let the engine close the wallets' empty Solana token accounts by itself; their rent returns to the same wallet. It asks nothing, or asks for consent, because it moves money or lets it move.
 
 - `--enabled` (required): On or off.
+
+### set-history-on-remove
+
+History of what you remove: keep or erase. Whether the purchases of a wallet, strategy or basket stay in the statistics when you remove it (keep, the default) or are erased for good. It asks nothing, or asks for consent.
+
+- `--on-remove <keep|erase>` (required)
 
 ### create-bridge
 

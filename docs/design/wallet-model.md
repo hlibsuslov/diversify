@@ -21,12 +21,13 @@ setup, Wallets grouped by strategy, Unassigned with Attach and Sweep) and chain 
 - **Lanes.** A strategy whose basket spans chains has a row per chain in `strategy_lanes`, the primary included. EVM lanes reuse
   the primary's account (one address on Ethereum and BNB Smart Chain); a Solana lane takes the same index when its address is free,
   else the next. A lane wallet belongs to its strategy alone: another strategy is refused on it (409 `lane_wallet_taken`), it can't
-  be deleted, and a strategy with lanes or with history can't move to another wallet (409 `wallet_locked`).
+  be removed until that strategy is archived, and a strategy with lanes or with history can't move to another wallet (409 `wallet_locked`).
 - **Deposits.** The monitor records every deposit on every wallet. `planDeposit` credits the enabled strategies of that wallet (a
   lane wallet: USDT and USDC only). A wallet with no enabled strategy keeps the money, recorded, uninvested; on a closed strategy's
   wallet a warning says so (`deposit.closed_wallet`). A strategy turned on later picks up deposits made since it was created.
-- **Deleting a strategy** money went through is refused (409 `has_history`); it is closed instead, with a pot action (release,
+- **Deleting a strategy** money went through is refused (409 `not_closed`) until it is closed, with a pot action (release,
   transfer, return to primary, send, convert, final investment). Bought tokens stay on the wallet.
+- **Removing** an archived strategy, or a wallet only such strategies used, hides it everywhere and keeps its history (ADR 0029).
 - **Wallets page** (`features/wallets/wallet-groups.ts`): by strategy, then Unassigned (a key, no strategy), watch-only, vaults.
   Empty index-0 wallets are hidden behind a switch. Unassigned cards offer Attach (moves a strategy without history to this
   address) and Sweep (send all to a strategy wallet or a saved address).
