@@ -41,6 +41,40 @@ test("a wallet or basket in use can't be deleted, and the dialog says by which s
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
 });
 
+test("the primary wallet can't be deleted, nor one a strategy sends to; the dialog says what to do first", async ({ page }) => {
+  await page.goto("/wallets");
+  const label = "Spare address";
+  const pick = async (item: string) => {
+    await page.getByRole("button", { name: t("wallets.card.actions", { label }) }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  const dialog = page.getByRole("alertdialog", { name: t("wallets.card.deleteTitle", { label }) });
+  const refuses = async (why: string) => {
+    await pick(t("strategies.card.delete"));
+    await expect(dialog.getByText(why)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: t("wallets.card.deleteConfirm") })).toBeDisabled();
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+    await dialog.getByRole("button", { name: t("common.cancel") }).click();
+  };
+  await pick(t("wallets.card.setPrimary"));
+  await expect(page.getByRole("main").getByText(t("wallets.card.primary"), { exact: true }).first()).toBeVisible();
+  await refuses(t("wallets.card.deletePrimary", { chain: "Ethereum" }));
+
+  // A strategy's destination, changed behind the page's back; the page reads it with the next change it makes itself.
+  await page.evaluate(async () => {
+    const all = await (await fetch("/api/strategies")).json();
+    const s = all.find((x: { name: string }) => x.name === "Solana majors at $20");
+    const destination = { mode: "forward", address: "0x3e7B52a9C1f40d86E5b2a7C93D0f18e6A4b9c5D2", delivery: "forward" };
+    await fetch(`/api/strategies/${s.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination }) });
+  });
+  await goTo(page, "strategies");
+  const running = page.getByRole("switch", { name: /Solana majors at \$20/ });
+  await running.click();
+  await expect(running).not.toBeChecked();
+  await goTo(page, "wallets");
+  await refuses(t("wallets.card.deleteReceives", { names: "Solana majors at $20" }));
+});
+
 test("history is erased only after the owner turned keeping it off, and the dialog says so", async ({ page }) => {
   await page.goto("/settings/trading");
   const keep = page.getByRole("switch", { name: t("settings.history.label") });

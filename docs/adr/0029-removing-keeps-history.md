@@ -23,10 +23,18 @@
 2. **What refuses.**
    - A wallet: a strategy that is not archived has it, as its own wallet or a lane's; money on it is in a strategy's pot; or
      something on it has not ended (a trade in any state before its last, a held deposit, a withdrawal, a move between chains as
-     either end, a swap given up without proof). Its key is then erased, as before, so nothing may still need a signature.
+     either end), or ended without proof: a swap, withdrawal, transfer or buy by hand that was given up and may still land. Its key is
+     then erased, as before, so nothing may still need a signature.
+   - A wallet that money is still sent to: a strategy that is not archived sends what it buys there, it is its chain's primary wallet,
+     or a transfer to it has not landed (or was given up without proof). What arrives after the key is erased can be moved by nobody.
+     This holds for a wallet whose key is here. A watched address has no key to erase: it is as reachable by its owner without the
+     wallet, and the address book, by which anything is sent there, keeps it. Only what the wallet itself takes part in refuses then.
    - A strategy: money went through it and it is not archived yet, or one of its trades or transfers is not settled. A draft leaves
      nothing and is deleted for real.
    - A basket: a strategy that is not archived uses it. One that is closing still counts: its last buys settle by it.
+   Everything that queues on a wallet reads the chain first, and the wallet can be removed meanwhile. So the row itself is refused in the
+   same write (`Store.assertNotRemoved`: trades, withdrawals, sends, conversions, moves between chains, retries), and so is an approved
+   transfer whose destination was removed.
    Blocks the scan left out do not refuse: the wallet's notes about them go with it, since nobody looks at that address any more.
 3. **An address added again is the same wallet.** By key, by address or from a backup, the row comes back under its former id, with its
    history, its former strategies and the new key sealed under that id. An account of the recovery phrase is still never given out twice.
@@ -34,9 +42,16 @@
    removes anything with a history. The dialog says which of the two will happen.
 5. **Erasing weakens no limit and forgets no deposit.**
    - It is refused for 24 hours after the last trade, funding or transfer: the caps, the keys' limits and the bridge total count that day.
-   - Every erased deposit leaves its wallet and transaction in `erased_deposits`: read again by a scan, it is credited to nobody.
-   - A row without a name stays, with its leases: which strategies ever had a wallet is what bounds an API key.
+   - Every erased deposit leaves its wallet and transaction in `erased_deposits`: read again by a scan, it is credited to nobody. So does
+     what our own buys, deliveries and lane transfers paid into a wallet of ours. The record that says it is no deposit is erased, and a
+     scan more than a day behind, with `maxDepositAgeSec` above a day, would credit it to another strategy on that wallet.
+   - A row without a name stays, with its leases: which strategies ever had a wallet is what bounds an API key. A key keeps the ids of
+     deleted strategies through an edit, which can't show them; naming one in a request is still refused.
    - A deposit two strategies shared, and a move whose other wallet still has its history, stay until the last of the two is erased.
+   - The books of what stays keep adding up. A move whose arrival is erased notes that it had been credited
+     (`bridge_ops.arrival_erased`), written only when it had been: one that was paid and never credited is still a mismatch. The other pairs
+     (a pot transferred to another strategy, a shared deposit, a withdrawal from two pots, a conversion) need no note: each side is counted
+     from its own rows.
 
 ## Options considered
 

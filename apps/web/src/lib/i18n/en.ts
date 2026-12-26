@@ -2640,6 +2640,8 @@ export const en = {
         "The key is removed from this server. Funds stay on-chain; you can reach them again only with a backup of the key, or with your recovery phrase for a phrase wallet.",
       deleteWatch: "diversify stops watching this address. Funds are not affected.",
       deleteUsed: "Used by {names}. Close the strategy first.",
+      deleteReceives: "Purchases are sent here by {names}. Choose another destination there first.",
+      deletePrimary: "This is your primary wallet on {chain}. Choose another primary wallet first.",
       deleteConfirm: "Delete wallet",
       deleted: 'Wallet "{label}" deleted',
       ack: "I have a backup (recovery phrase or key) or the wallet is empty.",

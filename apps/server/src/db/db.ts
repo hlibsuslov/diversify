@@ -646,6 +646,7 @@ const MIGRATIONS: string[] = [
   // v33 (ADR 0029): a removed wallet, strategy or basket keeps its row, out of everything that works with it, for the history that names
   // it. A name left empty: its history was erased too. An address removed under one recovery phrase never blocks an account of another.
   // erased_deposits: deposits whose history was erased, by wallet and transaction: found again, they are not credited again.
+  // bridge_ops.arrival_erased: what the transfer paid was credited, on a wallet whose history was erased since (engine/reconcile.ts).
   `
   ALTER TABLE wallets ADD COLUMN removed_at TEXT;
   ALTER TABLE strategies ADD COLUMN removed_at TEXT;
@@ -657,6 +658,7 @@ const MIGRATIONS: string[] = [
     tx_hash TEXT NOT NULL,
     PRIMARY KEY (wallet_id, tx_hash)
   ) WITHOUT ROWID;
+  ALTER TABLE bridge_ops ADD COLUMN arrival_erased INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 

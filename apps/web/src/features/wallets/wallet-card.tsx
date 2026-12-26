@@ -402,7 +402,7 @@ export function WalletCard({
         <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
       </CardContent>
       <RenameWalletDialog wallet={wallet} open={renaming} onOpenChange={setRenaming} />
-      <DeleteWalletDialog wallet={wallet} users={[...strategies, ...lanes]} open={deleting} onOpenChange={setDeleting} />
+      <DeleteWalletDialog wallet={wallet} users={[...strategies, ...lanes]} isPrimary={isPrimary} open={deleting} onOpenChange={setDeleting} />
     </Card>
   );
 }

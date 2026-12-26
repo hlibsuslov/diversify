@@ -248,6 +248,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         "This buy was deferred and its money is back in the strategy's pot; it will be bought again from there. Retrying it would spend the money twice",
       );
     }
+    if (to === "pending") app.store.assertNotRemoved(e.walletId);
     // Conditional on the status read above, so it can't overwrite a move the engine made in between. A cancelled batch buy gives its
     // money back to the pot in the same transaction (nothing was signed: only unsigned states can be cancelled).
     const next = app.store.transaction(() => {

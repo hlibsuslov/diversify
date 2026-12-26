@@ -507,6 +507,29 @@ export const REFUSALS: ServerTextTable = [
     "На гаманці ще не завершено купівлю, переказ або депозит",
     "A trade, a transfer or a deposit on this wallet has not ended yet",
   ],
+  [
+    "A trade or transfer of this wallet was given up without proof that it never landed",
+    "Купівлю або переказ із цього гаманця припинено, але не доведено, що транзакція не пройшла",
+    "A trade or transfer from this wallet was given up, and nothing proves that it never went through",
+  ],
+  [
+    "Retry it in Activity: the chain is asked again. One listed in Books can be settled there.",
+    "Повторіть її в «Активності»: мережу запитають ще раз. Якщо вона є в «Обліку», її можна закрити там.",
+  ],
+  [
+    "These strategies send what they buy to this wallet: {names:list}",
+    "На цей гаманець надсилають куплене стратегії: {names}",
+    "These strategies send what they buy here: {names}",
+  ],
+  ["Give them another destination first.", "Спершу виберіть у них іншу адресу."],
+  [
+    "This is your primary wallet on {chain}: closed strategies' money goes back to it",
+    "Це ваш основний гаманець у мережі {chain}: на нього повертаються гроші закритих стратегій",
+  ],
+  ["Choose another primary wallet first.", "Спершу виберіть інший основний гаманець."],
+  ["A transfer to this wallet has not landed yet", "Переказ на цей гаманець ще не надійшов"],
+  ["Wait until it lands. If it failed, retry it in Activity.", "Зачекайте, доки він надійде. Якщо він не вдався, повторіть його в «Активності»."],
+  ["This wallet was removed; nothing was queued", "Цей гаманець видалено, тож нічого не поставлено в чергу", "This wallet was removed, so nothing was queued"],
   ["See what waits in Activity, then try again.", "Подивіться в «Активності», що ще триває, і спробуйте пізніше."],
   ["A trade or transfer of this strategy has not been settled yet", "Купівлю або переказ цієї стратегії ще не завершено"],
   [
