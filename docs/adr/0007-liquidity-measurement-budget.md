@@ -80,11 +80,14 @@ The panel showed "Measuring…" for hours and the profiles didn't appear. These 
      slowest pace. *Full*: the ladder, each size shown as it is answered.
    - It never quotes while a buy is due, and Jupiter's pacer puts it after what a buy asks and before background work (RPC priority 2). It
      spends the budget of point 2 as a look does, up to 60% of the day, but may run up to 10 minutes ahead of the pace: a person waits for it,
-     and the background behind it waits the longer. When it can't start within 2 minutes it ends and says why.
-   - Everyone who asks about a token shares its check, an answer less than 5 minutes old is given again, and at most 20 checks wait.
+     and what others only look at waits the longer. Baskets and tokens about to be bought keep a pace of their own, which checks don't spend: no
+     number of clicks holds them up, and checks give way to them. When it can't start within 2 minutes it ends and says why.
+   - Everyone who asks about a token shares its check, an answer less than 5 minutes old is given again, and at most 20 checks wait. The owner's go
+     first: API keys hold at most 10 of the places and may run 5 minutes ahead, not 10.
    - A quick check is stored beside the measurement (`quick`), and only the availability shown in lists reads it. Placement, the ADR 0004 cap,
      the liquidity profile and this queue read the measured sizes alone. An assessment of named sizes (`get_tradability`) is merged into the
-     measurement as in point 3; it used to replace it. A check the venue didn't answer changes nothing.
+     measurement as in point 3; it used to replace it. A check the venue didn't answer changes nothing,
+     and of two that measured the same size at once the later answer stands.
 
 ## What does not change
 
