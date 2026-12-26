@@ -25,7 +25,7 @@ describe("the client's package", () => {
     expect([...files.keys()]).toEqual(["package/package.json", "package/diversify.mjs", "package/LICENSE"]);
     const pkg = JSON.parse(files.get("package/package.json")!) as Record<string, unknown>;
     expect(pkg).toEqual({
-      name: "diversify",
+      name: "Diversify-CLI",
       version: expect.stringMatching(/^\d+\.\d+\.\d+/),
       license: "MIT",
       type: "module",
@@ -51,5 +51,5 @@ describe("the client's package", () => {
     expect(run("guide", "--skill")).toContain("name: diversify");
     expect(run("version").trim()).toBe(JSON.parse(files.get("package/package.json")!).version);
     expect(run("completion", "bash")).toContain("diversify");
-  });
+  }, 30_000); // Four programs started one after another, slow on a busy machine.
 });

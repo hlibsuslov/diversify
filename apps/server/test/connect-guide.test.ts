@@ -43,6 +43,13 @@ describe("an AI client on another computer, over SSH", () => {
     expect(words(remote.join(" "))).toEqual(["/opt/my node/node", "/srv/diversify/cli.ts", "connect", "--profile", "codex", "--timeout", "10m"]);
   });
 
+  it("says how to hold that computer's SSH key to this one connection", () => {
+    expect(lines.restrict).toEqual({
+      file: "~/.ssh/authorized_keys",
+      text: 'command="docker exec -i diversify node apps/mcp/src/cli.ts mcp serve --profile claude-code-laptop",restrict',
+    });
+  });
+
   it("takes only a destination ssh can't read as an option", () => {
     for (const good of ["me@server", "box", "me@100.64.0.1"]) expect(validDestination(good)).toBe(true);
     for (const bad of ["", "me@", "-oProxyCommand=x", "a b", "a;b", "$(id)"]) {
@@ -59,8 +66,18 @@ describe("the other ways", () => {
       install: { file: null, text: `npm install -g ${url}/cli/diversify.tgz` },
       ask: { file: null, text: `diversify agent setup codex --url ${url} --profile codex-laptop` },
       add: null,
+      restrict: null,
     });
     expect(terminalLines({ via: "https", url }, docker).login.text).toBe(`diversify login --url ${url}`);
+  });
+
+  it("takes no address but an https one without a path", () => {
+    for (const url of ["http://nas.lan", "https://box/x;id", "https://a@box", "https://box/", "ftp://box", ""]) {
+      expect(() => connectLines("codex", { via: "https", url }, "codex", docker)).toThrow();
+      expect(() => terminalLines({ via: "https", url }, docker)).toThrow();
+    }
+    for (const url of ["https://box.ts.net", "https://box.ts.net:8443", "https://[fd7a::1]"])
+      expect(connectLines("codex", { via: "https", url }, "codex", docker).ask.text).toContain(url);
   });
 
   it("on the server itself is the same without ssh", () => {

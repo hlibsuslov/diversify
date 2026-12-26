@@ -40,6 +40,10 @@ For the others the panel gives the text and the name of the file it goes into.
 
 The key stays on the server; the laptop never has it.
 
+> **An AI that may run commands on your laptop can use your SSH key too**, and with it the whole server, whatever access you chose here. If that is more than
+> you want to give, take [way B](#b-another-computer-by-your-https-address): there the laptop holds nothing but its own diversify key. On a computer that isn't yours, use an SSH key made
+> for this alone and put the line from the panel before it in the server's `~/.ssh/authorized_keys`: that key then starts this connection and nothing else.
+
 ## B. Another computer, by your https address
 
 For those whose panel opens at a private https address, for example through [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve). The laptop needs
@@ -51,9 +55,10 @@ diversify agent setup claude-code --url https://box.tailnet.ts.net --profile cla
 ```
 
 The second line shows a code. Approve it in the panel, then try it as above. The laptop has the whole `diversify` command now: `diversify portfolio`.
+To update it, run the first line again (`npm update -g` can't: the package is on your server, not on npm).
 
-To have such an address: `tailscale serve --bg 8787` on the server, then in `.env` `DIVERSIFY_ALLOWED_HOSTS=box.tailnet.ts.net` and
-`DIVERSIFY_COOKIE_SECURE=true`, and `docker compose up -d`. A restart locks the vault: enter the master password again. Keep the address private. The engine
+To have such an address: `tailscale serve --bg 8787` on the server, then in `.env` add the name to `DIVERSIFY_ALLOWED_HOSTS` (several are
+separated by commas: keep those that are there) and set `DIVERSIFY_COOKIE_SECURE=true`, and `docker compose up -d`. A restart locks the vault: enter the master password again. Keep the address private. The engine
 holds your wallets' keys and doesn't belong on the open internet; plain `http` would show your key to the network.
 
 ## C. The ChatGPT or Claude app
@@ -77,7 +82,7 @@ You choose at the approval, and can change or revoke it any time.
 | `admin` | also change baskets and strategies, and buy, within a daily limit |
 | `full` | also send and convert free money to your own wallets and address book, within a daily limit |
 
-**Even `full` can't** turn on real trading, move money between chains, add a recipient, make a key or open the vault. That stays yours.
+**Even a `full` key can't** turn on real trading, move money between chains, add a recipient, make a key or open the vault. That stays yours.
 
 ## If it doesn't work
 

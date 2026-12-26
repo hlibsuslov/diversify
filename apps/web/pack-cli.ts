@@ -61,7 +61,9 @@ function tarFile(name: string, text: string, mode: number): Buffer {
 export async function packCli(): Promise<Buffer> {
   const { code, licenses } = await bundle();
   const { version, license } = JSON.parse(read("../../package.json")) as { version: string; license: string };
-  const pkg = { name: "diversify", version, license, type: "module", bin: { diversify: BUNDLE }, engines: { node: ">=24" } };
+  // npm forgets that a global package came from an address: `npm update -g` would take whatever the public registry has under its name. Nobody
+  // can put this one there: a new package may have no capital letters (docs.npmjs.com, package.json, read 2026-12-27).
+  const pkg = { name: "Diversify-CLI", version, license, type: "module", bin: { diversify: BUNDLE }, engines: { node: ">=24" } };
   const files: [string, string, number][] = [
     ["package.json", `${JSON.stringify(pkg, null, 2)}\n`, 0o644],
     [BUNDLE, code, 0o755],

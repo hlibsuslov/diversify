@@ -31,6 +31,9 @@ Hosted apps had a second section and their preparation was only in a document. N
 
 ## Consequences
 
+- **Over SSH the access chosen for the AI binds its diversify key, not the computer.** An AI with a shell there can use the owner's SSH key for anything on the
+  server. The guide says so, offers https instead, and gives the `authorized_keys` line that holds a separate SSH key to this one connection.
+- The package's name has capital letters, which npm refuses in new packages. Otherwise `npm update -g` would replace it with a stranger's of the same name.
 - SSH asks for a key-based sign-in and the right to run `docker` on the server. Over https the other computer needs Node.
 - `ssh` gets plain words without quotes, so the same line works in cmd, PowerShell and a POSIX shell.
 - Not decided: publishing to npm, and one-click links into the clients.
