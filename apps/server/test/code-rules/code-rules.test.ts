@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { globSync, readFileSync, type GlobOptionsWithoutFileTypes } from "node:fs";
+import { join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import exceptions from "./exceptions.json" with { type: "json" };
 
@@ -16,7 +16,13 @@ const MAX_LINES = 120;
 const MAX_COMPONENT_LINES = 250;
 
 const source = (path: string): string => readFileSync(join(ROOT, path), "utf8");
-const serverFiles = globSync(`${SERVER}**/*.ts`, { cwd: ROOT }).sort();
+/** Windows answers with backslashes; the exceptions are written with slashes. */
+const slashed = (path: string): string => path.replaceAll("\\", "/");
+const files = (pattern: string | string[], options: Omit<GlobOptionsWithoutFileTypes, "cwd"> = {}): string[] =>
+  globSync(pattern, { ...options, cwd: ROOT })
+    .map(slashed)
+    .sort();
+const serverFiles = files(`${SERVER}**/*.ts`);
 
 interface Measured {
   path: string;
@@ -34,6 +40,7 @@ function over(rule: Rule, number: RegExp, limit: (path: string, name: string) =>
   const out = execFileSync(process.execPath, [biome, ...args], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   const { diagnostics } = JSON.parse(out) as { diagnostics: { message: string; location: { path: string; start: { line: number } } }[] };
   const found = diagnostics
+    .map((d) => ({ ...d, location: { ...d.location, path: slashed(d.location.path) } }))
     .filter((d) => /^(apps|packages)\/[^/]+\/src\//.test(d.location.path))
     .sort((a, b) => a.location.path.localeCompare(b.location.path) || a.location.start.line - b.location.start.line)
     .map((d) => {
@@ -55,7 +62,7 @@ function over(rule: Rule, number: RegExp, limit: (path: string, name: string) =>
 
 /** The modules a file imports, types and `import()` included, as paths under apps/server/src. */
 const importsOf = (path: string): string[] =>
-  [...source(path).matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)].map((m) => join(path, "..", m[1]!).slice(SERVER.length));
+  [...source(path).matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)].map((m) => posix.join(path, "..", m[1]!).slice(SERVER.length));
 
 describe("the layers of the server", () => {
   const BELOW: Record<string, string[]> = {
@@ -117,7 +124,7 @@ describe("functions", () => {
 
   it("are measured, not excused", () => {
     const RULES = /biome-ignore(?:-\w+)? lint(?:\/(?:complexity|suspicious|nursery))?(?:\/(?:noExcessive\w+|noImportCycles|noFloatingPromises))?\s*:/;
-    const excused = globSync(["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"], { cwd: ROOT }).filter((path) => RULES.test(source(path)));
+    const excused = files(["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"]).filter((path) => RULES.test(source(path)));
     expect(excused).toEqual([]);
   });
 });
@@ -128,7 +135,7 @@ describe("chain facts", () => {
     const COMPARED = /[!=]==\s*"(?:ethereum|bsc)"/;
     const LISTED = /\[[^\]]*"(?:ethereum|bsc|solana)"[^\]]*"(?:ethereum|bsc|solana)"[^\]]*\]/;
     const lines: Record<string, number> = {};
-    for (const path of globSync(["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"], { cwd: ROOT, exclude: ["apps/web/src/dev/**"] }).sort()) {
+    for (const path of files(["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"], { exclude: ["apps/web/src/dev/**"] })) {
       const count = source(path)
         .replace(/^\s*(?:\/?\*|\/\/).*$/gm, "")
         .split("\n")

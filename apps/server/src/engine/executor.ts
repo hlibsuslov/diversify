@@ -1824,7 +1824,7 @@ export class Executor {
     const coin = CHAINS[e.chain].nativeSymbol;
     const asked = owedBy(e);
     const reserve = BigInt(this.store.getSettings().gasReserve[e.chain] ?? CHAINS[e.chain].defaultGasReserve);
-    const claimed = coinClaimedByOthers(this.store, wallet.id);
+    const claimed = coinClaimedByOthers(this.store, e);
     const room = balance - (claimed > reserve ? claimed : reserve);
     const amount = asked < room ? asked : room;
     const strategy = e.strategyId ? this.store.getStrategy(e.strategyId) : null;

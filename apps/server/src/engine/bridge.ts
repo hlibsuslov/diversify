@@ -100,6 +100,7 @@ const ERROR_CAP_MS = 5 * 60_000;
 const ATTEMPTS_BEFORE_RECOVERY = 12;
 const RECEIVE_FAILURES_BEFORE_RECOVERY = 3;
 const MAX_EXPIRED_SIGNINGS = 3;
+const isSpent = (t: BridgeTxRecord): boolean => t.state === "failed" || t.state === "expired";
 
 export class BridgeError extends Error {
   readonly code: string;
@@ -463,6 +464,7 @@ export class BridgeEngine {
         attempts: 0,
         nextCheckAt: 0,
         deadlineAt: new Date(this.now() + PHASE_DEADLINE_MS).toISOString(),
+        destTxs: op.destTxs.map((t) => (isSpent(t) ? { ...t, beforeResume: true as const } : t)),
       },
       op,
     );
@@ -903,7 +905,7 @@ export class BridgeEngine {
     }
     const blocked = this.signingBlocker();
     if (blocked) return this.wait(op2, `Waiting: ${blocked}`, 30_000);
-    const spent = op2.destTxs.filter((t) => t.state === "failed" || t.state === "expired").length;
+    const spent = op2.destTxs.filter((t) => isSpent(t) && !t.beforeResume).length;
     if (spent >= RECEIVE_FAILURES_BEFORE_RECOVERY) {
       return this.recover(op2, "BRIDGE_PENDING", `The mint transaction failed ${spent} times; the attestation stays valid, look at the destination chain`);
     }

@@ -10829,6 +10829,22 @@
     },
     "enabled": {
      "type": "boolean"
+    },
+    "laneUsage": {
+     "additionalProperties": false,
+     "properties": {
+      "inTransitUsd": {
+       "type": "number"
+      },
+      "todayUsd": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "inTransitUsd",
+      "todayUsd"
+     ],
+     "type": "object"
     }
    },
    "required": [
@@ -17525,17 +17541,13 @@
       "dexscreener": {
        "type": "boolean"
       },
-      "jupiterTokens": {
-       "type": "boolean"
-      },
       "tokenLists": {
        "type": "boolean"
       }
      },
      "required": [
       "dexscreener",
-      "tokenLists",
-      "jupiterTokens"
+      "tokenLists"
      ],
      "type": "object"
     },
@@ -26922,17 +26934,13 @@
       "dexscreener": {
        "type": "boolean"
       },
-      "jupiterTokens": {
-       "type": "boolean"
-      },
       "tokenLists": {
        "type": "boolean"
       }
      },
      "required": [
       "dexscreener",
-      "tokenLists",
-      "jupiterTokens"
+      "tokenLists"
      ],
      "type": "object"
     },

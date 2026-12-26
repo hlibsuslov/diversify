@@ -1,26 +1,15 @@
-import { useState } from "react";
-import { ChevronDownIcon } from "lucide-react";
 import type { ChainKey, Placement, PlacementOption, PlacementRequest } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainComparison } from "@/components/common/chain-comparison";
 import { compareRequest, costWithPct, optionWho, sameToken, stateText } from "@/components/common/chain-comparison-model";
 import { RetryLine } from "@/components/common/states";
 import { useDebounced } from "@/hooks/use-debounced";
-import { useOnScreen } from "@/hooks/use-on-screen";
 import { usePlacement } from "@/hooks/use-tokens";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT, type Translate } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 type Line = { tone: "muted" | "warning"; text: string };
-/** A row's place on screen, watched once for everything the row asks. */
-interface Seen {
-  anchor: (element: HTMLElement | null) => void;
-  onScreen: boolean;
-}
-
 /** Why the engine wouldn't choose this token now, for one it doesn't recommend: the rule it fails, or what isn't known yet. */
 export function notRecommendedText(o: PlacementOption, t: Translate): string {
   const why = o.state === "unmeasured" && o.why && o.why.code !== "not_measured" && o.why.code !== "outdated" ? o.why.code : null;
@@ -75,53 +64,9 @@ export function useRowPlacement({ chain, token, buyUsd, deposit }: Omit<PlacedTo
   return usePlacement(ask && token.length >= 20 ? compareRequest({ chain, address: token }, buy, deposit) : null);
 }
 
-/** The engine's reason for a token's chain, in one line that opens the comparison. `markOnly`: said only for one it doesn't recommend. */
-export function PlacementReason({ markOnly = false, seen, ...placed }: PlacedToken & { markOnly?: boolean; seen?: Seen }) {
-  const t = useT();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const own = useOnScreen(seen ? null : anchor);
-  const placement = useRowPlacement(placed, seen ? seen.onScreen : own);
-  if (placed.token.length < 20) return null;
-  const mine = placement.data?.options.find((o) => sameToken(o, { chain: placed.chain, address: placed.token }));
-  const line = markOnly && mine?.eligible === true ? null : placementLine(placement.data, placed.chain, placed.token, t);
-  return <CompareChains {...placed} line={line} anchor={seen?.anchor ?? setAnchor} />;
-}
-
-function CompareChains({ line, anchor, ...placed }: PlacedToken & { line: Line | null; anchor: (element: HTMLElement | null) => void }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          ref={anchor}
-          type="button"
-          variant="ghost"
-          size="xs"
-          className={cn(
-            "h-auto min-h-6 max-w-full gap-1 px-1 text-left text-xs font-normal whitespace-normal",
-            line?.tone === "warning" ? "text-warning hover:text-warning" : "text-muted-foreground",
-          )}
-        >
-          {line?.text ?? t("compare.open")}
-          <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        collisionPadding={8}
-        aria-label={t("compare.open")}
-        className="max-h-(--radix-popover-content-available-height) w-[37rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-3"
-      >
-        <Comparison {...placed} onDone={() => setOpen(false)} />
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 /**
  * Every chain and issuer of a row's asset, a line each, with "Use" on the ones that may take this one's place. Mounted with the
- * row's details (or the popover): nothing is asked before it opens. `onDone` runs after "Use".
+ * row's details: nothing is asked before it opens. `onDone` runs after "Use".
  */
 export function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone?: () => void }) {
   const t = useT();

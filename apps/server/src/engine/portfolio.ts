@@ -187,7 +187,6 @@ export function portfolioModes(store: Store): { usual: PortfolioMode; of: Readon
   const { buys, modes } = countBuys(store);
   return { usual: usualMode(buys), of: modes };
 }
-export const portfolioMode = (store: Store): PortfolioMode => portfolioModes(store).usual;
 
 interface Scope {
   mode?: PortfolioMode | undefined;

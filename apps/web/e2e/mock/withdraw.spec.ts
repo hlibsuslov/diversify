@@ -465,3 +465,25 @@ test("withdraw: sending from a saved address's button starts with From, where an
   await expect(step(dialog)).toHaveText(t("wallets.transfer.stepRecipient"));
   await expect(dialog.getByRole("radio", { name: /^Cold storage \(Ledger\)/ })).toHaveAttribute("aria-checked", "true");
 });
+
+test("withdraw: a token the recipient's strategy doesn't buy with is said before sending, and can still be sent", async ({ page }) => {
+  const dialog = await openSend(page);
+  const warning = (symbols: string) => dialog.getByText(t("wallets.transfer.notBought", { symbols }));
+
+  // The strategy there takes stablecoins and buys LINK itself.
+  await dialog.getByRole("radio", { name: /^LINK/ }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.maxLabel") }).click();
+  await next(dialog).click();
+  await dialog.getByRole("radio", { name: /^Daily stocks and blue chips/ }).click();
+  await review(dialog).click();
+  await expect(warning("LINK")).toBeVisible();
+  await expect(holdButton(dialog)).toBeEnabled();
+
+  await test.step("a wallet no strategy uses has nothing to say", async () => {
+    await dialog.getByRole("button", { name: t("wallets.transfer.change") }).click();
+    await dialog.getByRole("radio", { name: /^Spare address/ }).click();
+    await review(dialog).click();
+    await expect(holdButton(dialog)).toBeEnabled();
+    await expect(warning("LINK")).toHaveCount(0);
+  });
+});

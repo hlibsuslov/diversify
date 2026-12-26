@@ -15,7 +15,7 @@ const settings = {
   sources: defaultSources(),
   gasReserve: { ethereum: "5000000000000000" },
   confirmations: { ethereum: 3 },
-  marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+  marketData: { dexscreener: true, tokenLists: true },
   maxDepositAgeSec: 3600,
   globalMaxTradeUsd: null,
   globalDailyCapUsd: null,

@@ -38,6 +38,7 @@ import {
   REPAIR_CONFIRMATION,
   RepairRequest,
   RepairResult,
+  BridgeCapabilities,
   BridgeOp,
   BridgeOpList,
   BridgeOpApprove,
@@ -464,6 +465,11 @@ export const ROUTES: Record<string, RouteContract> = {
       },
     ],
   },
+  "GET /crosschain/capabilities": {
+    declared: "BridgeCapabilities",
+    schema: BridgeCapabilities,
+    samples: () => [{ path: "/crosschain/capabilities" }],
+  },
   "GET /crosschain/bridges": {
     declared: "BridgeOpList",
     schema: BridgeOpList,
@@ -482,6 +488,11 @@ export const ROUTES: Record<string, RouteContract> = {
     samples: () => [
       { path: "/crosschain/bridges/br_stuck/resolve", body: { confirm: true, outcome: "arrived", amount: "59840000", txHash: LANE_STUCK_PAID_TX } },
     ],
+  },
+  "POST /crosschain/bridges/:id/resume": {
+    declared: "BridgeOp",
+    schema: BridgeOp,
+    samples: () => [{ path: "/crosschain/bridges/br_stuck/resume" }],
   },
   // ADR 0005: the strategy's proposed lane transfer, approved once or declined ("Not now").
   "POST /crosschain/bridges/:id/approve": {

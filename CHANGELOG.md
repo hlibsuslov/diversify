@@ -9,6 +9,32 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed (after the review of the old branches)
+
+- A manual buy could pay its network fee with coin credited to strategies. The estimated fee (approval, swap, delivery, opened token accounts) must now fit in the
+  wallet's free coin and is kept there while the buy is open; otherwise the buy, or its retry, is refused with `fee_not_free`.
+- The transfer after a manual buy or a conversion no longer waits for the network fee kept for itself.
+- A transfer resumed after three failed mints tries the mint again; it used to stop at once.
+- Settings › Cross-chain shows the use of the transfer caps as the server counts it: by the day of approval, without unanswered proposals. The two sums are
+  `laneUsage` in `GET /api/crosschain/capabilities`.
+- Activity › Failed no longer lists transfers that were only sent again. Stops that need the owner are always listed.
+- The number beside "Unassigned" on the Wallets page is the number of wallets shown.
+
+### Added (transfers and sending)
+
+- A manual transfer between chains that stopped and knows its step has "Continue" in Activity: it says what happens next and asks once.
+- Sending to a wallet whose strategies don't buy with that token says so before the send; it never blocks it. Wallets that buy with it come first.
+
+### Added (Relay key)
+
+- Settings warns while transfers between chains are on and there is no Relay key: Relay slows keyless requests from 2027-01-09 and ends them on 2027-02-23.
+- "Test" for a Relay key passes only if the engine can read the quote Relay answers with.
+
+### Removed
+
+- The setting `marketData.jupiterTokens`, which nothing read, from the panel, the API and the agents' tools.
+  An older MCP server or command line can't read the settings of a newer server: update them together.
+
 ### Changed (choosing an asset)
 
 - The token list shows liquidity as one short badge (Deep, OK, Thin, N/A); pressing it opens the details: measured depth, pools, price against the share,

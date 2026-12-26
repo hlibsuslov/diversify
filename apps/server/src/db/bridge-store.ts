@@ -36,6 +36,8 @@ export interface BridgeTxRecord {
   block?: string;
   /** What the destination received in this transaction, measured from its receipt (the mint). */
   amountOut?: string | null;
+  /** It failed before the owner resumed the operation: not counted against the next tries. */
+  beforeResume?: true;
 }
 
 export interface BridgeOpRow {
@@ -550,6 +552,19 @@ export function moveRetry(store: Store, op: BridgeOpRow): "pending" | "done" | n
     )
     .get(...pair);
   return owed ? "pending" : null;
+}
+
+/** The failed transfers nobody has to look at: only tried again (moveRetry). The feed's "failed" leaves them out, as the panel shows them. */
+export function retriedMoveIds(store: Store): string[] {
+  const failed = store.db
+    .prepare(
+      "SELECT id FROM bridge_ops WHERE kind = 'lane' AND mode = 'live' AND state = 'FAILED' AND approved_by IS NOT NULL AND json_extract(source_txs, '$[#-1].state') = 'expired'",
+    )
+    .all() as { id: string }[];
+  return failed.flatMap(({ id }) => {
+    const op = getBridgeOp(store, id);
+    return op && moveRetry(store, op) ? [id] : [];
+  });
 }
 
 export function publicBridgeOp(store: Store, op: BridgeOpRow): BridgeOp {

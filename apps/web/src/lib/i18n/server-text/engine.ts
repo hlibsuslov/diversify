@@ -1500,6 +1500,10 @@ export const ENGINE: ServerTextTable = [
   ["The simulator has no RPC", "У симулятора немає вузла"],
   ["The simulator has no explorer", "У симулятора немає оглядача"],
   ["Unexpected error", "Неочікувана помилка"],
+  [
+    "The key works, but the engine can't read Relay's answer: transfers would not start with it",
+    "Ключ прийнято, але рушій не може прочитати відповідь Relay: перекази з ним не почнуться",
+  ],
   ["HTTP {n:num} (the key is refused)", "Ключ не прийнято (HTTP {n})", "The key is refused (HTTP {n})"],
   ["HTTP {n:num} (rate limited)", "Забагато запитів (HTTP {n})", "Too many requests (HTTP {n})"],
   ["HTTP {n:num}", "Сервіс відповів помилкою HTTP {n}", "The service answered with HTTP {n}"],

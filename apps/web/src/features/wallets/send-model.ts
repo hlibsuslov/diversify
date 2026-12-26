@@ -1,4 +1,20 @@
-import { CHAINS, formatUnits, NATIVE, parseUnits, toFloat, type Balance, type ChainKey, type Execution, type WithdrawEstimate } from "@diversify/shared";
+import {
+  CHAINS,
+  formatUnits,
+  itemChain,
+  laneCoinAddress,
+  NATIVE,
+  normalizeAsset,
+  parseUnits,
+  StableCoin,
+  toFloat,
+  type Balance,
+  type Basket,
+  type ChainKey,
+  type Execution,
+  type Strategy,
+  type WithdrawEstimate,
+} from "@diversify/shared";
 import { checkAddress } from "@/lib/address-check";
 import { normalizeDecimal } from "@/lib/format";
 
@@ -212,3 +228,50 @@ export function transferOutcome(phases: readonly TransferPhase[], notQueued = 0)
 
 /** A retry is offered only where nothing can have left the wallet. */
 export const canRetry = (ex: Tracked): boolean => ex.status === "failed" && transferPhase(ex) === "not_sent";
+
+type Buyer = Pick<Strategy, "walletId" | "chain" | "lanes" | "triggerAssets" | "allocation" | "lifecycle">;
+
+/** Mirrors what the engine credits (planner.ts: singleChainShareOf, laneShareOf); the two must say the same. */
+function buysWith(s: Buyer, baskets: readonly Pick<Basket, "id" | "chain" | "items">[], chain: ChainKey, asset: string): boolean {
+  const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
+  const lanes = s.lanes.length > 0;
+  // What a basket buys is never spent again; a strategy across chains looks at the items of this chain only.
+  const bought = baskets
+    .filter((b) => ids.includes(b.id))
+    .some((b) =>
+      b.items.some((i) => {
+        const at = itemChain(i, b);
+        return (!lanes || at === chain) && [i.token, ...(i.alternatives ?? [])].some((t) => normalizeAsset(at, t) === asset);
+      }),
+    );
+  if (bought) return false;
+  if (lanes) {
+    // Money moves between chains only as USDT or USDC: nothing else is taken on any of its wallets.
+    const coin = StableCoin.options.find((c) => laneCoinAddress(chain, c) === asset);
+    if (!coin) return false;
+    const home = laneCoinAddress(s.chain, coin);
+    return s.triggerAssets.some((t) => t === "*" || normalizeAsset(s.chain, t) === home);
+  }
+  // The chain's coin pays fees: "any token" never includes it.
+  if (asset === NATIVE) return s.triggerAssets.includes(NATIVE);
+  return s.triggerAssets.some((t) => t === "*" || normalizeAsset(s.chain, t) === asset);
+}
+
+/** Which of `assets`, sent to this wallet, no strategy using it would buy with; null when no strategy uses it. A closed one buys nothing; a paused one may go on. */
+export function notInvested(
+  strategies: readonly Buyer[],
+  baskets: readonly Pick<Basket, "id" | "chain" | "items">[],
+  wallet: { id: string; chain: ChainKey },
+  assets: readonly string[],
+): string[] | null {
+  const users = strategies.filter((s) => s.walletId === wallet.id || s.lanes.some((l) => l.walletId === wallet.id));
+  if (users.length === 0) return null;
+  const buyers = users.filter((s) => s.lifecycle !== "closing" && s.lifecycle !== "settlement_pending");
+  return assets.filter((a) => !buyers.some((s) => buysWith(s, baskets, wallet.chain, normalizeAsset(wallet.chain, a))));
+}
+
+/** Recipients that get all of it bought with come first; the order within each half stays. */
+export function investedFirst<T>(list: readonly T[], leftBy: (item: T) => string[] | null): T[] {
+  const invests = (item: T) => Number(leftBy(item)?.length === 0);
+  return [...list].sort((a, b) => invests(b) - invests(a));
+}

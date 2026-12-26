@@ -54,7 +54,7 @@ function blockNetwork() {
 async function boot() {
   // Every outside data source switched off, as in an isolated install; only the simulator chain is enabled.
   app = await createApp(loadConfig({ DIVERSIFY_DATA_DIR: dir, DIVERSIFY_CHAINS: "mock", DIVERSIFY_AUTH: "none" }));
-  app.store.updateSettings({ marketData: { dexscreener: false, tokenLists: false, jupiterTokens: false } });
+  app.store.updateSettings({ marketData: { dexscreener: false, tokenLists: false } });
   server = await buildServer(app);
 }
 

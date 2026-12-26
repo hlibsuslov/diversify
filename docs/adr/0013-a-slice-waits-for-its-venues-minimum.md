@@ -1,6 +1,6 @@
 # ADR 0013: A slice waits for the smallest order of the only venue that fills it
 
-- Status: accepted for the branch; the owner confirms it with the merge
+- Status: accepted; merged to main
 - Date: 2026-12-22
 - Scope: `apps/server/src/engine/{venue-minimum,scheduler,executor}.ts`, `packages/shared/src/liquidity.ts` (`ordinaryRouteFills`)
 - Extends ADR 0008 (legs held for their fee) to one more reason; the placement rules and every check on a buy stay

@@ -20,6 +20,7 @@ import { publicExecution } from "../src/db/store.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { providerSettings } from "../src/engine/providers.ts";
+import { v3Fixture } from "./relay/fixtures.ts";
 import type { ExecutionRow, NewExecution } from "../src/db/store.ts";
 
 // The trading routes (wallets, executions, manual trades, withdrawals) through HTTP, as the panel and API keys reach them.
@@ -718,7 +719,13 @@ describe("POST /api/trade/execute", () => {
       toAddress: null,
       deliveryPolicy: null,
     });
-    expect(app.store.getExecution(res.body.id)?.params).toEqual({ slippageBps: 150, dex: "auto", maxPriceImpactBps: 1_000, runMode: "paper" });
+    expect(app.store.getExecution(res.body.id)?.params).toEqual({
+      slippageBps: 150,
+      dex: "auto",
+      maxPriceImpactBps: 1_000,
+      runMode: "paper",
+      feeReserve: "126000000000000",
+    });
     expect(tick).toHaveBeenCalledTimes(1);
   });
 
@@ -1332,5 +1339,18 @@ describe("provider settings entered in the panel", () => {
     expect(tested.body).toMatchObject({ ok: false, results: [{ target: "api.relay.link", message: "HTTP 401 (the key is refused)" }] });
     expect(JSON.stringify(tested.body)).not.toContain(key);
     expect((await call<Err>("POST", "/api/providers/test", { id: "relay" })).body).toMatchObject({ error: "not_set" });
+  });
+
+  it("call a Relay key working only when the engine can read the quote it gets", async () => {
+    const answer = v3Fixture("ethereum-usdc-to-solana-usdc-10").response as object;
+    const test = async (json: unknown) => {
+      vi.stubGlobal("fetch", async () => new Response(JSON.stringify(json), { status: 200 }));
+      const res = await call<{ ok: boolean; results: { message: string }[] }>("POST", "/api/providers/test", { id: "relay", value: "k-1234567890" });
+      vi.unstubAllGlobals();
+      return res.body;
+    };
+    expect(await test(answer)).toMatchObject({ ok: true, results: [{ message: "OK" }] });
+    for (const odd of [{ ...answer, steps: undefined }, {}, null])
+      expect(await test(odd)).toMatchObject({ ok: false, results: [{ message: expect.stringMatching(/can't read Relay's answer/) }] });
   });
 });

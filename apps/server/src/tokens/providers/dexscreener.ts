@@ -14,15 +14,7 @@ import {
   type Witness,
 } from "@diversify/shared";
 import { STABLECOINS } from "../../chains/coins.ts";
-import { chunk, cleanText, createPacer, getJson, httpsUrlOrNull, type ProviderOptions } from "./http.ts";
-import type { TokenSeed } from "./tokenLists.ts";
-
-/** A token found through search: like a list entry, but with market data and no decimals (DexScreener does not report them). */
-export type DiscoveredToken = Omit<TokenSeed, "decimals"> & {
-  /** Unknown until read from the chain. */
-  decimals: number | null;
-  market: TokenMarket;
-};
+import { chunk, createPacer, getJson, httpsUrlOrNull, type ProviderOptions } from "./http.ts";
 
 export interface DexScreenerOptions extends ProviderOptions {
   /** Minimum gap between request starts, shared by all callers in the process. Default 250 ms (~240/min; the limit is 300/min). */
@@ -56,13 +48,6 @@ export interface PoolDepth {
   poolCount: number;
 }
 
-export interface SearchOptions extends DexScreenerOptions {
-  /** Keep only tokens on this chain. */
-  chain?: ChainKey;
-  /** Maximum results, best liquidity first. Default 20. */
-  limit?: number;
-}
-
 const BASE_URL = "https://api.dexscreener.com";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MIN_INTERVAL_MS = 250;
@@ -70,9 +55,6 @@ const DEFAULT_MIN_INTERVAL_MS = 250;
 export const BATCH_SIZE = 30;
 
 const dexscreenerChain = (chain: ChainKey): string | undefined => CHAINS[chain].slugs?.dexscreener;
-const CHAIN_BY_DEXSCREENER_ID: Record<string, ChainKey> = Object.fromEntries(
-  (Object.keys(CHAINS) as ChainKey[]).flatMap((chain) => (CHAINS[chain].slugs?.dexscreener ? [[CHAINS[chain].slugs.dexscreener, chain]] : [])),
-);
 
 /**
  * Coins that count as the other side of a pool besides the chain's stablecoins: the wrapped native coin, BTC and ETH wrappers, and
@@ -124,7 +106,6 @@ const Pair = z.object({
 type Pair = z.infer<typeof Pair>;
 
 const PairArray = z.array(z.unknown());
-const SearchResponse = z.object({ pairs: z.array(z.unknown()).nullish() });
 
 const waitForSlot = createPacer();
 
@@ -333,50 +314,4 @@ export async function fetchMarketData(chain: ChainKey, addresses: readonly strin
     result.set(address, depth ? { ...market, ...depth, poolsAt: market.updatedAt } : market);
   }
   return result;
-}
-
-/**
- * Finds tokens that are not in any list (by symbol, name or address). Results are grouped per token
- * and sorted by liquidity. Unverified by definition: no other source is asked, so a price needs a deep pool against a known coin.
- * Decimals are unknown. Never throws; returns [] on failure and reports through `opts.onError`.
- */
-export async function searchTokens(query: string, opts: SearchOptions = {}): Promise<DiscoveredToken[]> {
-  const q = query.trim();
-  if (q.length < 2 || q.length > 100) return [];
-
-  await waitForSlot(opts.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS);
-  const res = await getJson(`${BASE_URL}/latest/dex/search?q=${encodeURIComponent(q)}`, SearchResponse, "dexscreener", opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  if (!res.ok) {
-    opts.onError?.(res.error);
-    return [];
-  }
-
-  const now = new Date();
-  const pairs = parsePairs(res.data.pairs ?? []);
-  const found: DiscoveredToken[] = [];
-  const tokens = new Map<string, { chain: ChainKey; address: string; pair: Pair }>();
-  for (const pair of pairs) {
-    const chain = CHAIN_BY_DEXSCREENER_ID[pair.chainId];
-    if (!chain || (opts.chain && chain !== opts.chain)) continue;
-    const address = normalizeAsset(chain, pair.baseToken.address);
-    if (isValidAddress(chain, address) && !tokens.has(`${chain}:${address}`)) tokens.set(`${chain}:${address}`, { chain, address, pair });
-  }
-  for (const { chain, address, pair } of tokens.values()) {
-    const symbol = cleanText(pair.baseToken.symbol ?? "", 32);
-    if (!symbol) continue;
-    found.push({
-      chain,
-      address,
-      symbol,
-      name: cleanText(pair.baseToken.name ?? "", 100) || symbol,
-      decimals: null,
-      logoUrl: httpsUrlOrNull(pair.info?.imageUrl),
-      source: "dexscreener",
-      verified: false,
-      tags: [],
-      market: toMarket(judgePrice(poolsOf(chain, address, pairs), [], { share: false, now: now.getTime() }), now),
-    });
-  }
-  found.sort((a, b) => (b.market.liquidityUsd ?? -1) - (a.market.liquidityUsd ?? -1));
-  return found.slice(0, opts.limit ?? 20);
 }

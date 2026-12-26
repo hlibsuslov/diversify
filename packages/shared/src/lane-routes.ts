@@ -153,11 +153,6 @@ export function relayRouteParts(from: LaneAsset, to: LaneAsset, facts: LaneRoute
   };
 }
 
-/** What a quote of this size is expected to cost on the route, the day's price between the coins counted as it is (gain or loss). */
-export function routePartsCostUsd(p: LaneRouteParts, usd: number): number {
-  return p.flatUsd + p.originUsd + p.destinationUsd + (usd * (p.serviceBps + p.priceBps)) / 10_000;
-}
-
 /**
  * USDC by CCTP, standard transfer: no protocol fee (Circle's fee API, read 2026-12-24). Fixed, in sends of the chain: on Ethereum an
  * exact approval and the burn (about 175k gas) or the mint (about 150k gas); on Solana one transaction, and a burn there also locks

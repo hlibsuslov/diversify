@@ -1,10 +1,12 @@
-import { NATIVE, type Balance, type WithdrawEstimate } from "@diversify/shared";
+import { CHAIN_STABLES, NATIVE, type Balance, type Strategy, type WithdrawEstimate } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import {
   addressFromText,
   addressProblem,
   entryText,
+  investedFirst,
   lacksChecksum,
+  notInvested,
   linkChainId,
   looksLikeAddress,
   otherFamily,
@@ -161,5 +163,60 @@ describe("the typed recipient's local check", () => {
   it("groups an address for comparing without changing a character", () => {
     expect(addressGroups(good)).toEqual(["0x", "5aAe", "b605", "3F3E", "94C9", "b9A0", "9f33", "6694", "35E7", "Ef1B", "eAed"]);
     expect(addressGroups(wsol).join("")).toBe(wsol);
+  });
+});
+
+describe("notInvested", () => {
+  const USDC = CHAIN_STABLES.ethereum[0]!.address;
+  const USDT = CHAIN_STABLES.ethereum[1]!.address;
+  const SOL_USDC = CHAIN_STABLES.solana[0]!.address;
+  const BOUGHT = "0x514910771af9ca656af840dff83e8264ecf986ca";
+  const baskets = [{ id: "b", chain: "ethereum" as const, items: [{ token: BOUGHT, weightBps: 10_000 }] }];
+  const strategy = (p: Partial<Parameters<typeof notInvested>[0][number]> = {}) => ({
+    walletId: "w",
+    chain: "ethereum" as const,
+    lanes: [],
+    lifecycle: "active" as Strategy["lifecycle"],
+    triggerAssets: [USDC],
+    allocation: { mode: "basket" as const, basketId: "b" },
+    ...p,
+  });
+  const wallet = { id: "w", chain: "ethereum" as const };
+
+  it("names what no strategy of the wallet buys with", () => {
+    expect(notInvested([strategy()], baskets, wallet, [USDC, USDT, NATIVE])).toEqual([USDT, NATIVE]);
+    expect(notInvested([strategy(), strategy({ triggerAssets: [USDT, NATIVE] })], baskets, wallet, [USDC, USDT, NATIVE])).toEqual([]);
+  });
+
+  it("any token covers neither the chain's coin nor a token the basket buys", () => {
+    expect(notInvested([strategy({ triggerAssets: ["*"] })], baskets, wallet, [USDT, NATIVE, BOUGHT])).toEqual([NATIVE, BOUGHT]);
+  });
+
+  it("a strategy being closed buys nothing, a paused one may go on", () => {
+    expect(notInvested([strategy({ lifecycle: "closing" })], baskets, wallet, [USDC])).toEqual([USDC]);
+    expect(notInvested([strategy({ lifecycle: "settlement_pending" })], baskets, wallet, [USDC])).toEqual([USDC]);
+    expect(notInvested([strategy({ lifecycle: "paused" })], baskets, wallet, [USDC])).toEqual([]);
+  });
+
+  it("says nothing about a wallet no strategy uses", () => {
+    expect(notInvested([strategy({ walletId: "other" })], baskets, wallet, [USDC])).toBeNull();
+  });
+
+  it("a strategy across chains takes only the stablecoins it names, on each of its wallets", () => {
+    const lanes = [
+      { chain: "ethereum" as const, walletId: "w", address: "a" },
+      { chain: "solana" as const, walletId: "s", address: "b" },
+    ];
+    const across = strategy({ lanes, triggerAssets: [USDC] });
+    expect(notInvested([across], baskets, { id: "s", chain: "solana" }, [SOL_USDC, NATIVE])).toEqual([NATIVE]);
+    const any = strategy({ lanes, triggerAssets: ["*"] });
+    expect(notInvested([any], baskets, wallet, [USDT, BOUGHT])).toEqual([BOUGHT]);
+  });
+});
+
+describe("investedFirst", () => {
+  it("lifts the recipients that buy with all of it and keeps the order otherwise", () => {
+    const left: Record<string, string[] | null> = { primary: null, partly: ["native"], first: [], second: [] };
+    expect(investedFirst(["primary", "partly", "first", "second"], (d) => left[d] ?? null)).toEqual(["first", "second", "primary", "partly"]);
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchMarketData, poolDepth, searchTokens } from "../../src/tokens/providers/dexscreener.ts";
+import { fetchMarketData, poolDepth } from "../../src/tokens/providers/dexscreener.ts";
 import { errorCollector, json, mockFetch, requestedUrls } from "./mockFetch.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -192,62 +192,6 @@ describe("fetchMarketData", () => {
     expect((await fetchMarketData("ethereum", [PEPE], { ...FAST, onError })).size).toBe(0);
     expect(errors[0]).toBe("dexscreener: fetch failed: ECONNRESET");
     expect(errors[1]).toMatch(/^dexscreener: unexpected response/);
-  });
-});
-
-describe("searchTokens", () => {
-  const response = {
-    schemaVersion: "1.0.0",
-    pairs: [
-      pair({ base: PEPE, symbol: "PEPE", name: "Pepe", liquidityUsd: 22_000_000, imageUrl: "https://cdn.dexscreener.com/pepe.png" }),
-      pair({ base: PEPE, symbol: "PEPE", name: "Pepe", liquidityUsd: 1_000 }),
-      pair({ chainId: "bsc", base: "0x25d887Ce7a35172C62FeBFD67a1856F20FaEbB00", symbol: "PEPE", name: "Pepe BSC", liquidityUsd: 3_000_000 }),
-      pair({ chainId: "solana", base: "BzPEPE1111111111111111111111111111111111111", symbol: "PEPE", name: "Pepe SOL", liquidityUsd: 40_000 }),
-      pair({ chainId: "base", base: "0x8888888888888888888888888888888888888888", symbol: "PEPE", name: "Unsupported chain", liquidityUsd: 99_000_000 }),
-      pair({ base: CAKE, symbol: "\u202E", name: "Invisible symbol", liquidityUsd: 5_000_000 }),
-    ],
-  };
-
-  it("groups pairs per token, keeps supported chains and sorts by liquidity", async () => {
-    const fetchMock = mockFetch(() => json(response));
-    const found = await searchTokens("  pepe ", FAST);
-
-    expect(requestedUrls(fetchMock)).toEqual(["https://api.dexscreener.com/latest/dex/search?q=pepe"]);
-    expect(found.map((t) => [t.chain, t.name, t.market.liquidityUsd])).toEqual([
-      ["ethereum", "Pepe", 22_000_000],
-      ["bsc", "Pepe BSC", 3_000_000],
-      ["solana", "Pepe SOL", 40_000],
-    ]);
-    expect(found[0]).toMatchObject({
-      address: PEPE.toLowerCase(),
-      symbol: "PEPE",
-      decimals: null,
-      logoUrl: "https://cdn.dexscreener.com/pepe.png",
-      source: "dexscreener",
-      verified: false,
-      tags: [],
-    });
-    expect(found[1]?.address).toBe("0x25d887ce7a35172c62febfd67a1856f20faebb00");
-  });
-
-  it("filters by chain, honours the limit and encodes the query", async () => {
-    const fetchMock = mockFetch(() => json(response));
-    expect((await searchTokens("pepe", { ...FAST, chain: "bsc" })).map((t) => t.chain)).toEqual(["bsc"]);
-    expect(await searchTokens("pepe", { ...FAST, limit: 2 })).toHaveLength(2);
-    await searchTokens("a&b=c d", FAST);
-    expect(requestedUrls(fetchMock).at(-1)).toBe("https://api.dexscreener.com/latest/dex/search?q=a%26b%3Dc%20d");
-  });
-
-  it("returns [] for too-short queries without a request, and for failures with an error", async () => {
-    const fetchMock = mockFetch(() => json({ schemaVersion: "1.0.0", pairs: null }));
-    expect(await searchTokens(" a ", FAST)).toEqual([]);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(await searchTokens("zzzz", FAST)).toEqual([]);
-
-    mockFetch(() => json({}, 500));
-    const { errors, onError } = errorCollector();
-    expect(await searchTokens("pepe", { ...FAST, onError })).toEqual([]);
-    expect(errors).toEqual(["dexscreener: HTTP 500"]);
   });
 });
 

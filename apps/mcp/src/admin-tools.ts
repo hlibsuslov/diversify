@@ -430,7 +430,7 @@ export function adminTools(): Tool[] {
           "Deposits older than this many seconds when first seen are recorded but not traded (min 60).",
         ),
         marketData: z
-          .object({ dexscreener: z.boolean().optional(), tokenLists: z.boolean().optional(), jupiterTokens: z.boolean().optional() })
+          .object({ dexscreener: z.boolean().optional(), tokenLists: z.boolean().optional() })
           .optional()
           .describe("Which public market-data sources are used (only token addresses are sent)."),
         gasTopUp: z

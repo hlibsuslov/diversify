@@ -1,6 +1,7 @@
 import { ActivityFeedPage, ActivityFeedQuery, ActivityTrace, type ActivityFeedItem } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { retriedMoveIds } from "../db/bridge-store.ts";
 import { publicExecution } from "../db/store.ts";
 import { depositSummaries } from "../engine/deposit-summary.ts";
 import { moveView } from "../engine/move-view.ts";
@@ -10,7 +11,7 @@ import { HttpError, type ZodApi } from "./request.ts";
 /** Read-only views of the money's path. Same access as every other read: any signed-in owner or API key. */
 export function registerActivityRoutes(r: ZodApi, app: App): void {
   r.get("/api/activity/feed", { schema: { querystring: ActivityFeedQuery, response: { 200: ActivityFeedPage } } }, async (req) => {
-    const page = app.store.activityFeed(req.query);
+    const page = app.store.activityFeed(req.query, () => retriedMoveIds(app.store));
     const items: ActivityFeedItem[] = [];
     const ctx = summaryContext(app.store);
     const deposits = new Map(

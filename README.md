@@ -244,7 +244,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_JUPITER_URL` / `DIVERSIFY_JUPITER_API_KEY` | `https://api.jup.ag/swap/v1`, no key | Jupiter API for Solana swaps. Without a key it is rate-limited. |
 | `DIVERSIFY_COINGECKO_API_KEY` | unset | Optional key for the top-1000 market-cap sync. |
 | `DIVERSIFY_UNISWAP_API_KEY` / `DIVERSIFY_KYBER_API_KEY` | unset | Optional keys for quotes on Ethereum and BNB Chain; buying there is a switch in *Settings* ([docs/PROVIDERS.md](docs/PROVIDERS.md)). |
-| `DIVERSIFY_RELAY_API_KEY` | unset | Transfers of USDT/USDC between a strategy's own chains. Optional until 2027-02-23. |
+| `DIVERSIFY_RELAY_API_KEY` | unset | Transfers of USDT/USDC between a strategy's own chains. Optional until 2027-02-23, but slower without it from 2027-01-09. |
 | `DIVERSIFY_PYTH_API_KEY` / `DIVERSIFY_PYTH_URL` | unset | A second reference price for tokenized stocks. |
 | `DIVERSIFY_SEC_CONTACT` | unset | The contact SEC EDGAR asks for, sent to it as the User-Agent. Unset: companies' market caps are off ([docs/MARKET_DATA.md](docs/MARKET_DATA.md)). |
 | `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | [Vault](#non-custodial-vaults-experimental) factory per EVM chain (`_ETHEREUM`, `_BSC`, `_SEPOLIA`, `_BSC_TESTNET`). Unaudited; testnets only. |

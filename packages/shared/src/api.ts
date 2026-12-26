@@ -1740,7 +1740,7 @@ export const Settings = z.object({
   gasReserve: z.record(z.string(), BaseUnits),
   confirmations: z.record(z.string(), z.number().int().min(0).max(200)),
   /** Third-party public market data sources (token addresses only are sent, never keys). */
-  marketData: z.object({ dexscreener: z.boolean(), tokenLists: z.boolean(), jupiterTokens: z.boolean() }),
+  marketData: z.object({ dexscreener: z.boolean(), tokenLists: z.boolean() }),
   /** Deposits older than this many seconds when first seen are recorded but not traded (catch-up guard). */
   maxDepositAgeSec: z.number().int().min(60),
   /** Upper bound for any single trade across all strategies, USD. Null = none. */

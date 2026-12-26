@@ -3,7 +3,9 @@
 > **Read with [ADR 0014](../adr/0014-wallet-pool.md)** (2026-12-22): strategies now lease wallets from a pool, which answers part of this text. What is
 > written below is the state of 2026-12-19.
 
-Status: proposal, 2026-12-19. Issue #12. Nothing here is built. It starts from main `9ed6f66`, after #25 (no index-0 wallets at
+Status: proposal of 2026-12-19, partly built. Issue #12. Built since: lane wallets grouped under their strategy, the Attach note
+(step 1), the wallet's assignment on `GET /api/wallets` (step 2, as `use`, ADR 0014). Not built: refusing a shared wallet in every
+case (step 3; sharing stays possible when a wallet is named, unless the request says `shareWallet: false`). It starts from main `9ed6f66`, after #25 (no index-0 wallets at
 setup, Wallets grouped by strategy, Unassigned with Attach and Sweep) and chain lanes phase 2 (a wallet per chain of a strategy).
 
 ## The model today
@@ -112,5 +114,5 @@ and needs no decision. Keep existing shared wallets working; don't build C or D 
 
 ## Decisions for the owner
 
-In `docs/tasks/QUESTIONS.md` (2026-12-19, #12): one owner per wallet and what happens to existing shared wallets; a shared gas
-wallet; whether the server refuses Sweep of money a strategy still counts as its pot.
+Asked 2026-12-19 (#12): one owner per wallet and what happens to existing shared wallets; a shared gas wallet; whether the server
+refuses Sweep of money a strategy still counts as its pot.

@@ -143,9 +143,10 @@ function quoteBody(move: RelayMove, slippageBps: number, api: "v2" | "v3") {
 /**
  * The request that proves a key (Settings › Networks & keys › Test): the first recorded quote, ten USDC from Ethereum to Solana between
  * two public exchange wallets, asked of /quote/v3, which checks the key before it looks at anything else (a bad or missing key is a
- * 401 UNAUTHORIZED_QUOTE). Read-only: nothing is signed, and the wallets are not ours.
+ * 401 UNAUTHORIZED_QUOTE). With a key every quote is asked of v3, so the answer is read as a transfer's would be: a key whose answers
+ * the engine refuses is not a working one. Read-only: nothing is signed, and the wallets are not ours.
  */
-export function relayKeyProbe(apiKey: string): { url: string; init: RequestInit } {
+export function relayKeyProbe(apiKey: string): { url: string; init: RequestInit; unreadable: (answer: unknown) => string | null } {
   const move: RelayMove = {
     originChain: "ethereum",
     destChain: "solana",
@@ -163,6 +164,8 @@ export function relayKeyProbe(apiKey: string): { url: string; init: RequestInit 
       headers: { accept: "application/json", "content-type": "application/json", "x-api-key": apiKey },
       body: JSON.stringify(quoteBody(move, DEFAULT_SLIPPAGE_BPS, "v3")),
     },
+    unreadable: (answer) =>
+      RelayQuoteV3Schema.safeParse(answer).success ? null : "The key works, but the engine can't read Relay's answer: transfers would not start with it",
   };
 }
 

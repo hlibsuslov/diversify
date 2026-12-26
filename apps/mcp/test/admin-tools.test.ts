@@ -384,7 +384,7 @@ describe("tokens, settings, wallets and test deposits", () => {
       sources: defaultSources(),
       gasReserve: { ethereum: "5000000000000000", bsc: "5000000000000000" },
       confirmations: { ethereum: 3 },
-      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+      marketData: { dexscreener: true, tokenLists: true },
       maxDepositAgeSec: 3600,
       globalMaxTradeUsd: null,
       globalDailyCapUsd: null,
@@ -400,14 +400,14 @@ describe("tokens, settings, wallets and test deposits", () => {
     const ctx = createToolContext(api);
 
     const result = await tool("update_settings").call(
-      { globalMaxTradeUsd: 100, gasReserve: { ethereum: "8000000000000000" }, marketData: { jupiterTokens: false }, gasTopUp: { enabled: true } },
+      { globalMaxTradeUsd: 100, gasReserve: { ethereum: "8000000000000000" }, marketData: { tokenLists: false }, gasTopUp: { enabled: true } },
       ctx,
     );
 
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
       globalMaxTradeUsd: 100,
       gasReserve: { ethereum: "8000000000000000", bsc: "5000000000000000" },
-      marketData: { dexscreener: true, tokenLists: true, jupiterTokens: false },
+      marketData: { dexscreener: true, tokenLists: false },
       gasTopUp: { enabled: true, refillMultiple: 3 },
     });
     expect(textOf(result)).toBe("Settings updated: globalMaxTradeUsd, gasReserve, marketData, gasTopUp.");

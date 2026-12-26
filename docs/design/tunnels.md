@@ -186,5 +186,3 @@ Phases 1 and 2 need the owner's approval of this design; 3 and 4 open access and
   should not get `admin`.
 - **The hand-made tunnel on the server today** is unknown to this design (not inspected: no server access from here); it should
   be replaced by phase 3–4 and removed.
-
-Decisions for the owner are in `docs/tasks/QUESTIONS.md` (2026-12-18, direction 10).

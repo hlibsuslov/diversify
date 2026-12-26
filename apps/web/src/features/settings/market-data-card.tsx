@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChartCandlestickIcon, CoinsIcon, ListIcon, TrendingUpIcon, type LucideIcon } from "lucide-react";
+import { ChartCandlestickIcon, ListIcon, TrendingUpIcon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { Settings } from "@diversify/shared";
 import { Switch } from "@/components/ui/switch";
@@ -26,12 +26,6 @@ const MARKET_SOURCES: { key: MarketKey; label: MessageKey | null; name?: string;
     icon: ListIcon,
     description: "settings.form.tokenListsDesc",
     effect: "settings.advancedForm.tokenListsOff",
-  },
-  {
-    key: "jupiterTokens",
-    label: "settings.form.jupiter",
-    icon: CoinsIcon,
-    description: "settings.form.jupiterDesc",
   },
 ];
 

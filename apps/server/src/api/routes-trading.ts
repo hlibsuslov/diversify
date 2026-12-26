@@ -32,7 +32,7 @@ import type { FastifyRequest } from "fastify";
 import { assertKeyBuyLimit, countedShareOf, isKeyCountedBuy, type KeyBuy, keyBuyOf, recountKeyBuys, setKeyBuy } from "../engine/key-buys.ts";
 import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
 import { assertSameMode, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
-import { feeReserveOf, transferFeeReserve } from "./fee-reserve.ts";
+import { feeReserveOf, swapFeeReserve, transferFeeReserve } from "./fee-reserve.ts";
 import { walletResiduals } from "../engine/residuals.ts";
 import { walletBalances } from "../engine/wallet-balances.ts";
 import { quoteView } from "./trade-quote.ts";
@@ -86,6 +86,8 @@ function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void 
     throw new HttpError(409, "retry_expired", "This withdrawal was requested more than a day ago", "Start a new withdrawal for what is still on the wallet.");
   }
 }
+
+type Status = Execution["status"];
 
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 /** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
@@ -237,7 +239,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const usd = await keyBuyUsd(app, e.chain, e.assetIn, BigInt(e.amountIn));
     return { ...key, usd: usd * (1 - countedShareOf(app.store, key.mode, e)) };
   };
-  const transition = (req: FastifyRequest, id: string, from: Execution["status"][], to: Execution["status"], verb: string, buy: KeyBuy | null = null) => {
+  const transition = (req: FastifyRequest, id: string, from: Status[], to: Status, verb: string, buy: KeyBuy | null = null, kept: bigint | null = null) => {
     // A price or a balance may have been waited for: the bounds of a key that asks may have changed since.
     assertKeyReach(app, req);
     const e = app.store.getExecution(id);
@@ -261,9 +263,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         ...(verb === "retry" ? { attempts: 0 } : {}),
       });
       if (moved && to === "pending" && (buy || keyBuyOf(moved))) setKeyBuy(app.store, id, buy);
-      // Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one.
       if (moved && verb === "retry") {
-        app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
+        renewParams(app.store, id, kept);
         return app.store.getExecution(id);
       }
       if (moved && to === "cancelled") settleUnspent(app.store, moved, "cancelled by the operator");
@@ -294,10 +295,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     if (!target || !w) return transition(req, req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
-      const room = await roomOf(app, w, target.assetIn, target.kind === "withdraw" ? (target.toAddress ?? w.address) : undefined);
-      if (BigInt(target.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, target.assetIn);
-      if (target.kind === "withdraw" && target.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(app.store, w.chain, room);
-      return transition(req, req.params.id, ["failed", "skipped"], "pending", "retry", buy);
+      const feeReserve = await assertRetryRoom(app, w, target);
+      return transition(req, req.params.id, ["failed", "skipped"], "pending", "retry", buy, feeReserve);
     });
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
@@ -358,8 +357,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     assertNotLookalike(w.chain, assetOut);
     const e = await walletTurn(w.id, async () => {
       // A manual buy spends the wallet's free balance only: an admin key must never swap away money credited to strategies.
-      const room = await roomOf(app, w, assetIn);
-      if (BigInt(req.body.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, assetIn);
+      const feeReserve = await manualBuyRoom(app, w, { assetIn, assetOut, amountIn: req.body.amountIn, toAddress: to });
       const key = keyBuyer(app, req);
       const buy = key && { ...key, usd: await keyBuyUsd(app, w.chain, assetIn, BigInt(req.body.amountIn)) };
       assertSameMode(app, mode);
@@ -384,6 +382,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           dex: req.body.dex,
           maxPriceImpactBps: 1_000,
           runMode: mode,
+          ...(feeReserve > 0n ? { feeReserve: feeReserve.toString() } : {}),
           ...(to ? { delivery: req.body.delivery } : {}),
           ...(buy ? { apiBuy: buy } : {}),
         },
@@ -587,7 +586,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
 }
 
 /**
- * What a withdrawal or a manual buy of `asset` may take from a wallet now: `free` (no strategy's credit, open buy or transfer claims
+ * What a withdrawal of `asset` may take from a wallet now: `free` (no strategy's credit, open buy or transfer claims
  * it, never below zero) and `credited`, the wallet's open credits of it that the owner may take on top with the master password
  * (ADR 0006), no more than the balance outside open operations holds. A withdrawal (`to` given) pays its network fee in the chain's
  * coin: what the engine keeps for that fee comes out of the free coin, never out of strategies' money unless the owner takes it.
@@ -615,6 +614,46 @@ export async function roomOf(
   const feeShort = reserve > coin.raw ? reserve - coin.raw : 0n;
   const free = asset === NATIVE ? (own.raw > reserve ? own.raw - reserve : 0n) : own.raw;
   return { free, credited: own.credited, feeShort, feeCredited: coin.credited, feeReserve: reserve };
+}
+
+/**
+ * Refuses a manual buy the wallet's free balance can't pay: its amount, and its network fee in the chain's coin, which must never come
+ * out of strategies' money (ADR 0006). Returns the coin to keep for that fee while the buy is open.
+ */
+async function manualBuyRoom(app: App, w: WalletRow, buy: Pick<ExecutionRow, "assetIn" | "assetOut" | "amountIn" | "toAddress">): Promise<bigint> {
+  const { free } = await roomOf(app, w, buy.assetIn);
+  const amount = BigInt(buy.amountIn);
+  if (amount > free) throw committedFunds(app.store, w.chain, free, buy.assetIn);
+  const reserve = await swapFeeReserve(app, w, buy);
+  const coin = buy.assetIn === NATIVE ? free - amount : reserve > 0n ? (await roomOf(app, w, NATIVE)).free : 0n;
+  if (reserve <= coin) return reserve;
+  throw new HttpError(
+    409,
+    "fee_not_free",
+    `The network fee needs ${coinText(app.store, w.chain, NATIVE, reserve - coin)} more than is free`,
+    "Top up the wallet's coin.",
+  );
+}
+
+/**
+ * Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one, and the fee kept
+ * is the one estimated now.
+ */
+function renewParams(store: Store, id: string, feeReserve: bigint | null): void {
+  store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
+  if (feeReserve !== null) store.db.prepare("UPDATE executions SET params = json_set(params, '$.feeReserve', ?) WHERE id = ?").run(feeReserve.toString(), id);
+}
+
+/**
+ * The same for an execution started again: what it sends, and what a withdrawal or a manual buy pays the network, is free now. Returns
+ * what a manual buy keeps for its fee from now on.
+ */
+async function assertRetryRoom(app: App, w: WalletRow, e: ExecutionRow): Promise<bigint | null> {
+  if (e.kind === "manual_buy") return manualBuyRoom(app, w, e);
+  const room = await roomOf(app, w, e.assetIn, e.kind === "withdraw" ? (e.toAddress ?? w.address) : undefined);
+  if (BigInt(e.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, e.assetIn);
+  if (e.kind === "withdraw" && e.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(app.store, w.chain, room);
+  return null;
 }
 
 const feeNotFree = (store: Store, chain: ChainKey, room: { feeShort: bigint }): HttpError =>

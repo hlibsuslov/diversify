@@ -3,6 +3,7 @@
  * Query flags on first load: ?mock=signin,setup,vault-new,vault-locked,live,kill,empty,error,bulk
  * (passkeys: three registered passkeys, two sharing a name, one never used, one made on another host;
  * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off;
+ * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
  * errors: the same failures on several buys and chains)
  */
@@ -217,6 +218,16 @@ if (flags.has("small-off")) for (const s of db.strategies) s.laneTransfers = fal
 // An install whose owner turned moves between chains off (they are on by default, ADR 0005).
 if (flags.has("lanes-off")) Object.assign(db.settings.crossChain, { enabled: false, autoLanes: false });
 if (flags.has("kill")) db.settings.killSwitch = true;
+// The owner's own transfer, stopped for them: it can be continued from the panel.
+if (flags.has("manual-stuck"))
+  Object.assign(db.bridges.find((b) => b.id === "br_manual") ?? {}, {
+    state: "RECOVERY_REQUIRED",
+    resumeState: "BRIDGE_PENDING",
+    receivedAmount: null,
+    destTxs: [],
+    destTxHash: null,
+    error: "No attestation from Circle by the deadline; the burn is mined, so the money is in transit",
+  });
 
 // ---------- Live stream ----------
 
@@ -647,6 +658,20 @@ route("POST", "/crosschain/lanes/preview", ({ body }) => {
   );
 });
 // Lane transfers and manual bridges. The server's own rules for settling one by hand (BridgeEngine.resolveLane) and its error codes.
+route("GET", "/crosschain/capabilities", () => {
+  // The server's sums (lane-waits.ts, laneCapUsage); the demo's coins are worth a dollar.
+  const live = db.bridges.filter((op) => op.kind === "lane" && op.mode === "live" && op.state !== "PLANNED");
+  const usd = (ops: typeof live) => ops.reduce((sum, op) => sum + Number(formatUnits(BigInt(op.amount), op.sourceChain === "bsc" ? 18 : 6)), 0);
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  return {
+    enabled: db.settings.crossChain.enabled,
+    laneUsage: {
+      inTransitUsd: usd(live.filter((op) => !["DELIVERED", "FAILED", "SETTLED"].includes(op.state))),
+      todayUsd: usd(live.filter((op) => op.createdAt >= today && !(op.state === "FAILED" && op.sourceTxHash === null))),
+    },
+    adapters: [],
+  };
+});
 route("GET", "/crosschain/bridges", () => db.bridges);
 route("GET", "/crosschain/bridges/:id", ({ params }) => find(db.bridges, params.id, "Bridge operation"));
 // A strategy's proposed lane transfer (ADR 0005): approved once by the owner, or "Not now" (cancelled, the money owed again).
@@ -660,6 +685,14 @@ route("POST", "/crosschain/bridges/:id/cancel", ({ params }) => {
   const op = find(db.bridges, params.id, "Bridge operation");
   if (op.state !== "PLANNED" && op.state !== "APPROVED") throw new MockHttpError(409, "bad_state", `The operation is ${op.state}: it can't be cancelled`);
   Object.assign(op, { state: "FAILED", error: "Cancelled by the owner; nothing was sent", note: null, updatedAt: new Date().toISOString() });
+  return op;
+});
+// BridgeEngine.resume: only an operation that asked for recovery, back into the step it stopped at.
+route("POST", "/crosschain/bridges/:id/resume", ({ params }) => {
+  const op = find(db.bridges, params.id, "Bridge operation");
+  if (op.state !== "RECOVERY_REQUIRED" || !op.resumeState)
+    throw new MockHttpError(409, "bad_state", "Only an operation that asked for recovery can be resumed");
+  Object.assign(op, { state: op.resumeState, resumeState: null, error: null, note: "Resumed by owner", updatedAt: new Date().toISOString() });
   return op;
 });
 route("POST", "/crosschain/bridges/:id/resolve", ({ params, body }) => {
@@ -2751,7 +2784,7 @@ const PROVIDER_KEYS = {
   },
   relay: {
     label: "Relay API key",
-    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
+    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key Relay slows them from 2027-01-09 and stops them on 2027-02-23.",
     freeTier: "Free key, self-serve",
     getItAt: "https://dashboard.relay.link",
     host: "api.relay.link",
@@ -2781,7 +2814,7 @@ type ProviderKeyId = keyof typeof PROVIDER_KEYS;
 const providerKeyIds = Object.keys(PROVIDER_KEYS) as ProviderKeyId[];
 const providerEnv: Partial<Record<ProviderKeyId, string>> = { coingecko: "cg-demo-env-7f3a" };
 // RPC lists live in the data sources (settings.sources.rpc), as on the server: Connections and Data sources share them.
-const providerSaved = { keys: {} as Partial<Record<ProviderKeyId, string>> };
+const providerSaved = { keys: (flags.has("nodes-ok") ? { relay: "relay-demo-key-4c1d" } : {}) as Partial<Record<ProviderKeyId, string>> };
 // Jupiter, Uniswap and Relay keys apply at once (the drivers are rebuilt, the Relay client takes the key); Kyber, Pyth and CoinGecko wait for a restart, as on the server.
 const restartKeys = () => JSON.stringify([providerSaved.keys.kyber, providerSaved.keys.pyth, providerSaved.keys.coingecko]);
 const providerAtStart = restartKeys();

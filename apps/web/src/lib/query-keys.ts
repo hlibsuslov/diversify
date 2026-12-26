@@ -43,6 +43,8 @@ export const qk = {
   publicDoor: ["public-door"] as const,
   addressBook: ["address-book"] as const,
   bridges: ["bridges"] as const,
+  /** Under `bridges`: whatever changes a transfer changes what the caps have left. */
+  laneCapUsage: ["bridges", "usage"] as const,
   telegram: ["telegram"] as const,
   // Own root: invalidating qk.telegram must not refetch (and wipe) the in-memory bind link.
   telegramBind: ["telegram-bind"] as const,

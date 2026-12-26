@@ -75,7 +75,7 @@ Built (decision: [ADR 0009](../adr/0009-full-api-key-scope.md)). Where the older
 # Review of 2026-12-18
 
 Status: design, 2026-12-18. Read tools, resources, prompts, annotations, error codes and the API-key audit are built in the same
-branch; the owner-confirmation part waits for the owner's decision (end of this file, and `docs/tasks/QUESTIONS.md`).
+branch; the owner-confirmation part waits for the owner's decision (end of this file).
 
 ## Sources checked (2026-12-18)
 

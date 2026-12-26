@@ -290,3 +290,27 @@ test("?mock=error: the list says it could not load and tries again", async ({ pa
   await expect(failure).toBeVisible({ timeout: 15_000 });
   await expect(failure.getByRole("button", { name: t("common.tryAgain") })).toBeVisible();
 });
+
+test("transfers: the owner's own stopped transfer is continued after saying what moves and what happens next", async ({ page }) => {
+  await page.goto("/activity?transfers=1&mock=manual-stuck");
+  const details = await openRow(page, "br_manual");
+  const action = t("activity.transfers.resume.action");
+  await details.getByRole("button", { name: action, exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: t("activity.transfers.resume.title") });
+  await expect(dialog).toContainText(route("Ethereum", "Solana"));
+  await expect(dialog).toContainText("250 USDC");
+  await expect(dialog).toContainText(t("activity.transfers.resume.next.deliver", { chain: "Solana" }));
+
+  await dialog.getByRole("button", { name: action, exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(t("activity.transfers.resume.done"))).toBeVisible();
+  await expect(rowButton(page, "br_manual")).toContainText(t("activity.transfers.state.BRIDGE_PENDING"));
+  await expect(row(page, "br_manual").getByRole("button", { name: action, exact: true })).toHaveCount(0);
+});
+
+test("transfers: a stopped lane transfer is settled, not continued", async ({ page }) => {
+  await page.goto("/activity?transfers=1");
+  const stuck = await openRow(page, "br_stuck");
+  await expect(stuck.getByRole("button", { name: t("activity.transfers.resolve.action") })).toBeVisible();
+  await expect(stuck.getByRole("button", { name: t("activity.transfers.resume.action"), exact: true })).toHaveCount(0);
+});

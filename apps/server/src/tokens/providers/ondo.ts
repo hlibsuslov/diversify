@@ -1,6 +1,5 @@
 import type { ChainKey } from "@diversify/shared";
 import { getJson, type ProviderOptions } from "./http.ts";
-import { fetchXStockReferencePrice, type XStocksOptions } from "./xstocks.ts";
 import { EvmListFile, fetchTokenList, parseEvmTokens, type EvmListSource, type StockSeed, type TokenSeed } from "./tokenLists.ts";
 
 export interface OndoOptions extends ProviderOptions {
@@ -61,15 +60,4 @@ export async function fetchOndoStocks(opts: OndoOptions = {}): Promise<StockSeed
     if (stock && !out.has(`${stock.chain}:${stock.address}`)) out.set(`${stock.chain}:${stock.address}`, stock);
   }
   return [...out.values()];
-}
-
-/**
- * Reference share price in USD for an Ondo ticker, taken from the xStocks price of `${ticker}x`.
- * Pass the xStocks symbols you already know (from fetchXStocks) to skip the request for tickers
- * xStocks does not list. Null when there is no reference.
- */
-export async function fetchOndoReferencePrice(ticker: string, opts: XStocksOptions & { xStockSymbols?: ReadonlySet<string> } = {}): Promise<number | null> {
-  const symbol = `${ticker}x`;
-  if (opts.xStockSymbols && !opts.xStockSymbols.has(symbol)) return null;
-  return fetchXStockReferencePrice(symbol, opts);
 }

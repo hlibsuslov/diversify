@@ -21,6 +21,8 @@ export interface KeyProbe {
   target: string;
   url: string;
   init: RequestInit;
+  /** Why an answer to a good key is still of no use to the engine, or null. Absent: any answer will do. */
+  unreadable?: (answer: unknown) => string | null;
 }
 
 type Rebuild = (app: Pick<App, "config" | "chains" | "relay">) => void;
@@ -127,7 +129,7 @@ export const KEY_PROVIDERS = [
     field: "relayApiKey",
     env: "DIVERSIFY_RELAY_API_KEY",
     label: "Relay API key",
-    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key the old keyless endpoint works until 2027-02-23.",
+    purpose: "Moves USDT/USDC between a strategy's own chains. Without a key Relay slows them from 2027-01-09 and stops them on 2027-02-23.",
     freeTier: "Free key, self-serve",
     getItAt: "https://dashboard.relay.link",
     unlocks: { role: "transfers", chains: [...RELAY_CHAINS] },

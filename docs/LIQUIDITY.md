@@ -194,6 +194,5 @@ for the token, or "redistribute").
 ## Not in this change (owner's decisions)
 
 - Whether a token that has had no market for a long time (e.g. 24 h of `no_route` holds) should have its share redistributed
-  automatically, or be proposed for removal in a notification. Both touch money and the basket: they wait for the owner
-  (`docs/tasks/QUESTIONS.md`).
+  automatically, or be proposed for removal in a notification. Both touch money and the basket: they wait for the owner.
 - Comparing real fills with measured quotes, and a median of several measurements before grading (ADR 0003, next steps).

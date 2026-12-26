@@ -64,6 +64,8 @@ function Line({ label, children, className }: { label: string; children: ReactNo
 
 interface Props {
   facts: ReviewFacts;
+  /** Symbols the recipient's strategies don't buy with: said, never blocked. */
+  notBought: string[];
   live: boolean;
   newAddress: NewAddress;
   /** Per asset, the part of the plan that is strategies' money (ADR 0006): taken only after the owner's explicit choice. */
@@ -81,6 +83,11 @@ interface Props {
   onConfirm: () => void;
 }
 
+function NotBought({ symbols }: { symbols: string[] }) {
+  const t = useT();
+  return symbols.length > 0 ? <Notice tone="warning" title={t("wallets.transfer.notBought", { symbols: symbols.join(", ") })} /> : null;
+}
+
 /**
  * Step "Review": the transfer as a financial confirmation. The amount first and largest, then from, to (the whole address, its ends
  * emphasised), the network and the fee in one block, LIVE or PAPER beside the title, the master password for a new address, and the
@@ -88,6 +95,7 @@ interface Props {
  */
 export function SendReview({
   facts,
+  notBought,
   live,
   newAddress,
   committed,
@@ -146,6 +154,8 @@ export function SendReview({
         )}
         {totalUsd !== null && <p className="text-sm text-muted-foreground tabular-nums">≈ {formatUsd(totalUsd)}</p>}
       </div>
+
+      <NotBought symbols={notBought} />
 
       <dl className="flex flex-col divide-y rounded-xl border bg-card text-sm">
         {!single && (

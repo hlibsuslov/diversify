@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { beatsBy, chooseAmong, chooseQuote, VenueUnavailableError, venueOf } from "../src/chains/venue.ts";
+import { beatsBy, chooseAmong, VenueUnavailableError, venueOf } from "../src/chains/venue.ts";
 import type { SwapQuote } from "../src/chains/types.ts";
 
 const quote = (out: bigint, venue?: string): SwapQuote => ({
@@ -29,7 +29,9 @@ describe("beatsBy", () => {
   });
 });
 
-describe("chooseQuote", () => {
+describe("one venue beside the pinned route", () => {
+  const chooseQuote = (pinned: Parameters<typeof chooseAmong>[0], result: Parameters<typeof chooseAmong>[1][number]["result"], marginBps: number) =>
+    chooseAmong(pinned, [{ result, marginBps }]);
   it("takes the venue's quote only when it beats the pinned route by the margin", () => {
     expect(chooseQuote(ok(quote(1_000n)), ok(quote(1_010n, "v")), 50).venue).toBe("v");
     expect(chooseQuote(ok(quote(1_000n)), ok(quote(1_004n, "v")), 50).venue).toBeUndefined();

@@ -33,6 +33,7 @@ import { SendRecipient, useDestinations, type Destination, type NewAddress } fro
 import { SendResult, type Sent } from "./send-result";
 import { SendReview, type ReviewFacts } from "./send-review";
 import { TransferProgress, type SendStep } from "./send-stepper";
+import { useBoughtBy } from "./use-bought-by";
 
 interface Props {
   wallet: Wallet | null;
@@ -361,6 +362,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     };
   });
   const plan = rows.flatMap((r) => (r.planned ? [r.planned] : []));
+  const bought = useBoughtBy(wallet.chain, plan);
   // What is free must be known first (or unreadable: the server checks it either way).
   const ready = plan.length > 0 && !residuals.isPending && rows.every((r) => !r.planned || canGo(r.status));
   // Per asset, the part that is strategies' money.
@@ -493,7 +495,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
           <SendRecipient
             wallet={wallet}
             sweep={sweep}
-            own={own}
+            own={bought.first(own)}
             saved={saved}
             value={dest?.address}
             onPick={(address) => {
@@ -521,6 +523,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
       {step === "review" && facts && (
         <SendReview
           facts={facts}
+          notBought={bought.not(dest)}
           live={live}
           newAddress={newAddress}
           committed={committed}

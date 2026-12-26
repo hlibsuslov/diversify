@@ -73,8 +73,3 @@ export function chooseAmong(
   for (const { quote, marginBps } of quotes) if (beatsBy(net(quote), net(pinned.value), marginBps) && net(quote) > net(best)) best = quote;
   return best;
 }
-
-/** One venue beside the pinned route: see chooseAmong. */
-export function chooseQuote(pinned: PromiseSettledResult<SwapQuote>, venue: PromiseSettledResult<SwapQuote | null>, marginBps: number): SwapQuote {
-  return chooseAmong(pinned, [{ result: venue, marginBps }]);
-}

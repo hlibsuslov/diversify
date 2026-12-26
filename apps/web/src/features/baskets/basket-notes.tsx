@@ -1,7 +1,7 @@
 import { CASH, type ChainKey, KEYLESS_SLOW_FROM, keylessBuildSeconds, type Token } from "@diversify/shared";
 import { useProviders } from "@/hooks/use-providers";
 import { useT } from "@/lib/i18n";
-import { classMix } from "./stock-mix-note";
+import { classMix } from "./class-mix";
 import { MAX_ITEMS } from "./use-basket-editor";
 import type { WeightRow } from "./weight-math";
 

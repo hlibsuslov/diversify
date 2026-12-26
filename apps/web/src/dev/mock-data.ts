@@ -2242,7 +2242,7 @@ export function buildSettings(): Settings {
     gasReserve: { ethereum: CHAINS.ethereum.defaultGasReserve, bsc: CHAINS.bsc.defaultGasReserve, solana: CHAINS.solana.defaultGasReserve },
     // Like the server (db/store.ts defaultSettings): a number for every chain, its default unless the owner changed it.
     confirmations: Object.fromEntries(Object.values(CHAINS).map((c) => [c.key, c.defaultConfirmations])),
-    marketData: { dexscreener: true, tokenLists: true, jupiterTokens: true },
+    marketData: { dexscreener: true, tokenLists: true },
     maxDepositAgeSec: 900,
     globalMaxTradeUsd: 5000,
     globalDailyCapUsd: null,

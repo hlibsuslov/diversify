@@ -75,6 +75,13 @@ function venueFaults(s: Settings, providers: ProviderView): AttentionItem[] {
     : [];
 }
 
+/** Transfers between chains are on and Relay, which makes them, has no key: it slows keyless ones from 2027-01-09 and ends them on 2027-02-23. */
+function relayFaults(s: Settings, providers: ProviderView): AttentionItem[] {
+  const keyless = providers.items.some((i) => i.id === "relay" && i.source === "none");
+  if (!keyless || !s.crossChain.enabled || !s.crossChain.autoLanes) return [];
+  return [{ id: "relay-key", severity: "warning", page: "connections", to: "/settings/connections#keys", text: "settings.shell.attention.relayKey" }];
+}
+
 function providerFaults(p: ProviderView): AttentionItem[] {
   const out: AttentionItem[] = [];
   const missing = p.items.filter((i) => i.required && i.source === "none").length;
@@ -136,7 +143,7 @@ export function attentionItems(input: StatusInput): AttentionItem[] {
   const o = ok(input.overview);
   const all = [
     ...(s ? tradingFaults(s) : []),
-    ...(s && p ? venueFaults(s, p) : []),
+    ...(s && p ? [...venueFaults(s, p), ...relayFaults(s, p)] : []),
     ...(v ? vaultFaults(v) : []),
     ...(tg?.status === "error"
       ? [
