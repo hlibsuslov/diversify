@@ -910,7 +910,7 @@ it("a key from before the bounds has none after the update", () => {
   old.exec("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'old', 'full', 'h', '2026-01-01T00:00:00.000Z')");
   for (const c of ["strategies", "daily_buy_usd", "daily_send_usd", "expires_at", "remote"]) old.exec(`ALTER TABLE api_keys DROP COLUMN ${c}`);
   old.exec(
-    "DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; PRAGMA user_version = 30",
+    "DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; ALTER TABLE bridge_ops DROP COLUMN arrival_erased; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; PRAGMA user_version = 30",
   );
   old.close();
   const store = new Store(openDb(path));

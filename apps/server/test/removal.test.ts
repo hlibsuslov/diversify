@@ -520,6 +520,150 @@ describe("history.onRemove", () => {
     expect((await call<Portfolio>("GET", "/api/portfolio")).body.strategies.map((s) => s.name)).toEqual(["Other"]);
   });
 
+  it("erase: a transfer between two wallets stays in balance whichever of them goes first", async () => {
+    moved();
+    await close(w.strategy.id);
+    await setHistory("erase");
+    expect(balanced()).toBe(true);
+    const undo = store().db;
+    for (const [first, second] of [
+      [w.eth, w.bsc],
+      [w.bsc, w.eth],
+    ] as const) {
+      undo.exec("SAVEPOINT both");
+      await ok(remove("wallets", first.id));
+      expect([count("bridge_ops"), balanced()], first.chain).toEqual([1, true]);
+      await ok(remove("wallets", second.id));
+      expect([count("bridge_ops"), count("credits"), balanced()], second.chain).toEqual([0, 0, true]);
+      undo.exec("ROLLBACK TO both; RELEASE both");
+    }
+  });
+
+  it("erase: of two strategies that shared money, the one that stays keeps its books in order", async () => {
+    const db = store().db;
+    const [a, b] = [w.strategy.id, "other"];
+    const asset = stable("ethereum", "USDC");
+    const own = db.prepare("SELECT config FROM strategies WHERE id = ?").get(a) as { config: string };
+    await close(a);
+    db.prepare(
+      "INSERT INTO strategies (id, wallet_id, chain, name, enabled, lifecycle, config, created_at, updated_at) VALUES (?, ?, 'ethereum', 'Other', 0, 'archived', ?, ?, ?)",
+    ).run(b, w.eth.id, own.config, daysAgo(9), daysAgo(9));
+    const credit = (strategyId: string, amount: string, spentBy: string, from: Partial<Parameters<ReturnType<typeof store>["addCredit"]>[0]> = {}) => {
+      const id = `c${count("credits")}`;
+      store().addCredit({ id, strategyId, walletId: w.eth.id, depositId: null, asset, amount, note: null, ...from });
+      store().consumeCredits([id], spentBy);
+    };
+    // A deposit both took a part of, and a withdrawal that took both parts.
+    const shared = depositOf(w.rig.app, w.eth, asset, 10n);
+    const sent = work("withdraw", w.eth, { status: "confirmed", to: "0xhome" });
+    for (const [id, amount] of [
+      [a, "6"],
+      [b, "4"],
+    ] as const)
+      credit(id, amount, `withdraw:${sent}`, { depositId: shared.id });
+    // A pot that went from one to the other as it closed, both ways.
+    for (const [from, to] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      credit(from, "7", `transfer:${to}`, { depositId: depositOf(w.rig.app, w.eth, asset, 7n).id });
+      credit(to, "7", `released:${to}`, { sourceStrategyId: from });
+    }
+    // A conversion in each pot: what it bought came in as the other coin.
+    for (const id of [a, b]) {
+      const { buy } = bought(id, w.eth, stable("ethereum", "USDT"), 20, 0);
+      credit(id, "20", `released:${id}`, { asset: stable("ethereum", "USDT"), convertedFrom: buy });
+    }
+    expect([balanced(a), balanced(b)]).toEqual([true, true]);
+    await setHistory("erase");
+    for (const [gone, stays] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      db.exec("SAVEPOINT pair");
+      await ok(remove("strategies", gone));
+      expect(balanced(stays), gone).toBe(true);
+      expect(count("credits", `strategy_id = '${stays}'`)).toBeGreaterThan(4);
+      await ok(remove("wallets", w.eth.id));
+      expect(balanced(stays), `${gone}, then the wallet`).toBe(true);
+      db.exec("ROLLBACK TO pair; RELEASE pair");
+    }
+  });
+
+  it("erase: a transfer whose arrival was never credited is still told after the wallet it went to is erased", async () => {
+    moved(false);
+    await close(w.strategy.id);
+    await setHistory("erase");
+    expect(balanced()).toBe(false);
+    await ok(remove("wallets", w.eth.id));
+    expect(balanced()).toBe(false);
+  });
+
+  it("erase: what our own transfers and buys delivered is no deposit to a scan that only gets there now", async () => {
+    // Another strategy has the wallet the transfer was paid to (it shared it from before the first one had chains), and one gets a buy.
+    const db = store().db;
+    const own = db.prepare("SELECT config FROM strategies WHERE id = ?").get(w.strategy.id) as { config: string };
+    const second = await deriveWallet(w.rig, "ethereum", "Second");
+    for (const [id, wallet] of [
+      ["shares", w.eth.id],
+      ["receives", second.id],
+    ] as const) {
+      db.prepare("INSERT INTO strategies (id, wallet_id, chain, name, enabled, config, created_at, updated_at) VALUES (?, ?, 'ethereum', ?, 1, ?, ?, ?)").run(
+        id,
+        wallet,
+        id,
+        own.config,
+        daysAgo(9),
+        daysAgo(9),
+      );
+      db.prepare("INSERT INTO wallet_leases (wallet_id, strategy_id, shared, leased_at, leased_height) VALUES (?, ?, 1, ?, 0)").run(wallet, id, daysAgo(9));
+    }
+    moved();
+    const { buy } = bought(w.strategy.id, w.bsc, BSC_TOKEN, 20, 0);
+    db.prepare("UPDATE executions SET chain = 'ethereum', wallet_id = ?, to_address = ?, tx_hash = '0xdelivered', txs = ? WHERE id = ?").run(
+      w.eth.id,
+      second.address,
+      JSON.stringify([{ label: "swap", state: "confirmed", signed: { hash: "0xdelivered", raw: "0x" } }]),
+      buy,
+    );
+    await close(w.strategy.id);
+    await setHistory("erase");
+    store().updateSettings({ maxDepositAgeSec: 30 * 86_400 });
+    await ok(remove("strategies", w.strategy.id));
+
+    const found = (txHash: string) => ({
+      txHash,
+      logIndex: 0,
+      asset: stable("ethereum", "USDC"),
+      amount: 29n,
+      from: "0xfeed",
+      height: 5n,
+      timestamp: Date.now() - 3 * 86_400_000,
+    });
+    const arrived = { [w.eth.address]: [found("0xfill")], [second.address]: [found("0xdelivered"), found("0xreal")] };
+    const get = vi.mocked(w.rig.app.chains.get);
+    const plain = get.getMockImplementation()!;
+    const scanDeposits = async (address: string) => ({ deposits: arrived[address] ?? [], cursor: "10" });
+    get.mockImplementation((chain) => ({ ...plain(chain), getSafeHeight: async () => 10n, scanDeposits }) as unknown as ReturnType<typeof plain>);
+    for (const id of [w.eth.id, second.id]) store().setCursor(id, "1");
+    await w.rig.app.monitor.tick("ethereum");
+    expect(db.prepare("SELECT strategy_id, deposit_id IS NOT NULL AS deposit FROM credits").all()).toEqual([{ strategy_id: "receives", deposit: 1 }]);
+    expect(db.prepare("SELECT tx_hash FROM deposits").all()).toEqual([{ tx_hash: "0xreal" }]);
+  });
+
+  it("erase: a wallet leaves what it delivered to another wallet of ours too, not what the owner sent there", async () => {
+    const second = await deriveWallet(w.rig, "ethereum", "Second");
+    const [delivered, sent] = [
+      work("forward", w.eth, { status: "confirmed", to: second.address }),
+      work("withdraw", w.eth, { status: "confirmed", to: second.address }),
+    ];
+    for (const id of [delivered, sent]) store().db.prepare("UPDATE executions SET tx_hash = ? WHERE id = ?").run(`0x${id}`, id);
+    await close(w.strategy.id);
+    await setHistory("erase");
+    await ok(remove("wallets", w.eth.id));
+    expect(store().db.prepare("SELECT tx_hash FROM erased_deposits WHERE wallet_id = ?").all(second.id)).toEqual([{ tx_hash: `0x${delivered}` }]);
+  });
+
   it("erase: a basket's row goes too", async () => {
     await close(w.strategy.id);
     await setHistory("erase");

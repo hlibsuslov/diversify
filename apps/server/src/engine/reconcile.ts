@@ -257,7 +257,7 @@ export function reconcileStrategy(store: Store, strategyId: string): StrategyRec
   // again, and one that received money credited it.
   const laneTook = store.db.prepare(
     `SELECT 1 FROM bridge_ops WHERE id = ? AND state != 'FAILED'
-     AND (received_amount IS NULL OR EXISTS (SELECT 1 FROM credits WHERE transferred_from = bridge_ops.id))`,
+     AND (received_amount IS NULL OR arrival_erased = 1 OR EXISTS (SELECT 1 FROM credits WHERE transferred_from = bridge_ops.id))`,
   );
   for (const c of credits) {
     const b = bucket(c.asset);
