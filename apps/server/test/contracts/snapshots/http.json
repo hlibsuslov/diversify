@@ -880,6 +880,21 @@
    "read": true
   },
   {
+   "route": "GET /api/tokens/:chain/:address/check",
+   "params": "GET /api/tokens/:chain/:address/check params",
+   "querystring": "GET /api/tokens/:chain/:address/check querystring",
+   "response": {
+    "200": "GET /api/tokens/:chain/:address/check 200"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
+  },
+  {
    "route": "GET /api/tradability/:chain/:address",
    "params": "GET /api/tokens/:chain/:address params",
    "response": {
@@ -1924,6 +1939,25 @@
     "full"
    ],
    "read": false
+  },
+  {
+   "route": "POST /api/tokens/:chain/:address/check",
+   "params": "GET /api/tokens/:chain/:address/check params",
+   "body": "POST /api/tokens/:chain/:address/check body",
+   "response": {
+    "200": "GET /api/tokens/:chain/:address/check 200"
+   },
+   "rateLimit": {
+    "max": 60,
+    "timeWindow": "1 minute"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
   },
   {
    "route": "POST /api/tokens/:chain/:address/refresh",
@@ -24185,6 +24219,217 @@
    ],
    "type": "object"
   },
+  "GET /api/tokens/:chain/:address/check params": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "address": {
+     "maxLength": 100,
+     "minLength": 1,
+     "type": "string"
+    },
+    "chain": {
+     "enum": [
+      "ethereum",
+      "bsc",
+      "solana",
+      "sepolia",
+      "bsc-testnet",
+      "solana-devnet",
+      "mock"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "chain",
+    "address"
+   ],
+   "type": "object"
+  },
+  "GET /api/tokens/:chain/:address/check querystring": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "depth": {
+     "default": "quick",
+     "enum": [
+      "quick",
+      "full"
+     ],
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "GET /api/tokens/:chain/:address/check 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "address": {
+     "type": "string"
+    },
+    "availability": {
+     "anyOf": [
+      {
+       "additionalProperties": false,
+       "properties": {
+        "canBuy": {
+         "type": "boolean"
+        },
+        "canSell": {
+         "type": "boolean"
+        },
+        "checkedAt": {
+         "type": "string"
+        },
+        "fromUsd": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "maxTradableUsd": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "status": {
+         "enum": [
+          "available_now",
+          "available_from",
+          "waiting_for_market",
+          "insufficient_liquidity",
+          "alternative_route",
+          "restricted",
+          "data_unavailable",
+          "not_checked"
+         ],
+         "type": "string"
+        },
+        "venue": {
+         "default": null,
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "required": [
+        "status",
+        "fromUsd",
+        "maxTradableUsd",
+        "canBuy",
+        "canSell",
+        "checkedAt",
+        "venue"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "chain": {
+     "enum": [
+      "ethereum",
+      "bsc",
+      "solana",
+      "sepolia",
+      "bsc-testnet",
+      "solana-devnet",
+      "mock"
+     ],
+     "type": "string"
+    },
+    "depth": {
+     "enum": [
+      "quick",
+      "full"
+     ],
+     "type": "string"
+    },
+    "state": {
+     "enum": [
+      "idle",
+      "waiting",
+      "running",
+      "done",
+      "failed"
+     ],
+     "type": "string"
+    },
+    "steps": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "costPct": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "status": {
+        "type": "string"
+       },
+       "usd": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "usd",
+       "costPct",
+       "status"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "wait": {
+     "anyOf": [
+      {
+       "additionalProperties": false,
+       "properties": {
+        "until": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "why": {
+         "enum": [
+          "budget",
+          "cooldown",
+          "retry",
+          "buys",
+          "queue_full"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "why",
+        "until"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "chain",
+    "address",
+    "depth",
+    "state",
+    "wait",
+    "steps",
+    "availability"
+   ],
+   "type": "object"
+  },
   "GET /api/tradability/:chain/:address 200": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
@@ -24209,6 +24454,298 @@
       "number",
       "null"
      ]
+    },
+    "quick": {
+     "additionalProperties": false,
+     "properties": {
+      "alternatives": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "amountOut": {
+          "anyOf": [
+           {
+            "pattern": "^\\d+$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "error": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "executable": {
+          "type": "boolean"
+         },
+         "priceImpactBps": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "router": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "source": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "source",
+         "router",
+         "executable",
+         "amountOut",
+         "priceImpactBps",
+         "error"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "amountIn": {
+       "pattern": "^\\d+$",
+       "type": "string"
+      },
+      "buy": {
+       "anyOf": [
+        {
+         "additionalProperties": false,
+         "properties": {
+          "amountOut": {
+           "anyOf": [
+            {
+             "pattern": "^\\d+$",
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "error": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "executable": {
+           "type": "boolean"
+          },
+          "priceImpactBps": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "router": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "source": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "source",
+          "router",
+          "executable",
+          "amountOut",
+          "priceImpactBps",
+          "error"
+         ],
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "checkedAt": {
+       "type": "string"
+      },
+      "paths": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "amountOut": {
+          "anyOf": [
+           {
+            "pattern": "^\\d+$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "best": {
+          "type": "boolean"
+         },
+         "costPct": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "error": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "from": {
+          "type": "string"
+         },
+         "fromSymbol": {
+          "type": "string"
+         },
+         "hub": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "route": {
+          "enum": [
+           "direct",
+           "via_hub"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "from",
+         "fromSymbol",
+         "route",
+         "hub",
+         "amountOut",
+         "costPct",
+         "best",
+         "error"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "reason": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "referenceDeviationPct": {
+       "type": [
+        "number",
+        "null"
+       ]
+      },
+      "roundTripCostPct": {
+       "type": [
+        "number",
+        "null"
+       ]
+      },
+      "sell": {
+       "anyOf": [
+        {
+         "additionalProperties": false,
+         "properties": {
+          "amountOut": {
+           "anyOf": [
+            {
+             "pattern": "^\\d+$",
+             "type": "string"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          },
+          "error": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "executable": {
+           "type": "boolean"
+          },
+          "priceImpactBps": {
+           "type": [
+            "number",
+            "null"
+           ]
+          },
+          "router": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "source": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "source",
+          "router",
+          "executable",
+          "amountOut",
+          "priceImpactBps",
+          "error"
+         ],
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "status": {
+       "enum": [
+        "TRADABLE",
+        "TRADABLE_WITH_LIMITS",
+        "INSUFFICIENT_LIQUIDITY",
+        "EXCESSIVE_PRICE_IMPACT",
+        "NO_BUY_ROUTE",
+        "NO_SELL_ROUTE",
+        "MARKET_CLOSED",
+        "REFERENCE_PRICE_UNAVAILABLE",
+        "STALE_DATA",
+        "PROVIDER_UNAVAILABLE",
+        "ACCESS_RESTRICTED",
+        "HALTED",
+        "INSUFFICIENT_GAS",
+        "UNKNOWN"
+       ],
+       "type": "string"
+      },
+      "usd": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "usd",
+      "amountIn",
+      "status",
+      "reason",
+      "buy",
+      "sell",
+      "alternatives",
+      "roundTripCostPct",
+      "referenceDeviationPct"
+     ],
+     "type": "object"
     },
     "quoteAsset": {
      "type": "string"
@@ -39069,6 +39606,21 @@
     "applied",
     "strategies"
    ],
+   "type": "object"
+  },
+  "POST /api/tokens/:chain/:address/check body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "depth": {
+     "default": "quick",
+     "enum": [
+      "quick",
+      "full"
+     ],
+     "type": "string"
+    }
+   },
    "type": "object"
   },
   "POST /api/tokens/import body": {

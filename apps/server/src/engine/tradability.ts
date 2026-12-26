@@ -1,6 +1,7 @@
 import {
   CHAIN_STABLES,
   CHAINS,
+  DEFAULT_BUY_USD,
   DEFAULT_PLACEMENT_RULES,
   minBuyOf,
   NO_FILL_STATUSES,
@@ -18,6 +19,7 @@ import type { Store } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { classifyFailure } from "./failure.ts";
+import { keepAssessment, saveQuick, storedRecord } from "./measurements.ts";
 
 /**
  * Whether a token can be bought, and sold back, for given amounts, from executable quotes: stablecoin → token, then token →
@@ -299,8 +301,147 @@ export async function stockPaths(
   return out;
 }
 
+interface AssessDeps {
+  store: Store;
+  chains: ChainRegistry;
+  catalog: TokenCatalog;
+}
+
+/** What every size of one token's check is quoted with. */
+interface Quoting {
+  deps: AssessDeps;
+  driver: ChainDriver;
+  chain: ChainKey;
+  token: string;
+  meta: Token | null;
+  quoteAsset: string;
+  stableDecimals: number;
+  min: MinBuy | null;
+  maxImpactBps: number;
+  wallet: string;
+}
+
+async function quotingOf(deps: AssessDeps, i: { chain: ChainKey; token: string; maxImpactBps?: number }): Promise<Quoting> {
+  const driver = deps.chains.get(i.chain);
+  const token = normalizeAsset(i.chain, i.token);
+  const stables = CHAIN_STABLES[i.chain].map((s) => normalizeAsset(i.chain, s.address));
+  // The stablecoin itself is quoted against the chain's next one: against itself there is nothing to quote.
+  const quoteAsset = stables.find((s) => s !== token) ?? stables[0];
+  if (!quoteAsset) throw new Error(`No stablecoin to quote against on ${CHAINS[i.chain].name}`);
+  // Only tokens already in the catalog: an assessment adds nothing to it (importing a token is an admin action), so what a
+  // read-only key can make the engine store stays bounded by the catalog.
+  const meta = deps.store.getToken(i.chain, token);
+  if (!meta && !stables.includes(token)) throw new NotInCatalogError(token);
+  return {
+    deps,
+    driver,
+    chain: i.chain,
+    token,
+    meta,
+    quoteAsset,
+    stableDecimals: await deps.catalog.decimals(i.chain, quoteAsset),
+    min: orderMinimum(deps.store, meta),
+    maxImpactBps: i.maxImpactBps ?? 300,
+    wallet: quoteWallet(i.chain),
+  };
+}
+
+async function referenceOf({ deps, chain, token, meta }: Quoting, out: bigint, usd: number): Promise<Reference> {
+  if (meta?.assetClass !== "stock") return { deviationPct: null, note: null };
+  const ref = await deps.catalog.stockReference(chain, token).catch(() => null);
+  if (!ref) return { deviationPct: null, note: deps.catalog.referenceFailure(chain, token)?.reason ?? "no current reference share price" };
+  const shares = (Number(out) / 10 ** meta.decimals) * ref.unitsPerToken;
+  return { deviationPct: shares > 0 ? hundredths((usd / shares / ref.priceUsd - 1) * 100) : null, note: null };
+}
+
+/** What the venues beyond the pinned route offer for a buy. Optional and read-only: one that fails costs its own line, never the assessment. */
+async function otherVenues({ driver, quoteAsset, token }: Quoting, amountIn: bigint): Promise<{ alternatives: Venue[]; unreachable: string[] }> {
+  if (!driver.readOnlyQuotes) return { alternatives: [], unreachable: [] };
+  try {
+    const quotes = await driver.readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn });
+    return { alternatives: quotes.map(readOnlyVenue), unreachable: quotes.filter((q) => q.unavailable).map((q) => q.source) };
+  } catch (err) {
+    const error = errorMessage(err).slice(0, 200);
+    return { alternatives: [{ source: "read-only", router: null, executable: false, amountOut: null, priceImpactBps: null, error }], unreachable: [] };
+  }
+}
+
+/** The size without a buy: why the pinned route has none, and which other venue quotes it. */
+function noBuy(base: Omit<Size, "status" | "reason">, err: unknown, others: Awaited<ReturnType<typeof otherVenues>>): Size {
+  const f = statusOfFailure(err, "buy");
+  const { alternatives, unreachable } = others;
+  const better = alternatives.find((a) => a.amountOut !== null);
+  // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
+  if (f.status === "NO_BUY_ROUTE" && !better && unreachable.length > 0)
+    return { ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` };
+  const quotes =
+    better && `${better.source} quotes it (${better.executable ? "executable with the venue on, when the wallet is funded" : "not executable here"})`;
+  return { ...base, alternatives, status: f.status, reason: quotes ? `${f.reason}; ${quotes}` : f.reason };
+}
+
+/**
+ * One size, both ways. `quick` asks only for what decides whether it can be bought and sold back: the other venues where the pinned route
+ * has none, or where the token's own venue fills it (`min`), and no paths from other stablecoins.
+ */
+async function quoteSize(q: Quoting, usd: number, quick: boolean): Promise<Size> {
+  const { driver, meta, quoteAsset, token, wallet } = q;
+  const amountIn = BigInt(Math.floor(usd * 10 ** q.stableDecimals));
+  const base = {
+    usd,
+    amountIn: amountIn.toString(),
+    buy: null,
+    sell: null,
+    alternatives: [],
+    roundTripCostPct: null,
+    referenceDeviationPct: null,
+    ...(quick ? {} : { paths: [] as NonNullable<Size["paths"]> }),
+  };
+  if (amountIn <= 0n) return { ...base, status: "UNKNOWN", reason: "below the stablecoin's smallest unit" };
+  if (meta?.stock?.halted) return { ...base, status: "HALTED", reason: "the issuer halted trading" };
+  // A quick check waited for its turn already, and never starts while a buy is due (availability-checks.ts).
+  if (!quick) await yieldToBuys(q.deps.store);
+  // Venues with a limit of their own: asked along with the buy.
+  const asked = quick && !q.min ? null : otherVenues(q, amountIn);
+  const none = { alternatives: [], unreachable: [] };
+  const ordered = (size: Size) =>
+    q.min ? byOrderVenue(driver, size, { min: q.min, quoteAsset, token, maxImpactBps: q.maxImpactBps, toReference: (out) => referenceOf(q, out, usd) }) : size;
+  let buy: SwapQuote;
+  try {
+    buy = await driver.quote({ assetIn: quoteAsset, assetOut: token, amountIn, slippageBps: 100, wallet });
+  } catch (err) {
+    const untold = statusOfFailure(err, "buy").status !== "NO_BUY_ROUTE";
+    return ordered(noBuy(base, err, await (asked ?? (untold ? none : otherVenues(q, amountIn)))));
+  }
+  if (buy.expectedOut <= 0n) {
+    const { alternatives } = await (asked ?? none);
+    return ordered({ ...base, alternatives, buy: venueOf(buy, true), status: "INSUFFICIENT_LIQUIDITY", reason: "the route returns nothing for this amount" });
+  }
+  let sellFailure: { status: TradabilityStatus; reason: string } | null = null;
+  const [sell, reference, { alternatives }] = await Promise.all([
+    driver.quote({ assetIn: token, assetOut: quoteAsset, amountIn: buy.expectedOut, slippageBps: 100, wallet }).catch((err: unknown) => {
+      sellFailure = statusOfFailure(err, "sell");
+      return null;
+    }),
+    referenceOf(q, buy.expectedOut, usd),
+    asked ?? none,
+  ]);
+  const roundTrip = sell ? (1 - Number(sell.expectedOut) / Number(amountIn)) * 100 : null;
+  // A stock bought from the chain's other stablecoins: straight, or through the hub (engine/conversion.ts), as the engine would choose.
+  const paths = !quick && meta?.assetClass === "stock" ? await stockPaths(driver, q.deps, q.chain, quoteAsset, token, usd, buy.expectedOut, wallet) : null;
+  return ordered({
+    ...base,
+    ...(paths && { paths }),
+    buy: venueOf(buy, true),
+    sell: sell ? venueOf(sell, true) : null,
+    alternatives,
+    roundTripCostPct: roundTrip === null ? null : hundredths(roundTrip),
+    referenceDeviationPct: reference.deviationPct,
+    ...withReference(judge({ impactBps: buy.priceImpactBps, roundTripPct: roundTrip, sellFailure, maxImpactBps: q.maxImpactBps }), reference),
+  });
+}
+
 export async function assessTradability(
-  deps: { store: Store; chains: ChainRegistry; catalog: TokenCatalog },
+  deps: AssessDeps,
   i: {
     chain: ChainKey;
     token: string;
@@ -308,137 +449,55 @@ export async function assessTradability(
     maxImpactBps?: number;
     /** Stop at the first size that doesn't fill: larger ones don't either (the liquidity measurer's ladder, ADR 0007). */
     stopAfterNoFill?: boolean;
+    /** Each size as it is answered. */
+    onSize?: (size: Size) => void;
   },
 ): Promise<Tradability> {
-  const driver = deps.chains.get(i.chain);
-  const token = normalizeAsset(i.chain, i.token);
-  const stable = CHAIN_STABLES[i.chain][0];
-  if (!stable) throw new Error(`No stablecoin to quote against on ${CHAINS[i.chain].name}`);
-  const quoteAsset = normalizeAsset(i.chain, stable.address);
-  // Only tokens already in the catalog: an assessment adds nothing to it (importing a token is an admin action), so what a
-  // read-only key can make the engine store stays bounded by the catalog.
-  const meta = deps.store.getToken(i.chain, token);
-  if (!meta && !CHAIN_STABLES[i.chain].some((s) => normalizeAsset(i.chain, s.address) === token)) {
-    throw new NotInCatalogError(token);
-  }
-  const stableDecimals = await deps.catalog.decimals(i.chain, quoteAsset);
-  const maxImpact = i.maxImpactBps ?? 300;
-  const wallet = quoteWallet(i.chain);
+  const q = await quotingOf(deps, i);
   const sizes: Size[] = [];
-  const min = orderMinimum(deps.store, meta);
-  const toReference = async (out: bigint, usd: number): Promise<Reference> => {
-    if (meta?.assetClass !== "stock") return { deviationPct: null, note: null };
-    const ref = await deps.catalog.stockReference(i.chain, token).catch(() => null);
-    if (!ref) return { deviationPct: null, note: deps.catalog.referenceFailure(i.chain, token)?.reason ?? "no current reference share price" };
-    const shares = (Number(out) / 10 ** meta.decimals) * ref.unitsPerToken;
-    return { deviationPct: shares > 0 ? hundredths((usd / shares / ref.priceUsd - 1) * 100) : null, note: null };
-  };
-  const add = async (size: Size) => {
-    const reference = (out: bigint) => toReference(out, size.usd);
-    sizes.push(min ? await byOrderVenue(driver, size, { min, quoteAsset, token, maxImpactBps: maxImpact, toReference: reference }) : size);
-  };
-
   for (const usd of [...(i.sizesUsd ?? DEFAULT_SIZES_USD)].sort((a, b) => a - b)) {
     // A larger size than one that didn't fill isn't quoted: it costs requests and can only fail too.
     if (i.stopAfterNoFill && sizes.some((s) => NO_FILL_STATUSES.has(s.status))) break;
-    const amountIn = BigInt(Math.floor(usd * 10 ** stableDecimals));
-    const base = {
-      usd,
-      amountIn: amountIn.toString(),
-      buy: null,
-      sell: null,
-      alternatives: [],
-      roundTripCostPct: null,
-      referenceDeviationPct: null,
-      paths: [] as NonNullable<Size["paths"]>,
-    };
-    if (amountIn <= 0n) {
-      sizes.push({ ...base, status: "UNKNOWN", reason: "below the stablecoin's smallest unit" });
-      continue;
-    }
-    if (meta?.stock?.halted) {
-      sizes.push({ ...base, status: "HALTED", reason: "the issuer halted trading" });
-      continue;
-    }
-    await yieldToBuys(deps.store);
-    // Optional and read-only: a venue that fails here costs its own line, never the assessment.
-    const unreachable: string[] = [];
-    const alternatives = driver.readOnlyQuotes
-      ? await driver
-          .readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn })
-          .then((qs) => {
-            unreachable.push(...qs.filter((q) => q.unavailable).map((q) => q.source));
-            return qs.map(readOnlyVenue);
-          })
-          .catch((err: unknown) => [
-            { source: "read-only", router: null, executable: false, amountOut: null, priceImpactBps: null, error: errorMessage(err).slice(0, 200) },
-          ])
-      : [];
-    let buy: SwapQuote;
-    try {
-      buy = await driver.quote({ assetIn: quoteAsset, assetOut: token, amountIn, slippageBps: 100, wallet });
-    } catch (err) {
-      const f = statusOfFailure(err, "buy");
-      const better = alternatives.find((a) => a.amountOut !== null);
-      // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
-      if (f.status === "NO_BUY_ROUTE" && !better && unreachable.length > 0) {
-        sizes.push({ ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` });
-        continue;
-      }
-      await add({
-        ...base,
-        alternatives,
-        status: f.status,
-        reason: better
-          ? `${f.reason}; ${better.source} quotes it (${better.executable ? "executable with the venue on, when the wallet is funded" : "not executable here"})`
-          : f.reason,
-      });
-      continue;
-    }
-    if (buy.expectedOut <= 0n) {
-      await add({ ...base, alternatives, buy: venueOf(buy, true), status: "INSUFFICIENT_LIQUIDITY", reason: "the route returns nothing for this amount" });
-      continue;
-    }
-    let sell: SwapQuote | null = null;
-    let sellFailure: { status: TradabilityStatus; reason: string } | null = null;
-    try {
-      sell = await driver.quote({ assetIn: token, assetOut: quoteAsset, amountIn: buy.expectedOut, slippageBps: 100, wallet });
-    } catch (err) {
-      sellFailure = statusOfFailure(err, "sell");
-    }
-    const roundTrip = sell ? (1 - Number(sell.expectedOut) / Number(amountIn)) * 100 : null;
-    const reference = await toReference(buy.expectedOut, usd);
-    const verdict = withReference(judge({ impactBps: buy.priceImpactBps, roundTripPct: roundTrip, sellFailure, maxImpactBps: maxImpact }), reference);
-    // A stock bought from the chain's other stablecoins: straight, or through the hub (engine/conversion.ts), as the engine would choose.
-    const paths = meta?.assetClass === "stock" ? await stockPaths(driver, deps, i.chain, quoteAsset, token, usd, buy.expectedOut, wallet) : [];
-    await add({
-      ...base,
-      paths,
-      buy: venueOf(buy, true),
-      sell: sell ? venueOf(sell, true) : null,
-      alternatives,
-      roundTripCostPct: roundTrip === null ? null : hundredths(roundTrip),
-      referenceDeviationPct: reference.deviationPct,
-      ...verdict,
-    });
+    const size = await quoteSize(q, usd, false);
+    sizes.push(size);
+    i.onSize?.(size);
   }
   const result: Tradability = {
     chain: i.chain,
-    token,
-    symbol: meta?.symbol ?? null,
-    quoteAsset,
+    token: q.token,
+    symbol: q.meta?.symbol ?? null,
+    quoteAsset: q.quoteAsset,
     checkedAt: new Date().toISOString(),
     sizes,
     maxTradableUsd: maxTradable(sizes),
     status: sizes[0]?.status ?? "UNKNOWN",
   };
-  deps.store.setKv(`tradability:${i.chain}:${token}`, result);
+  keepAssessment(deps.store, result, i.stopAfterNoFill === true);
   return result;
 }
 
-/** The last assessment of a token, if any (check checkedAt: quotes age fast). */
+/** The smallest buy a quick check may ask about: the usual one, or the smallest order the token's own venue takes. */
+const quickBuyUsd = (q: Quoting): number => Math.max(DEFAULT_BUY_USD, q.min?.usd ?? 0);
+
+/**
+ * Whether the token can be bought now, and sold back, at one usual buy: judged as `assessTradability` judges that size, with only the
+ * requests the answer needs. Kept beside the token's measurement. False: a venue didn't answer, and nothing is stored.
+ */
+export async function quickCheck(deps: AssessDeps, i: { chain: ChainKey; token: string }): Promise<boolean> {
+  const q = await quotingOf(deps, i);
+  const size = await quoteSize(q, quickBuyUsd(q), true);
+  // Bought, but nobody said what selling it back gives: half an answer.
+  const half = size.buy !== null && size.sell === null && (size.status === "TRADABLE_WITH_LIMITS" || size.status === "REFERENCE_PRICE_UNAVAILABLE");
+  if (size.status === "PROVIDER_UNAVAILABLE" || size.status === "UNKNOWN" || half) return false;
+  const of = { chain: i.chain, token: q.token, symbol: q.meta?.symbol ?? null, quoteAsset: q.quoteAsset };
+  saveQuick(deps.store, of, { ...size, checkedAt: new Date().toISOString() });
+  return true;
+}
+
+/** The last measurement of a token, if any (check checkedAt: quotes age fast). A quick check alone is none. */
 export function lastTradability(store: Store, chain: ChainKey, token: string): Tradability | null {
-  const t = store.getKv<Tradability>(`tradability:${chain}:${normalizeAsset(chain, token)}`);
-  const ordered = t?.sizes.some((s) => s.buy?.source === "jupiter-order") ?? false;
-  return t && ordered && !store.getSettings().venues.jupiterOrder.enabled ? withoutOrders(t) : t;
+  const t = storedRecord(store, chain, normalizeAsset(chain, token));
+  if (!t || (t.quick && t.sizes.length === 0)) return null;
+  const ordered = t.sizes.some((s) => s.buy?.source === "jupiter-order");
+  return ordered && !store.getSettings().venues.jupiterOrder.enabled ? withoutOrders(t) : t;
 }

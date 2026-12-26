@@ -300,7 +300,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
     },
   );
 
-  // Browsing: stored measurements ranked by the placement rules. A page queues a few measurements at most (engine/asset-catalog.ts).
+  // Browsing: stored measurements ranked by the placement rules. A page asks for no measurement (engine/asset-catalog.ts).
   const pages = new AssetCatalogPages({ store: app.store, chains: app.chains, prices: app.prices, liquidity: app.liquidity, funds: app.catalog.funds });
   r.get(
     "/api/assets/catalog",

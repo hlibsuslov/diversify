@@ -31,6 +31,7 @@ import { registerTradingRoutes } from "./routes-trading.ts";
 import { registerDiagnosticsRoutes } from "./routes-diagnostics.ts";
 import { registerRunRoutes } from "./routes-runs.ts";
 import { registerAssetRoutes } from "./routes-assets.ts";
+import { registerCheckRoutes } from "./routes-checks.ts";
 import { registerPrimaryRoutes } from "./routes-primary.ts";
 import { registerTransferRequestRoutes } from "./routes-transfer-requests.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
@@ -112,6 +113,7 @@ const READ_POSTS: RegExp[] = [
   /^\/api\/strategies\/[^/]+\/next-split$/,
   // Tradability: quotes only, nothing moves.
   /^\/api\/tradability$/,
+  /^\/api\/tokens\/[^/]+\/[^/]+\/check$/,
   /^\/api\/baskets\/[^/]+\/tradability$/,
   // A basket checked before it is saved: the same rules, nothing stored or measured.
   /^\/api\/baskets\/check$/,
@@ -264,6 +266,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerDiagnosticsRoutes(api, app);
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);
+  registerCheckRoutes(api, app);
   registerPrimaryRoutes(api, app);
   registerTransferRequestRoutes(api, app);
   registerConvertRoutes(api, app);
