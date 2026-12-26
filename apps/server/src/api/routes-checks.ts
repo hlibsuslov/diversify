@@ -29,7 +29,7 @@ export function registerCheckRoutes(r: ZodApi, app: App): void {
       if (!app.chains.enabled(chain))
         throw new HttpError(400, "chain_disabled", `${CHAINS[chain].name} is disabled on this server`, "Pick an enabled chain (get_capabilities).");
       try {
-        return app.checks.start({ ...checked(chain, req.params.address), depth: req.body.depth });
+        return app.checks.start({ ...checked(chain, req.params.address), depth: req.body.depth }, req.principal?.kind === "apikey");
       } catch (err) {
         if (!(err instanceof TooManyChecksError)) throw err;
         throw new HttpError(429, "too_many_operations", err.message, "Wait for some of them to end, then ask again.");

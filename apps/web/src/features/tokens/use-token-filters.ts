@@ -110,7 +110,7 @@ function usePaging(setParams: ReturnType<typeof useSearchParams>[1]) {
   const setPage = useCallback(
     (page: number, { replace = false }: { replace?: boolean } = {}) => {
       const prev = currentParams();
-      setParams(withPage(prev, page, pageSizeOf(prev, remembered)), { replace });
+      setParams(withPage(prev, page, pageSizeOf(prev, remembered), remembered), { replace });
     },
     [setParams, remembered],
   );
@@ -167,10 +167,9 @@ export function useTokenFilters() {
         set("dir", dir === defaultDir(sort) ? undefined : dir);
       }
       // Other conditions make another list: back to its first page.
-      next.delete("page");
-      setParams(next, { replace: true });
+      setParams(withPage(next, 0, pageSizeOf(prev, remembered), remembered), { replace: true });
     },
-    [setParams],
+    [setParams, remembered],
   );
 
   /** A column header or the sort menu: another key starts that sort, the same key flips its direction. */

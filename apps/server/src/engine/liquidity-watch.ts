@@ -84,7 +84,7 @@ export type EnqueueResult =
 export interface LiquidityWatchDeps {
   store: Store;
   chainEnabled: (chain: ChainKey) => boolean;
-  assess: (i: { chain: ChainKey; token: string; sizesUsd: number[]; stopAfterNoFill: boolean }) => Promise<Tradability>;
+  assess: (i: { chain: ChainKey; token: string; sizesUsd: number[]; stopAfterNoFill: boolean; keep: false }) => Promise<Tradability>;
   /** A real buy is due: pending and due now, or being quoted or simulated. */
   buysDue: () => boolean;
   /** Each provider's share for measuring; none: unbudgeted (tests, the simulator). */
@@ -346,7 +346,10 @@ export class LiquidityWatch {
       if (!retrying && retry !== null) this.db.prepare("UPDATE liquidity_due SET missing = NULL WHERE chain = ? AND token = ?").run(row.chain, row.token);
       const fresh = { ...row, missing: retrying ? row.missing : null };
       const provider = providerOf(row.chain);
-      const budget = provider && this.deps.budget ? this.deps.budget.waitMs(provider, this.cost(fresh), now, { looked: row.priority === PRIORITY.looked }) : 0;
+      const budget =
+        provider && this.deps.budget
+          ? this.deps.budget.waitMs(provider, this.cost(fresh), now, row.priority === PRIORITY.looked ? { looked: true } : { ownPace: true })
+          : 0;
       if (budget > 0) {
         wait = Math.min(wait, budget);
         continue;
@@ -372,7 +375,6 @@ export class LiquidityWatch {
 
     const { store } = this.deps;
     const key = `${row.chain}:${row.token}`;
-    const before = lastTradability(store, row.chain, row.token);
     const retry = row.missing !== null;
     const provider = providerOf(row.chain);
     const now = () => this.now().getTime();
@@ -380,12 +382,13 @@ export class LiquidityWatch {
     try {
       await this.refreshMarket(row);
       const sizesUsd = this.sizesToMeasure(row);
-      const t = await withRpcPriority(3, () => this.deps.assess({ chain: row.chain, token: row.token, sizesUsd, stopAfterNoFill: true }));
+      const t = await withRpcPriority(3, () => this.deps.assess({ chain: row.chain, token: row.token, sizesUsd, stopAfterNoFill: true, keep: false }));
       if (provider) this.deps.budget?.spend(provider, this.cost(row, t.sizes.length), now());
-      // assessTradability stored what it got; what is kept is that merged with the last one (answered sizes are never thrown away).
-      // A try where the venue answered nothing changes nothing.
-      const merged = t.sizes.some((s) => !unanswered(s)) ? mergeMeasurement(before, t, retry, now()) : null;
-      saveMeasurement(store, row.chain, row.token, merged ?? before);
+      // Merged with the last one (answered sizes are never thrown away), read now: a person's check may have stored a newer one while this
+      // was quoting. A try where the venue answered nothing changes nothing.
+      const last = lastTradability(store, row.chain, row.token);
+      const merged = t.sizes.some((s) => !unanswered(s)) ? mergeMeasurement(last, t, retry, now()) : null;
+      if (merged) saveMeasurement(store, row.chain, row.token, merged);
       // Still to measure: what the venue didn't answer this time (a size shown from the last try is not a new answer).
       const kept = new Set((merged ?? t).sizes.map((s) => s.usd));
       const missing = t.sizes.filter((s) => unanswered(s) && kept.has(s.usd)).map((s) => s.usd);

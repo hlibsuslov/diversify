@@ -62,7 +62,7 @@ describe("/api/tokens/:chain/:address/check", () => {
     expect((await post(url(mBTC, "solana"))).json()).toMatchObject({ error: "chain_disabled" });
     expect((await post(url(mBTC), { depth: "deep" })).statusCode).toBe(400);
     vi.spyOn(app.checks, "start").mockImplementation(() => {
-      throw new TooManyChecksError();
+      throw new TooManyChecksError(20);
     });
     expect((await post(url(mBTC))).statusCode).toBe(429);
   });

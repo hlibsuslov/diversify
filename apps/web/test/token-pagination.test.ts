@@ -49,6 +49,8 @@ describe("page and size in the address", () => {
   it("writes page and size together and leaves out the defaults", () => {
     expect(withPage(url("q=a"), 3, 100).toString()).toBe("q=a&page=3&size=100");
     expect(withPage(url("page=3&size=100"), 0, 50).toString()).toBe("");
+    // Another size than the remembered one: a first page without it would open with that one.
+    expect(withPage(url("page=1"), 0, 50, 100).toString()).toBe("size=50");
   });
 
   it("gives the filters a page and a size", () => {

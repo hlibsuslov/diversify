@@ -88,7 +88,7 @@ export async function runCheck(qc: QueryClient, asked: Asked): Promise<CheckView
 export function useAvailabilityCheck(chain: ChainKey, address: string, depth: AvailabilityDepth, opts: { read?: boolean } = {}) {
   const qc = useQueryClient();
   const read = opts.read ?? false;
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: checkKey({ chain, address, depth }),
     queryFn: async ({ signal }): Promise<CheckView> => ({
       ...(await api.get<AvailabilityCheck>(pathOf({ chain, address, depth }), { depth }, signal)),
@@ -102,5 +102,5 @@ export function useAvailabilityCheck(chain: ChainKey, address: string, depth: Av
     // Started from another tab, or before this page was loaded.
     if (read && pending) void runCheck(qc, { chain, address, depth });
   }, [qc, read, pending, chain, address, depth]);
-  return { check: data, pending, start: () => runCheck(qc, { chain, address, depth }) };
+  return { check: data, pending, lost: isError && !data, reread: refetch, start: () => runCheck(qc, { chain, address, depth }) };
 }

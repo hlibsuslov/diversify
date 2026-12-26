@@ -452,6 +452,8 @@ export async function assessTradability(
     stopAfterNoFill?: boolean;
     /** Each size as it is answered. */
     onSize?: (size: Size) => void;
+    /** False: the caller stores it (the measuring queue, which merges it by its own rules). */
+    keep?: boolean;
   },
 ): Promise<Tradability> {
   const q = await quotingOf(deps, i);
@@ -473,7 +475,7 @@ export async function assessTradability(
     maxTradableUsd: maxTradable(sizes),
     status: sizes[0]?.status ?? "UNKNOWN",
   };
-  keepAssessment(deps.store, result, i.stopAfterNoFill === true);
+  if (i.keep !== false) keepAssessment(deps.store, result, i.stopAfterNoFill === true);
   return result;
 }
 

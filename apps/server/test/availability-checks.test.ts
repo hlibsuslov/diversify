@@ -15,8 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type App, createApp } from "../src/app.ts";
 import { JupiterError } from "../src/chains/solana/jupiter.ts";
 import { loadConfig } from "../src/config.ts";
-import { CHECK_WAIT_MS, FRESH_CHECK_MS, MAX_CHECKS, TooManyChecksError } from "../src/engine/availability-checks.ts";
-import { LOOKED_SHARE, MEASURE_BUDGET, MeasureBudget } from "../src/engine/liquidity-budget.ts";
+import { CHECK_WAIT_MS, FRESH_CHECK_MS, MAX_CHECKS, MAX_KEY_CHECKS, TooManyChecksError } from "../src/engine/availability-checks.ts";
+import { KEY_AHEAD_MS, LOOKED_SHARE, MEASURE_BUDGET, MeasureBudget } from "../src/engine/liquidity-budget.ts";
 import { saveMeasurement, storedRecord } from "../src/engine/measurements.ts";
 import { assessTradability, lastTradability } from "../src/engine/tradability.ts";
 import { COIN, ONDO, type PacedVenue, pacedVenue, SOL_USDC, STOCK, storedLadder, timed, useVenue } from "./support/paced-venue.ts";
@@ -227,6 +227,59 @@ describe("what is stored survives", () => {
     expect(storedRecord(app.store, "solana", COIN)!.quick).toEqual(quick);
   });
 
+  it("a full check keeps all it was told, whatever an older failure of a smaller size says", async () => {
+    saveMeasurement(app.store, "solana", COIN, storedLadder(COIN, ago(3)));
+    venue.refuse = ({ amountIn }) => (amountIn === 1_000_000n ? noRoute() : null);
+    await timed(() => assessTradability(app, { chain: "solana", token: COIN, sizesUsd: [1] }));
+    await later(60_000);
+    expect((await check(COIN, "full")).value.state).toBe("done");
+    const t = lastTradability(app.store, "solana", COIN)!;
+    expect(t.sizes.filter((s) => LIQUIDITY_LADDER_USD.includes(s.usd as never)).map((s) => s.status)).toEqual(LIQUIDITY_LADDER_USD.map(() => "TRADABLE"));
+    expect(placementQuote(t, 5)?.status).toBe("TRADABLE");
+  });
+
+  it("a size that stopped filling takes the older larger ones with it", async () => {
+    saveMeasurement(app.store, "solana", COIN, storedLadder(COIN, ago(3)));
+    venue.refuse = ({ amountIn }) => (amountIn >= 100_000_000n && amountIn < 1_000_000_000n ? noRoute() : null);
+    await check(COIN, "full");
+    expect(lastTradability(app.store, "solana", COIN)!.sizes.map((s) => [s.usd, s.status])).toEqual([
+      [10, "TRADABLE"],
+      [100, "NO_BUY_ROUTE"],
+    ]);
+  });
+
+  it("the queue doesn't put an old measurement over a check that ended while it was quoting", async () => {
+    const old = storedLadder(COIN, ago(31));
+    saveMeasurement(app.store, "solana", COIN, old);
+    vi.spyOn(app.catalog, "refreshMarket").mockResolvedValue(undefined as never);
+    for (const answers of [false, true]) {
+      await later(20 * 60_000); // past the pace and the pause after a failure
+      const newer = storedLadder(COIN, new Date(Date.now() + 5 * 60_000).toISOString(), 0.3);
+      saveMeasurement(app.store, "solana", COIN, old);
+      app.liquidity.enqueue({ chain: "solana", address: COIN });
+      const sent = venue.requests.length;
+      venue.refuse = () => {
+        saveMeasurement(app.store, "solana", COIN, newer);
+        return answers ? null : rateLimit();
+      };
+      await timed(() => app.liquidity.step());
+      expect(venue.requests.length).toBeGreaterThan(sent);
+      const t = lastTradability(app.store, "solana", COIN)!;
+      expect(t.sizes.map((s) => s.checkedAt)).toEqual(newer.sizes.map((s) => s.checkedAt));
+    }
+  });
+
+  it("a new measurement is dated by its own answers, not by a smaller size kept from before", async () => {
+    saveMeasurement(app.store, "solana", COIN, storedLadder(COIN, ago(20), 0.1, [5]));
+    venue.refuse = noRoute;
+    await check(COIN);
+    await later(FRESH_CHECK_MS);
+    venue.refuse = () => null;
+    const { value } = await check(COIN, "full");
+    expect(value.availability?.status).toBe("available_now");
+    expect(Date.parse(value.availability!.checkedAt)).toBeGreaterThan(START.getTime() + FRESH_CHECK_MS);
+  });
+
   it("the list's filters read a quick check like any other", async () => {
     await check(COIN);
     const found = (q: object) => app.store.queryTokens(TokenQuery.parse({ chain: "solana", limit: 50, ...q })).items.map((t) => t.address);
@@ -269,6 +322,43 @@ describe("one check for everyone who asks", () => {
     expect(() => app.checks.start(asked(tokens[MAX_CHECKS]!))).toThrow(TooManyChecksError);
     await later(3 * 60_000);
     expect(tokens.slice(0, MAX_CHECKS).map((t) => app.checks.view(asked(t)).state)).toEqual(Array(MAX_CHECKS).fill("done"));
+  });
+});
+
+describe("API keys and the owner", () => {
+  const seed = (n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const address = `C${"1".repeat(41)}${String.fromCharCode(65 + i)}`;
+      app.store.upsertTokenSeed({ chain: "solana", address, symbol: "T", name: "T", decimals: 6, logoUrl: null, source: "test", verified: true, tags: [] });
+      return address;
+    });
+
+  it("keys can't take every place, and the owner's check goes before theirs", async () => {
+    const tokens = seed(MAX_KEY_CHECKS + 2);
+    for (const t of tokens.slice(0, MAX_KEY_CHECKS)) app.checks.start(asked(t), true);
+    expect(() => app.checks.start(asked(tokens[MAX_KEY_CHECKS]!), true)).toThrow(TooManyChecksError);
+    const own = tokens[MAX_KEY_CHECKS + 1]!;
+    app.checks.start(asked(own));
+    while (app.checks.view(asked(own)).state !== "done") await later(100);
+    expect(app.checks.view(asked(tokens[MAX_KEY_CHECKS - 1]!)).state).toBe("waiting");
+  });
+
+  it("a key waits for the pace earlier than the owner", () => {
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    budget.spend("jupiter", (KEY_AHEAD_MS / 60_000 + 1) * MEASURE_BUDGET.jupiter.keyless.perMin, START.getTime());
+    expect(app.checks.start(asked(STOCK), true)).toMatchObject({ state: "waiting", wait: { why: "budget" } });
+    expect(app.checks.start(asked(COIN)).state).toBe("running");
+  });
+
+  it("clicks never hold up what is about to be bought, and give way to it", () => {
+    const budget = new MeasureBudget(app.store, { jupiterKeyed: () => false });
+    const now = START.getTime();
+    budget.spend("jupiter", 90, now, { click: true });
+    expect(budget.waitMs("jupiter", 12, now, { ownPace: true })).toBe(0);
+    expect(budget.waitMs("jupiter", 12, now)).toBe(10 * 60_000);
+    budget.spend("jupiter", 9, now);
+    expect(budget.waitMs("jupiter", 12, now, { ownPace: true })).toBe(60_000);
+    expect(budget.waitMs("jupiter", 12, now)).toBe(11 * 60_000);
   });
 });
 

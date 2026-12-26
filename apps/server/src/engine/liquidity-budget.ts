@@ -52,6 +52,8 @@ export const LOOKED_SHARE = 0.6;
  * spends the pace, so what comes after waits the longer and the average holds. Ten minutes is 90 keyless requests: about 45 quick checks.
  */
 export const CLICK_AHEAD_MS = 10 * 60_000;
+/** The same for a check an API key asks for: the rest of the ten minutes is left to the owner's clicks. */
+export const KEY_AHEAD_MS = CLICK_AHEAD_MS / 2;
 
 interface Ledger {
   /** UTC day ("2026-12-19") the counts are for. */
@@ -59,6 +61,8 @@ interface Ledger {
   used: Partial<Record<MeasureProvider, number>>;
   /** Epoch ms before which the provider's pace is spent. */
   freeAt: Partial<Record<MeasureProvider, number>>;
+  /** The same without the checks people ask for: the pace of baskets and of tokens about to be bought, which no click may hold up. */
+  queueFreeAt?: Partial<Record<MeasureProvider, number>>;
 }
 
 const KEY = "liquidity-budget";
@@ -82,7 +86,7 @@ export class MeasureBudget {
     const saved = this.store.getKv<Ledger>(KEY);
     // A new day starts the counts again; the pace carries over (it is minutes, not a day's worth).
     if (!saved) return { day: dayOf(now), used: {}, freeAt: {} };
-    return saved.day === dayOf(now) ? saved : { day: dayOf(now), used: {}, freeAt: saved.freeAt };
+    return saved.day === dayOf(now) ? saved : { ...saved, day: dayOf(now), used: {} };
   }
 
   usedToday(provider: MeasureProvider, now: number): number {
@@ -95,19 +99,27 @@ export class MeasureBudget {
     return (this.ledger(now).used[provider] ?? 0) + cost > share ? nextDay(now) : null;
   }
 
-  /** How long before a measurement costing `cost` requests may start on `provider`; 0: now. */
-  waitMs(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean; aheadMs?: number } = {}): number {
+  /**
+   * How long before a measurement costing `cost` requests may start on `provider`; 0: now. `ownPace`: behind the queue's own measurements
+   * only. The average still holds: a click waits for all that was spent, so clicks give way when the queue has much to do.
+   */
+  waitMs(provider: MeasureProvider, cost: number, now: number, opts: { looked?: boolean; aheadMs?: number; ownPace?: boolean } = {}): number {
     const spent = this.spentUntil(provider, cost, now, opts);
     if (spent !== null) return spent - now;
-    return Math.max(0, (this.ledger(now).freeAt[provider] ?? 0) - (opts.aheadMs ?? 0) - now);
+    const l = this.ledger(now);
+    const freeAt = (opts.ownPace ? l.queueFreeAt?.[provider] : undefined) ?? l.freeAt[provider] ?? 0;
+    return Math.max(0, freeAt - (opts.aheadMs ?? 0) - now);
   }
 
-  /** A measurement on `provider` spent `cost` requests. */
-  spend(provider: MeasureProvider, cost: number, now: number): void {
+  /** A measurement on `provider` spent `cost` requests; `click`: a check a person or a key asked for. */
+  spend(provider: MeasureProvider, cost: number, now: number, opts: { click?: boolean } = {}): void {
     if (cost <= 0) return;
     const l = this.ledger(now);
     l.used[provider] = (l.used[provider] ?? 0) + cost;
-    l.freeAt[provider] = Math.max(l.freeAt[provider] ?? 0, now) + (cost / this.limits(provider).perMin) * 60_000;
+    const ms = (cost / this.limits(provider).perMin) * 60_000;
+    const queue = l.queueFreeAt?.[provider] ?? l.freeAt[provider] ?? 0;
+    l.queueFreeAt = { ...l.queueFreeAt, [provider]: opts.click ? queue : Math.max(queue, now) + ms };
+    l.freeAt[provider] = Math.max(l.freeAt[provider] ?? 0, now) + ms;
     this.store.setKv(KEY, l);
   }
 }

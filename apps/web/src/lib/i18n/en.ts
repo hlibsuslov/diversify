@@ -2294,6 +2294,7 @@ export const en = {
       },
       from: "Available from {amount}",
       neverChecked: "No availability check has run for this token yet.",
+      lost: "Couldn't read how its check stands.",
       noSize: "None of the checked sizes could be bought and sold back.",
       sizes: "Sizes from {from} to {to} could be bought and sold back.",
       oneSize: "{amount} could be bought and sold back.",

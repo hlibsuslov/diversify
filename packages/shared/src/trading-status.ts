@@ -65,19 +65,20 @@ export function tradabilitySummary(t: Tradability | null): TradabilitySummary | 
 /**
  * Which size decides: any size that works makes the token available (from the smallest that works; "now" when that is the smallest size
  * quoted). Without one, the reason the smallest size failed decides, and a route only a read-only venue quotes shows as an alternative
- * route.
+ * route. Its time is the latest answer that says so: a size kept from an earlier check doesn't make a new one look old.
  */
 function summaryOf(t: Pick<Tradability, "checkedAt" | "sizes">): TradabilitySummary {
   const working = t.sizes.filter((s) => WORKS.has(s.status));
   const from = least(working.map((s) => s.usd));
   const smallest = working.find((s) => s.usd === from);
   const quotedFrom = least(t.sizes.map((s) => s.usd));
+  const said = (working.length ? working : t.sizes).map((s) => Date.parse(s.checkedAt ?? t.checkedAt));
   const base = {
     fromUsd: from,
     maxTradableUsd: working.length ? Math.max(...working.map((s) => s.usd)) : null,
     canBuy: working.length > 0,
     canSell: t.sizes.some((s) => s.sell !== null),
-    checkedAt: t.checkedAt,
+    checkedAt: said.length ? new Date(Math.max(...said)).toISOString() : t.checkedAt,
     venue: smallest?.buy?.source ?? null,
   };
   if (working.length > 0) return { ...base, status: from !== null && quotedFrom !== null && from > quotedFrom ? "available_from" : "available_now" };

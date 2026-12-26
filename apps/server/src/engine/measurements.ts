@@ -54,26 +54,41 @@ export function keepAssessment(store: Store, next: Tradability, ladder: boolean,
 /**
  * One measurement out of the last one and a new one (ADR 0007, partial profiles). A full measurement keeps from the last one only
  * the sizes it asked about and the venue didn't answer or was shut for, and only when they are less than a day old; a retry of missing sizes keeps
- * everything else of the last one. Sizes past the first one that doesn't fill are dropped (the ladder stops there), unless `stops` is false:
- * sizes somebody named, each its own answer. Each size keeps when it was quoted; the measurement's own time is the oldest of them. Null
- * when no size is answered at all.
+ * everything else of the last one. Of one size the later answer stands: another check may have ended while this one was quoting. Sizes past one
+ * that doesn't fill are dropped (the ladder stops there), unless they were quoted after it or `stops` is false: sizes somebody named, each its
+ * own answer. An older failure below a size that fills now is dropped too. Each size keeps when it was quoted; the measurement's own time is
+ * the oldest of them. Null when no size is answered at all.
  */
 export function mergeMeasurement(prev: Tradability | null, next: Tradability, retry: boolean, now: number, stops = true): Tradability | null {
-  const bySize = new Map<number, Size>();
-  if (retry && prev) for (const s of prev.sizes) bySize.set(s.usd, { ...s, checkedAt: timeOf(s, prev) });
+  type Timed = Size & { checkedAt: string };
+  const bySize = new Map<number, Timed>();
+  const asked = new Set<number>();
+  const at = (s: Timed) => Date.parse(s.checkedAt);
+  const since = Date.parse(next.checkedAt);
+  if (prev)
+    for (const s of prev.sizes) {
+      const old = { ...s, checkedAt: timeOf(s, prev) };
+      if (retry || at(old) > since) bySize.set(s.usd, old);
+    }
   for (const s of next.sizes) {
     const old = prev?.sizes.find((p) => p.usd === s.usd);
     const young = old !== undefined && prev !== null && !unanswered(old) && !shut(old) && now - Date.parse(timeOf(old, prev)) < LIQUIDITY_CAP_MAX_AGE_MS;
-    if (!unanswered(s) && !(shut(s) && young)) bySize.set(s.usd, { ...s, checkedAt: timeOf(s, next) });
-    else if (young && prev) bySize.set(s.usd, { ...old, checkedAt: timeOf(old, prev) });
+    const later = old !== undefined && prev !== null && !unanswered(old) && Date.parse(timeOf(old, prev)) > Date.parse(timeOf(s, next));
+    if (later) bySize.set(s.usd, { ...old, checkedAt: timeOf(old, prev) });
+    else if (!unanswered(s) && !(shut(s) && young)) {
+      bySize.set(s.usd, { ...s, checkedAt: timeOf(s, next) });
+      asked.add(s.usd);
+    } else if (young && prev) bySize.set(s.usd, { ...old, checkedAt: timeOf(old, prev) });
     else if (!bySize.has(s.usd)) bySize.set(s.usd, { ...s, checkedAt: timeOf(s, next) });
   }
-  const sizes = [...bySize.values()].sort((a, b) => a.usd - b.usd);
-  const stop = stops ? sizes.findIndex((s) => NO_FILL_STATUSES.has(s.status)) : -1;
-  if (stop !== -1) sizes.splice(stop + 1);
+  const fills = (s: Timed) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS";
+  const all = [...bySize.values()].sort((a, b) => a.usd - b.usd);
+  const current = all.filter((s) => asked.has(s.usd) || !NO_FILL_STATUSES.has(s.status) || !all.some((x) => x.usd > s.usd && asked.has(x.usd) && fills(x)));
+  const failed = stops ? current.filter((s) => NO_FILL_STATUSES.has(s.status)) : [];
+  const sizes = current.filter((s) => !failed.some((f) => f.usd < s.usd && (unanswered(s) || at(s) <= at(f))));
   if (!sizes.some((s) => !unanswered(s))) return null;
-  const ok = sizes.filter((s) => s.status === "TRADABLE" || s.status === "TRADABLE_WITH_LIMITS");
-  const oldest = Math.min(...sizes.map((s) => Date.parse(s.checkedAt ?? next.checkedAt)));
+  const ok = sizes.filter(fills);
+  const oldest = Math.min(...sizes.map(at));
   return {
     ...next,
     checkedAt: new Date(oldest).toISOString(),

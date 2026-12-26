@@ -33,12 +33,15 @@ export function pageSizeOf(params: URLSearchParams, remembered: number): number 
   return toPageSize(params.get("size")) ?? (Number(params.get("page")) > 0 ? DEFAULT_PAGE_SIZE : remembered);
 }
 
-/** The query string turned to a page (0-based) of a size. Page and size travel together, so the address alone says which rows. */
-export function withPage(params: URLSearchParams, page: number, size: number): URLSearchParams {
+/**
+ * The query string turned to a page (0-based) of a size. Page and size travel together, so the address alone says which rows; a first
+ * page without a size takes the `remembered` one, so another size is written there.
+ */
+export function withPage(params: URLSearchParams, page: number, size: number, remembered = size): URLSearchParams {
   const next = new URLSearchParams(params);
   if (page > 0) next.set("page", String(page));
   else next.delete("page");
-  if (size !== DEFAULT_PAGE_SIZE) next.set("size", String(size));
+  if (size !== DEFAULT_PAGE_SIZE || (page === 0 && size !== remembered)) next.set("size", String(size));
   else next.delete("size");
   return next;
 }

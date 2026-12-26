@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Address } from "@/components/common/address";
 import { ChainBadge } from "@/components/common/chain-badge";
-import { ErrorState } from "@/components/common/states";
+import { ErrorState, RetryLine } from "@/components/common/states";
 import { ContractCheck, ServiceIcon } from "@/components/common/contract-check";
 import { LiquidityTable } from "@/components/common/liquidity-chip";
 import { MarketValue, useFigureNote } from "@/components/common/market-value";
@@ -132,13 +132,13 @@ function AvailabilitySection({ token }: { token: Token }) {
             {pendingLabel(t, (quick.pending ? quick : full).check?.wait)}
             {steps && ` · ${t("tokens.availability.measured", { n: steps.length, of: LIQUIDITY_LADDER_USD.length })}`}
           </>
+        ) : quick.check ? (
+          <>
+            <TradingStatusBadge summary={summary} />
+            <span className="text-muted-foreground">{checkDetail(t, summary)}</span>
+          </>
         ) : (
-          quick.check && (
-            <>
-              <TradingStatusBadge summary={summary} />
-              <span className="text-muted-foreground">{checkDetail(t, summary)}</span>
-            </>
-          )
+          quick.lost && <RetryLine text={t("tokens.availability.lost")} onRetry={() => void quick.reread()} />
         )}
       </div>
       {shown && shown.steps.length > 0 && (
