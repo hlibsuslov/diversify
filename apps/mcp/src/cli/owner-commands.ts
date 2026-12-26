@@ -499,7 +499,10 @@ export function ownerCommands(): Command[] {
       name: "delete_wallet",
       title: "Delete a wallet",
       route: "DELETE /api/wallets/:walletId",
-      input: { walletId: idField("Wallet") },
+      input: {
+        walletId: idField("Wallet"),
+        transactionsChecked: z.boolean().optional().describe("You checked the transactions a refusal listed, on an explorer: none of them can still land."),
+      },
       // routes-trading.ts deletes the key without asking for the password.
       warning: "Its private key is deleted too. Without a backup, or a recovery phrase that covers it, what the wallet holds is lost for good.",
       done: "Deleted.",
