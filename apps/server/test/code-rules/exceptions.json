@@ -177,7 +177,6 @@
     "apps/web/src/features/activity/activity-details.tsx EntryDetails": 34,
     "apps/web/src/features/activity/activity-page.tsx ActivityPage": 57,
     "apps/web/src/features/activity/activity-row.tsx useSingleLine": 26,
-    "apps/web/src/features/activity/move-row.tsx MoveDetails": 26,
     "apps/web/src/features/activity/resolve-transfer-dialog.tsx ResolveForm": 35,
     "apps/web/src/features/activity/system-log.tsx SystemLog": 38,
     "apps/web/src/features/auth/unlock-vault.tsx UnlockVault": 31,

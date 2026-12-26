@@ -14,16 +14,24 @@ function takesNothing(e: ExecutionRow): boolean {
   return e.kind === "close_accounts";
 }
 
+/** The coin an open execution keeps for its network fee. The transfer after a buy has none of its own: what the buy didn't use covers it. */
+function feeKept(store: Store, e: ExecutionRow): bigint {
+  if (typeof e.params.feeReserve === "string") return BigInt(e.params.feeReserve);
+  const buy = e.kind === "forward" && e.parentId ? store.getExecution(e.parentId) : null;
+  if (typeof buy?.params.feeReserve !== "string") return 0n;
+  const left = BigInt(buy.params.feeReserve) - BigInt(buy.feeNative ?? "0");
+  return left > 0n ? left : 0n;
+}
+
 /** Per asset, what open trades and withdrawals of the wallet carry (the coin kept for their network fees included), and what lane transfers speak for (real money only). */
 export function flyingOn(store: Store, walletId: string): Map<string, bigint> {
   const flying = new Map<string, bigint>();
   for (const e of store.executionsByStatus(["pending", "quoted", "simulated", "signed", "submitted", "held"])) {
     if (e.walletId !== walletId || takesNothing(e)) continue;
     flying.set(e.assetIn, (flying.get(e.assetIn) ?? 0n) + (e.kind === "withdraw" ? BigInt(e.amountIn) : e.kind === "forward" ? owedBy(e) : potAmount(e)));
-    // And the coin it was let in on for its network fee, or two queued sends would both count on the same coin (ADR 0006). The transfer
-    // after a conversion's buy has none of its own: the buy's covers both.
-    const kept = e.params.feeReserve ?? (e.kind === "forward" && e.parentId ? store.getExecution(e.parentId)?.params.feeReserve : undefined);
-    if (typeof kept === "string") flying.set(NATIVE, (flying.get(NATIVE) ?? 0n) + BigInt(kept));
+    // And the coin it was let in on for its network fee, or two queued sends would both count on the same coin (ADR 0006).
+    const kept = feeKept(store, e);
+    if (kept > 0n) flying.set(NATIVE, (flying.get(NATIVE) ?? 0n) + kept);
   }
   // A withdrawal of strategies' money whose transfer may or may not have gone: reserved until the owner resolves it (ADR 0006).
   for (const u of unresolvedWithdrawals(store, walletId)) flying.set(u.asset, (flying.get(u.asset) ?? 0n) + u.amount);
@@ -34,9 +42,12 @@ export function flyingOn(store: Store, walletId: string): Map<string, bigint> {
   return flying;
 }
 
-/** The chain's coin on the wallet that is spoken for by anything but transfers of bought coin: its pots, open buys and withdrawals. */
-export function coinClaimedByOthers(store: Store, walletId: string): bigint {
-  return (walletClaims(store, walletId).get(NATIVE) ?? 0n) - coinOwed(store, walletId);
+/**
+ * The chain's coin on the wallet of `transfer` that is spoken for by anything but transfers of bought coin: its pots, open buys and
+ * withdrawals. What `transfer` keeps for its own fee is not another's, or it would wait for itself.
+ */
+export function coinClaimedByOthers(store: Store, transfer: ExecutionRow): bigint {
+  return (walletClaims(store, transfer.walletId).get(NATIVE) ?? 0n) - coinOwed(store, transfer.walletId) - feeKept(store, transfer);
 }
 
 /** Whether anything of the wallet is moving or about to: a transfer that waits for coin above the gas reserve stands still. */

@@ -18,7 +18,14 @@ import { HttpError, requireOwner, type ZodApi } from "./request.ts";
 async function judged<T extends { ok: boolean; message: string }>(probe: KeyProbe, ask: (read: (res: Response) => Promise<boolean>) => Promise<T>): Promise<T> {
   let problem: string | null = null;
   const result = await ask(async (res) => {
-    if (res.ok && probe.unreadable) problem = probe.unreadable(await res.json().catch(() => null));
+    if (res.ok && probe.unreadable)
+      problem = probe.unreadable(
+        await res.json().catch((err: unknown) => {
+          // Not JSON is an answer the engine can't read; a body that never came is a failed request.
+          if (err instanceof SyntaxError) return null;
+          throw err;
+        }),
+      );
     return res.ok;
   });
   return problem === null ? result : { ...result, ok: false, message: problem };

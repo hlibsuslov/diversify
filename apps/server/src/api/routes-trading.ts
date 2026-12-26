@@ -87,6 +87,8 @@ function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void 
   }
 }
 
+type Status = Execution["status"];
+
 const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 /** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
 const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
@@ -237,7 +239,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const usd = await keyBuyUsd(app, e.chain, e.assetIn, BigInt(e.amountIn));
     return { ...key, usd: usd * (1 - countedShareOf(app.store, key.mode, e)) };
   };
-  const transition = (req: FastifyRequest, id: string, from: Execution["status"][], to: Execution["status"], verb: string, buy: KeyBuy | null = null) => {
+  const transition = (req: FastifyRequest, id: string, from: Status[], to: Status, verb: string, buy: KeyBuy | null = null, kept: bigint | null = null) => {
     // A price or a balance may have been waited for: the bounds of a key that asks may have changed since.
     assertKeyReach(app, req);
     const e = app.store.getExecution(id);
@@ -261,9 +263,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
         ...(verb === "retry" ? { attempts: 0 } : {}),
       });
       if (moved && to === "pending" && (buy || keyBuyOf(moved))) setKeyBuy(app.store, id, buy);
-      // Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one.
       if (moved && verb === "retry") {
-        app.store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
+        renewParams(app.store, id, kept);
         return app.store.getExecution(id);
       }
       if (moved && to === "cancelled") settleUnspent(app.store, moved, "cancelled by the operator");
@@ -294,8 +295,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     if (!target || !w) return transition(req, req.params.id, ["failed", "skipped"], "pending", "retry", buy);
     // What it sends was free when it was asked for; by now a strategy may own it. Checked again in the wallet's turn (ADR 0006).
     return walletTurn(w.id, async () => {
-      await assertRetryRoom(app, w, target);
-      return transition(req, req.params.id, ["failed", "skipped"], "pending", "retry", buy);
+      const feeReserve = await assertRetryRoom(app, w, target);
+      return transition(req, req.params.id, ["failed", "skipped"], "pending", "retry", buy, feeReserve);
     });
   });
   r.post("/api/executions/:id/cancel", { schema: { params: IdParam, response: { 200: Execution } } }, async (req) => {
@@ -634,12 +635,25 @@ async function manualBuyRoom(app: App, w: WalletRow, buy: Pick<ExecutionRow, "as
   );
 }
 
-/** The same for an execution started again: what it sends, and what a withdrawal or a manual buy pays the network, is free now. */
-async function assertRetryRoom(app: App, w: WalletRow, e: ExecutionRow): Promise<void> {
-  if (e.kind === "manual_buy") return void (await manualBuyRoom(app, w, e));
+/**
+ * Asked for by hand: the market gets a whole new window (executor.ts, marketRetry), not what was left of the last one, and the fee kept
+ * is the one estimated now.
+ */
+function renewParams(store: Store, id: string, feeReserve: bigint | null): void {
+  store.db.prepare("UPDATE executions SET params = json_remove(params, '$.marketRetry') WHERE id = ?").run(id);
+  if (feeReserve !== null) store.db.prepare("UPDATE executions SET params = json_set(params, '$.feeReserve', ?) WHERE id = ?").run(feeReserve.toString(), id);
+}
+
+/**
+ * The same for an execution started again: what it sends, and what a withdrawal or a manual buy pays the network, is free now. Returns
+ * what a manual buy keeps for its fee from now on.
+ */
+async function assertRetryRoom(app: App, w: WalletRow, e: ExecutionRow): Promise<bigint | null> {
+  if (e.kind === "manual_buy") return manualBuyRoom(app, w, e);
   const room = await roomOf(app, w, e.assetIn, e.kind === "withdraw" ? (e.toAddress ?? w.address) : undefined);
   if (BigInt(e.amountIn) > room.free) throw committedFunds(app.store, w.chain, room.free, e.assetIn);
   if (e.kind === "withdraw" && e.assetIn !== NATIVE && room.feeShort > 0n) throw feeNotFree(app.store, w.chain, room);
+  return null;
 }
 
 const feeNotFree = (store: Store, chain: ChainKey, room: { feeShort: bigint }): HttpError =>

@@ -768,6 +768,28 @@ describe("what ends an operation, and what only stops it", () => {
     expect(w.dst.signed).toHaveLength(3);
   });
 
+  it("tries the mint again after the owner resumes, up to the same number of failures", async () => {
+    const w = fresh();
+    const a = await approved(w, { buy: false });
+    await throughBurn(w, a.id);
+    await throughAttestation(w, a.id);
+    const failMints = async () => {
+      for (let i = 0; i < 3; i++) {
+        w.dst.statuses.set(w.dst.last().hash, { state: "failed", fee: 1n, error: "execution reverted" });
+        await stepOnce(w, a.id);
+        await stepOnce(w, a.id);
+      }
+    };
+    await failMints();
+    w.engine.resume(a.id, "owner");
+    await stepOnce(w, a.id);
+    expect(op(w, a.id).state).toBe("BRIDGE_PENDING");
+    expect(w.dst.signed).toHaveLength(4);
+    await failMints();
+    expect(op(w, a.id).state).toBe("RECOVERY_REQUIRED");
+    expect(w.dst.signed).toHaveLength(6);
+  });
+
   it("asks the owner again when the USDC arrives long after approval, and keeps it on request", async () => {
     const w = fresh();
     const a = await approved(w);

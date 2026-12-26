@@ -1,4 +1,4 @@
-import { CHAIN_STABLES, NATIVE, type Balance, type WithdrawEstimate } from "@diversify/shared";
+import { CHAIN_STABLES, NATIVE, type Balance, type Strategy, type WithdrawEstimate } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import {
   addressFromText,
@@ -176,6 +176,7 @@ describe("notInvested", () => {
     walletId: "w",
     chain: "ethereum" as const,
     lanes: [],
+    lifecycle: "active" as Strategy["lifecycle"],
     triggerAssets: [USDC],
     allocation: { mode: "basket" as const, basketId: "b" },
     ...p,
@@ -189,6 +190,12 @@ describe("notInvested", () => {
 
   it("any token covers neither the chain's coin nor a token the basket buys", () => {
     expect(notInvested([strategy({ triggerAssets: ["*"] })], baskets, wallet, [USDT, NATIVE, BOUGHT])).toEqual([NATIVE, BOUGHT]);
+  });
+
+  it("a strategy being closed buys nothing, a paused one may go on", () => {
+    expect(notInvested([strategy({ lifecycle: "closing" })], baskets, wallet, [USDC])).toEqual([USDC]);
+    expect(notInvested([strategy({ lifecycle: "settlement_pending" })], baskets, wallet, [USDC])).toEqual([USDC]);
+    expect(notInvested([strategy({ lifecycle: "paused" })], baskets, wallet, [USDC])).toEqual([]);
   });
 
   it("says nothing about a wallet no strategy uses", () => {

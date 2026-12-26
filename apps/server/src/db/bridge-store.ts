@@ -36,6 +36,8 @@ export interface BridgeTxRecord {
   block?: string;
   /** What the destination received in this transaction, measured from its receipt (the mint). */
   amountOut?: string | null;
+  /** It failed before the owner resumed the operation: not counted against the next tries. */
+  beforeResume?: true;
 }
 
 export interface BridgeOpRow {

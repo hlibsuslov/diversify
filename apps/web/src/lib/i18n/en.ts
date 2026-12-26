@@ -4056,10 +4056,11 @@ export const en = {
         title: "Continue this transfer?",
         next: {
           send: "The engine sends it from {chain}.",
-          check: "The engine checks the transaction on {chain} again.",
+          check: "The engine checks the transaction on {chain} again; a lost one is sent again as it was signed.",
           deliver: "The engine finishes delivering it to {chain}.",
           finish: "The money is on {chain}: the engine finishes the transfer.",
         },
+        buys: "Then it makes the purchase you approved, or asks for a new quote if too much time has passed.",
         done: "Transfer continues",
       },
       resolve: {

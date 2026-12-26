@@ -8,10 +8,27 @@ import { useResumeTransfer } from "@/hooks/use-bridges";
 import { useT } from "@/lib/i18n";
 import { SignedAmount } from "./feed-parts";
 import { RouteName } from "./route-name";
-import { resumeStep } from "./transfer-model";
+import { canResolve, canResume, resumeStep } from "./transfer-model";
+
+/** What the owner can do about a transfer that stopped: settle it, or continue it. */
+export function StoppedActions({ op, onResolve }: { op: BridgeOp; onResolve: (op: BridgeOp) => void }) {
+  const t = useT();
+  const [resolves, resumes] = [canResolve(op), canResume(op)];
+  if (!resolves && !resumes) return null;
+  return (
+    <div className="flex justify-end gap-2">
+      {resolves && (
+        <Button size="sm" variant={resumes ? "outline" : "default"} onClick={() => onResolve(op)}>
+          {t("activity.transfers.resolve.action")}
+        </Button>
+      )}
+      {resumes && <ResumeTransfer op={op} />}
+    </div>
+  );
+}
 
 /** "Continue" on a transfer of the owner's that stopped (see canResume), confirmed with what moves and what happens next. */
-export function ResumeTransfer({ op }: { op: BridgeOp }) {
+function ResumeTransfer({ op }: { op: BridgeOp }) {
   const t = useT();
   const resume = useResumeTransfer();
   const [open, setOpen] = useState(false);
@@ -32,6 +49,7 @@ export function ResumeTransfer({ op }: { op: BridgeOp }) {
               <RouteName op={op} /> · <SignedAmount chain={op.sourceChain} asset={op.sourceAsset} amount={op.amount} sign={null} />
             </p>
             <p>{t(`activity.transfers.resume.next.${step}`, { chain })}</p>
+            {op.plan.buy && <p>{t("activity.transfers.resume.buys")}</p>}
           </div>
         }
         confirmLabel={t("activity.transfers.resume.action")}

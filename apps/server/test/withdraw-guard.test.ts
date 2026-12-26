@@ -24,6 +24,7 @@ import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { settleUnspent } from "../src/engine/settlement.ts";
+import { coinClaimedByOthers, walletClaims } from "../src/engine/wallet-claims.ts";
 
 // ADR 0006: a withdrawal takes only a wallet's free balance; money credited to strategies or owed to lanes needs the owner's
 // session, the master password and an explicit confirmation, and goes back to the strategies if nothing was sent.
@@ -618,5 +619,42 @@ describe("POST /api/withdraw takes only the free balance", () => {
     expect(again.body.error).toBe("fee_not_free");
     app.store.db.prepare("DELETE FROM credits WHERE id = 'c-gas'").run();
     expect((await call("POST", `/api/executions/${first.body.id}/retry`)).status).toBe(200);
+  });
+
+  it("a manual buy started again keeps the fee it needs now, not the one it was asked for with", async () => {
+    const first = await call<Execution>("POST", "/api/trade/execute", buy(USD(1)));
+    app.store.db.prepare("UPDATE executions SET status = 'failed' WHERE id = ?").run(first.body.id);
+    app.chains.mock.feeMultiplier = 10n;
+    creditCoin(E18 - 15n * BUY_FEE);
+    expect((await call("POST", `/api/executions/${first.body.id}/retry`)).status).toBe(200);
+    expect(app.store.getExecution(first.body.id)!.params.feeReserve).toBe((10n * BUY_FEE).toString());
+    expect((await call<Err>("POST", "/api/trade/execute", buy(USD(1)))).body.error).toBe("fee_not_free");
+  });
+
+  it("the transfer after a manual buy keeps only what is left of the buy's fee, and never waits for its own", async () => {
+    const row = { mode: "live", chain: "mock", walletId: w.id, depositId: null, strategyId: null, toAddress: COLD } as const;
+    const bought = app.store.insertExecution({
+      ...row,
+      kind: "manual_buy",
+      status: "confirmed",
+      parentId: null,
+      assetIn: mUSD,
+      assetOut: NATIVE,
+      amountIn: "1",
+      params: { feeReserve: "100" },
+    })!;
+    app.store.db.prepare("UPDATE executions SET fee_native = '70' WHERE id = ?").run(bought.id);
+    const sent = app.store.insertExecution({
+      ...row,
+      kind: "forward",
+      status: "pending",
+      parentId: bought.id,
+      assetIn: NATIVE,
+      assetOut: null,
+      amountIn: "1000",
+      params: {},
+    })!;
+    expect(walletClaims(app.store, w.id).get(NATIVE)).toBe(1030n);
+    expect(coinClaimedByOthers(app.store, sent)).toBe(0n);
   });
 });

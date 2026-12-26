@@ -13,7 +13,7 @@ import { loadConfig } from "../src/config.ts";
 import type { ExecutionRow } from "../src/db/store.ts";
 import { reconcile } from "../src/engine/reconcile.ts";
 import { walletResiduals } from "../src/engine/residuals.ts";
-import { coinClaimedByOthers, flyingOn, inMotion } from "../src/engine/wallet-claims.ts";
+import { walletClaims, flyingOn, inMotion } from "../src/engine/wallet-claims.ts";
 import { RECLAIM_EVERY_MS, RECLAIM_IDLE_MS, RECLAIM_MIN_RENT_TO_FEE, RentReclaimer, worthClosing } from "../src/engine/rent-reclaim.ts";
 
 // ADR 0026: the engine closes the wallets' own empty token accounts by itself. The simulator chain stands in for Solana, as in
@@ -517,7 +517,7 @@ describe("a close that waits claims nothing of the wallet (review A1)", () => {
   const free = async (w: Wallet) => BigInt((await walletResiduals(app, app.store.getWallet(w.id)!, [NATIVE])).assets.find((a) => a.asset === NATIVE)!.free);
   const untouched = (w: Wallet) => {
     expect(flyingOn(app.store, w.id).get(NATIVE) ?? 0n).toBe(0n);
-    expect(coinClaimedByOthers(app.store, w.id)).toBe(0n);
+    expect(walletClaims(app.store, w.id).get(NATIVE) ?? 0n).toBe(0n);
     expect(inMotion(app.store, w.id)).toBe(false);
   };
 

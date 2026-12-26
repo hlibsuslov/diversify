@@ -83,6 +83,11 @@ interface Props {
   onConfirm: () => void;
 }
 
+function NotBought({ symbols }: { symbols: string[] }) {
+  const t = useT();
+  return symbols.length > 0 ? <Notice tone="warning" title={t("wallets.transfer.notBought", { symbols: symbols.join(", ") })} /> : null;
+}
+
 /**
  * Step "Review": the transfer as a financial confirmation. The amount first and largest, then from, to (the whole address, its ends
  * emphasised), the network and the fee in one block, LIVE or PAPER beside the title, the master password for a new address, and the
@@ -150,7 +155,7 @@ export function SendReview({
         {totalUsd !== null && <p className="text-sm text-muted-foreground tabular-nums">≈ {formatUsd(totalUsd)}</p>}
       </div>
 
-      {notBought.length > 0 && <Notice tone="warning" title={t("wallets.transfer.notBought", { symbols: notBought.join(", ") })} />}
+      <NotBought symbols={notBought} />
 
       <dl className="flex flex-col divide-y rounded-xl border bg-card text-sm">
         {!single && (

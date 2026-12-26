@@ -229,7 +229,7 @@ export function transferOutcome(phases: readonly TransferPhase[], notQueued = 0)
 /** A retry is offered only where nothing can have left the wallet. */
 export const canRetry = (ex: Tracked): boolean => ex.status === "failed" && transferPhase(ex) === "not_sent";
 
-type Buyer = Pick<Strategy, "walletId" | "chain" | "lanes" | "triggerAssets" | "allocation">;
+type Buyer = Pick<Strategy, "walletId" | "chain" | "lanes" | "triggerAssets" | "allocation" | "lifecycle">;
 
 /** Mirrors what the engine credits (planner.ts: singleChainShareOf, laneShareOf); the two must say the same. */
 function buysWith(s: Buyer, baskets: readonly Pick<Basket, "id" | "chain" | "items">[], chain: ChainKey, asset: string): boolean {
@@ -257,7 +257,7 @@ function buysWith(s: Buyer, baskets: readonly Pick<Basket, "id" | "chain" | "ite
   return s.triggerAssets.some((t) => t === "*" || normalizeAsset(s.chain, t) === asset);
 }
 
-/** Which of `assets`, sent to this wallet, no strategy using it would buy with; null when no strategy uses it. */
+/** Which of `assets`, sent to this wallet, no strategy using it would buy with; null when no strategy uses it. A closed one buys nothing; a paused one may go on. */
 export function notInvested(
   strategies: readonly Buyer[],
   baskets: readonly Pick<Basket, "id" | "chain" | "items">[],
@@ -266,7 +266,8 @@ export function notInvested(
 ): string[] | null {
   const users = strategies.filter((s) => s.walletId === wallet.id || s.lanes.some((l) => l.walletId === wallet.id));
   if (users.length === 0) return null;
-  return assets.filter((a) => !users.some((s) => buysWith(s, baskets, wallet.chain, normalizeAsset(wallet.chain, a))));
+  const buyers = users.filter((s) => s.lifecycle !== "closing" && s.lifecycle !== "settlement_pending");
+  return assets.filter((a) => !buyers.some((s) => buysWith(s, baskets, wallet.chain, normalizeAsset(wallet.chain, a))));
 }
 
 /** Recipients that get all of it bought with come first; the order within each half stays. */

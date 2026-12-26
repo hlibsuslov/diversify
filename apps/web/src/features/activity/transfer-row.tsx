@@ -5,7 +5,6 @@ import { Address } from "@/components/common/address";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { ModeTag } from "@/components/common/status-badges";
-import { Button } from "@/components/ui/button";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatClock, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -15,8 +14,8 @@ import { ErrorLine, Facts, STACK, Summary } from "./activity-details";
 import { FeedRow } from "./feed-row";
 import { RouteName } from "./route-name";
 import { FeedLine, SignedAmount, StatusTag, type StatusLook } from "./feed-parts";
-import { ResumeTransfer } from "./resume-transfer";
-import { canResolve, canResume, isLaneTransfer, transferPhase, type TransferPhase } from "./transfer-model";
+import { StoppedActions } from "./resume-transfer";
+import { isLaneTransfer, transferPhase, type TransferPhase } from "./transfer-model";
 
 const LOOK: Record<TransferPhase, Pick<StatusLook, "tone" | "icon">> = {
   stopped: { tone: "warning", icon: TriangleAlertIcon },
@@ -150,16 +149,7 @@ export function TransferDetails({ op, lookups, onResolve }: { op: BridgeOp; look
           </ul>
         </ExpandableDetails>
       )}
-      {(canResolve(op) || canResume(op)) && (
-        <div className="flex justify-end gap-2">
-          {canResolve(op) && (
-            <Button size="sm" variant={canResume(op) ? "outline" : "default"} onClick={() => onResolve(op)}>
-              {t("activity.transfers.resolve.action")}
-            </Button>
-          )}
-          {canResume(op) && <ResumeTransfer op={op} />}
-        </div>
-      )}
+      <StoppedActions op={op} onResolve={onResolve} />
     </div>
   );
 }
