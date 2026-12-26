@@ -563,4 +563,60 @@ describe("POST /api/withdraw takes only the free balance", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("committed_funds");
   });
+
+  const buy = (amountIn: bigint, over: Record<string, unknown> = {}) => ({
+    walletId: w.id,
+    assetIn: mUSD,
+    assetOut: mBTC,
+    amountIn: amountIn.toString(),
+    slippageBps: 100,
+    dex: "auto",
+    confirm: true,
+    ...over,
+  });
+  /** A manual buy's own fee on the mock chain: a swap and the approval before it, each at the standard level. */
+  const BUY_FEE = 4n * FEE;
+  const creditCoin = (amount: bigint) =>
+    app.store.addCredit({ id: "c-gas", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: amount.toString() });
+
+  it("a manual buy never pays its network fee from strategies' coin", async () => {
+    creditCoin(E18);
+    const res = await call<Err>("POST", "/api/trade/execute", buy(USD(1)));
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error).toBe("fee_not_free");
+    expect(executions()).toBe(0);
+    app.store.db.prepare("UPDATE credits SET amount = ? WHERE id = 'c-gas'").run((E18 - BUY_FEE).toString());
+    expect((await call("POST", "/api/trade/execute", buy(USD(1)))).status).toBe(200);
+  });
+
+  it("a queued manual buy keeps its fee: two never count on the same free coin", async () => {
+    creditCoin(E18 - (BUY_FEE * 3n) / 2n);
+    expect((await call("POST", "/api/trade/execute", buy(USD(1)))).status).toBe(200);
+    expect((await call<Err>("POST", "/api/trade/execute", buy(USD(1)))).body.error).toBe("fee_not_free");
+  });
+
+  it("a manual buy paid in the coin needs its fee beside the amount", async () => {
+    creditCoin(E18 / 2n);
+    expect((await call<Err>("POST", "/api/trade/execute", buy(E18 / 2n, { assetIn: NATIVE }))).body.error).toBe("fee_not_free");
+    expect((await call<Err>("POST", "/api/trade/execute", buy(E18 / 2n + 1n, { assetIn: NATIVE }))).body.error).toBe("committed_funds");
+    // The coin is sent as it is: no approval.
+    expect((await call("POST", "/api/trade/execute", buy(E18 / 2n - 2n * FEE, { assetIn: NATIVE }))).status).toBe(200);
+  });
+
+  it("a manual buy counts the account it opens for what it buys", async () => {
+    app.chains.mock.accountRent = 10n * FEE;
+    creditCoin(E18 - BUY_FEE);
+    expect((await call<Err>("POST", "/api/trade/execute", buy(USD(1)))).body.error).toBe("fee_not_free");
+  });
+
+  it("a failed manual buy is not started again on strategies' coin", async () => {
+    const first = await call<Execution>("POST", "/api/trade/execute", buy(USD(1)));
+    expect(first.status).toBe(200);
+    app.store.db.prepare("UPDATE executions SET status = 'failed' WHERE id = ?").run(first.body.id);
+    creditCoin(E18);
+    const again = await call<Err>("POST", `/api/executions/${first.body.id}/retry`);
+    expect(again.body.error).toBe("fee_not_free");
+    app.store.db.prepare("DELETE FROM credits WHERE id = 'c-gas'").run();
+    expect((await call("POST", `/api/executions/${first.body.id}/retry`)).status).toBe(200);
+  });
 });

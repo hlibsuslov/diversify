@@ -76,7 +76,8 @@ money out of the wallet while their credits stayed open. Their next batch or lan
 
 - **Send several / Send all / sweep** (panel): each asset is one `POST /api/withdraw`, so each passes rule 1. "All" plans each
   token's free amount; strategies' money is taken only when the owner types more and confirms it on Review.
-- **Manual buys** (`POST /api/trade/execute`, open to admin API keys): spend only the free balance (409 `committed_funds`), in the
+- **Manual buys** (`POST /api/trade/execute`, open to admin API keys): spend only the free balance (409 `committed_funds`), and their
+  network fee (approval, swap, delivery, opened accounts) must fit in the free coin and is kept there while they are open (409 `fee_not_free`), in the
   wallet's turn. No password path: the owner withdraws or closes the strategy instead.
 - **Transfer requests** (approve): already checked the free balance; the check and the queuing now run in the wallet's turn.
 - **Convert and send**: already spends only free balances (`planConvert`), re-checked in the wallet's turn.
