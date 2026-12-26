@@ -29,8 +29,8 @@ import type { TokenPage } from "@/lib/types";
 type TokenListQuery = Partial<TokenQuery>;
 
 /** Paged lists live under their own prefix so their cached shape (InfiniteData) never mixes with plain pages. */
-const PAGED_KEY = ["tokens", "pages"] as const;
-const LIST_KEY = ["tokens", "list"] as const;
+export const PAGED_KEY = ["tokens", "pages"] as const;
+export const LIST_KEY = ["tokens", "list"] as const;
 
 /** Seed the per-token cache from list results so amount rows rarely need their own request. */
 function seedTokens(qc: QueryClient, items: Token[]) {

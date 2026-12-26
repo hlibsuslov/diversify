@@ -400,6 +400,7 @@ export const REFUSALS: ServerTextTable = [
     "Цього токена немає в каталозі мережі {chain}. Спершу імпортуйте його.",
     "This token is not in the catalog of {chain}. Import it first.",
   ],
+  ["This token is not in the catalog", "Цього токена немає в каталозі. Спершу імпортуйте його.", "This token is not in the catalog. Import it first."],
   ["No {commodity} token is in the catalog", "У каталозі немає токена для {commodity}"],
   [
     "{symbol} is the symbol of several assets: {names}",
@@ -1068,6 +1069,7 @@ export const REFUSALS: ServerTextTable = [
     "Уже виконується перевірок: {n}. Зачекайте, доки одна завершиться.",
     "{n} checks are already running. Wait for one to finish.",
   ],
+  ["{n:num} checks are already waiting", "Уже чекають перевірки: {n}. Спробуйте за хвилину.", "{n} checks are already waiting. Try again in a minute."],
   [
     "A {kind} operation is already running; wait for it to finish",
     "Така перевірка вже триває. Зачекайте, доки вона завершиться.",

@@ -5,9 +5,12 @@
  * proposal: a strategy's first lane transfer waiting for the owner's approval, ADR 0005; lanes-off: both cross-chain switches off;
  * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
+ * buying: a buy is due when a token's check starts; no-answer: no venue answers a check; budget: the day's checks are used up;
  * errors: the same failures on several buys and chains)
  */
 import {
+  AvailabilityCheckRequest,
+  AvailabilityDepth,
   basketChains,
   basketDiffIsEmpty,
   DestinationIcon,
@@ -115,6 +118,7 @@ import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import { catalogTokens, mockCatalog } from "./mock-catalog";
+import { MockChecks } from "./mock-checks";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
@@ -1635,6 +1639,17 @@ function detailOf(t: Token): Token {
   };
   return { ...t, pricing };
 }
+// ?mock=buying: a buy is due for the first seconds of every check. ?mock=no-answer: no venue answers one.
+const checks = new MockChecks(db.assessments, { budget: mockWait, noAnswer: flags.has("no-answer"), buyMs: flags.has("buying") ? 4_000 : 0 });
+const checkedToken = (params: Record<string, string | undefined>) => {
+  const t = tokenOf(params.chain as string, params.address as string);
+  if (!t) throw new MockHttpError(404, "not_in_catalog", "This token is not in the catalog");
+  return t;
+};
+route("POST", "/tokens/:chain/:address/check", ({ params, body }) => checks.start(checkedToken(params), AvailabilityCheckRequest.parse(body).depth));
+route("GET", "/tokens/:chain/:address/check", ({ params, query: q }) =>
+  checks.view(checkedToken(params), AvailabilityDepth.default("quick").parse(q.get("depth") ?? undefined)),
+);
 route("GET", "/tokens/:chain/:address", ({ params }) => {
   const t = tokenOf(params.chain as string, params.address as string);
   if (!t) throw new MockHttpError(404, "not_found", "Token not found");

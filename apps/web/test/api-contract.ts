@@ -5,6 +5,8 @@
  * mock response does not encode with the schema.
  */
 import {
+  AvailabilityCheck,
+  AvailabilityCheckRequest,
   ActivityFeedPage,
   ActivityTrace,
   AddressBookCreate,
@@ -726,6 +728,17 @@ export const ROUTES: Record<string, RouteContract> = {
     declared: "Token",
     schema: Token,
     samples: (s) => s.tokens.map((t) => ({ path: `/tokens/${t.chain}/${encodeURIComponent(t.address)}` })),
+  },
+  "GET /tokens/:chain/:address/check": {
+    declared: "AvailabilityCheck",
+    schema: AvailabilityCheck,
+    samples: (s) => s.tokens.slice(0, 5).map((t) => ({ path: `/tokens/${t.chain}/${encodeURIComponent(t.address)}/check?depth=full` })),
+  },
+  "POST /tokens/:chain/:address/check": {
+    declared: "AvailabilityCheck",
+    schema: AvailabilityCheck,
+    input: AvailabilityCheckRequest,
+    samples: (s) => (["quick", "full"] as const).map((depth) => ({ path: `/tokens/ethereum/${ethToken(s).address}/check`, body: { depth } })),
   },
   "PATCH /tokens/:chain/:address": {
     declared: "Token",

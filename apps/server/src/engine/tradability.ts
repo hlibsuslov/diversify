@@ -374,9 +374,10 @@ function noBuy(base: Omit<Size, "status" | "reason">, err: unknown, others: Awai
   // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
   if (f.status === "NO_BUY_ROUTE" && !better && unreachable.length > 0)
     return { ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` };
-  const quotes =
-    better && `${better.source} quotes it (${better.executable ? "executable with the venue on, when the wallet is funded" : "not executable here"})`;
-  return { ...base, alternatives, status: f.status, reason: quotes ? `${f.reason}; ${quotes}` : f.reason };
+  const reason = better
+    ? `${f.reason}; ${better.source} quotes it (${better.executable ? "executable with the venue on, when the wallet is funded" : "not executable here"})`
+    : f.reason;
+  return { ...base, alternatives, status: f.status, reason };
 }
 
 /**
