@@ -75,6 +75,26 @@ test("the primary wallet can't be deleted, nor one a strategy sends to; the dial
   await refuses(t("wallets.card.deleteReceives", { names: "Solana majors at $20" }));
 });
 
+test("a wallet with transactions given up on goes once the owner checked them; the dialog lists them with links", async ({ page }) => {
+  await page.goto("/wallets?mock=unproven");
+  const label = "Spare address";
+  await page.getByRole("button", { name: t("wallets.card.actions", { label }) }).click();
+  await page.getByRole("menuitem", { name: t("strategies.card.delete") }).click();
+  const dialog = page.getByRole("alertdialog", { name: t("wallets.card.deleteTitle", { label }) });
+  const remove = dialog.getByRole("button", { name: t("wallets.card.deleteConfirm") });
+  await dialog.getByRole("checkbox", { name: t("wallets.card.ack") }).check();
+  await remove.click();
+  await expect(dialog.getByText(t("wallets.card.deleteUnproven"))).toBeVisible();
+  const links = dialog.getByRole("link", { name: t("explorer.openTx") });
+  await expect(links).toHaveCount(2);
+  await expect(links.first()).toHaveAttribute("href", /^https:\/\/etherscan\.io\/tx\/0x[0-9a-f]{64}$/);
+  await expect(remove).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: t("wallets.card.deleteChecked") }).check();
+  await remove.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+});
+
 test("history is erased only after the owner turned keeping it off, and the dialog says so", async ({ page }) => {
   await page.goto("/settings/trading");
   const keep = page.getByRole("switch", { name: t("settings.history.label") });

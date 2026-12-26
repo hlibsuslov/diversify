@@ -1057,6 +1057,7 @@ Rename a wallet, switch it on or off. Rename a wallet, switch it on or off. It a
 Delete a wallet. Delete a wallet. It asks for consent.
 
 - `--wallet-id <text>` (required): Wallet id as returned by the list tools.
+- `--transactions-checked`: You checked the transactions a refusal listed, on an explorer.
 
 ### reveal-private-key
 

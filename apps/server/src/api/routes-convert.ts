@@ -4,7 +4,7 @@ import { CHAINS, NATIVE, ConvertExecuteRequest, ConvertPreview, ConvertRequest, 
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
-import { convertResult, groupExecutions, planHashHolds, queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
+import { convertResult, groupExecutions, planHashHolds, previewedAt, queueConvert, resolveRecipient, type ResolvedRecipient } from "../engine/convert.ts";
 import { asHttp, planConvert } from "./convert-preview.ts";
 import { assertKeySendLimit, keyOperationId, keySendOf, KeySendLimitError, requestPrint, sendProblem } from "../engine/key-sends.ts";
 import { assertKeyBuyLimit, buyProblem, fundsStrategy, type KeyBuy, type KeyBuyer, KeyBuyLimitError } from "../engine/key-buys.ts";
@@ -165,15 +165,7 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
 
     const queued = await walletTurn(w.id, async () => {
       // Quoted again inside the wallet's turn, with the free balance read in it: what another request already took is counted.
-      const plan = await planConvert(app, {
-        walletId: w.id,
-        asset: confirmation.asset,
-        to: confirmation.to,
-        inputs: confirmation.inputs,
-        slippageBps: confirmation.slippageBps,
-        maxImpactBps: confirmation.maxImpactBps,
-        maxFeePct: confirmation.maxFeePct,
-      });
+      const plan = await planConvert(app, confirmation);
       const changed = (why: string): never => {
         throw new HttpError(409, "plan_changed", `The previewed plan no longer holds: ${why}`, "Preview again and confirm the new plan.");
       };
@@ -228,6 +220,8 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
       };
       // The mode the plan was checked in, inside the wallet's turn (it equals the confirmed one), not the one read before it.
       const mode = plan.view.mode;
+      const assertRecipientKept = () => app.store.assertDestinationKept(w.chain, queue.to, previewedAt(bounds.expiresAt));
+      assertRecipientKept();
       if (!sender) return queueConvert(app.store, app.bus, w, queue, mode);
 
       const leaves = queue.to !== null;
@@ -242,6 +236,7 @@ export function registerConvertRoutes(r: ZodApi, app: App): void {
           assertSameRequest();
           const existing = groupExecutions(app.store, groupId);
           if (existing.length) return { executions: existing, repeated: true };
+          assertRecipientKept();
           if (leaves) assertKeySendLimit(app.store, sender.keyId, mode, total(usd));
           if (keyBuys.size) assertKeyBuyLimit(app.store, { keyId: sender.keyId, mode }, boughtUsd(keyBuys));
           const q = queueConvert(app.store, app.bus, w, { ...queue, keySend: { keyId: sender.keyId, request, usd }, keyBuys }, mode);

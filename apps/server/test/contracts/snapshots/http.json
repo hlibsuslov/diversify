@@ -112,6 +112,7 @@
   {
    "route": "DELETE /api/wallets/:id",
    "params": "DELETE /api/address-book/:id params",
+   "body": "DELETE /api/wallets/:id body",
    "response": {
     "200": "DELETE /api/address-book/:id 200"
    },
@@ -2722,6 +2723,22 @@
     "type": "object"
    },
    "type": "array"
+  },
+  "DELETE /api/wallets/:id body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "anyOf": [
+    {
+     "properties": {
+      "transactionsChecked": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    {
+     "type": "null"
+    }
+   ]
   },
   "DELETE /api/watchlist/:chain/:address params": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",

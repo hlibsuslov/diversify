@@ -79,7 +79,9 @@ export function useUpdateWallet() {
 export function useDeleteWallet() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/wallets/${id}`),
+    meta: { silent: true },
+    /** `transactionsChecked`: the owner looked at what a `wallet_unproven` refusal listed. */
+    mutationFn: ({ id, ...checked }: { id: string; transactionsChecked?: boolean }) => api.delete<void>(`/wallets/${id}`, checked),
     onSuccess: () => refreshAfterRemoval(qc),
   });
 }

@@ -7,17 +7,24 @@ import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { leasesOf } from "../src/db/lease-store.ts";
 import type { WalletRow } from "../src/db/store.ts";
 import { walletIsOf } from "../src/engine/key-bounds.ts";
+import { finishClosing } from "../src/engine/lifecycle.ts";
 import { missedDeposits } from "../src/engine/planner.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
 import { addScanGap, scanGaps } from "../src/engine/scan-gaps.ts";
 import { BSC_TOKEN, ETH_TOKEN, laneWorld, type LaneWorld, usd } from "./lanes/funder-rig.ts";
+import { freeWallets } from "../src/engine/wallet-pool.ts";
 import { depositOf, deriveWallet, makeBasket, makeStrategy, stable } from "./lanes/rig.ts";
 import { PASSWORD } from "./vault/helpers.ts";
 
 // ADR 0029: baskets, strategies and wallets that are no longer in use can be removed, and what was bought with them stays in the
 // statistics unless the owner chose to erase it. The world: a strategy on Ethereum and BNB Smart Chain that bought on both, now archived.
 
-type Refusal = { error: string; message: string; nextAction?: string; about?: { strategies?: { id: string; name: string }[] } };
+interface Refusal {
+  error: string;
+  message: string;
+  nextAction?: string;
+  about?: { strategies?: { id: string; name: string }[]; transactions?: { chain: string; hash: string; url: string }[] };
+}
 
 let w: LaneWorld;
 let basketId: string;
@@ -77,9 +84,13 @@ async function close(id: string): Promise<void> {
   expect(store().getStrategy(id)?.lifecycle).toBe("archived");
 }
 /** A trade or transfer as it stands on a wallet; `gone`: its transaction was given up on, without proof that it never landed. */
-function work(kind: "withdraw" | "forward" | "manual_buy", from: Pick<WalletRow, "id" | "chain">, over: { status?: string; to?: string; gone?: boolean } = {}) {
+function work(
+  kind: "withdraw" | "forward" | "manual_buy" | "auto_buy",
+  from: Pick<WalletRow, "id" | "chain">,
+  over: { status?: string; to?: string; gone?: boolean } = {},
+) {
   const id = `work-${count("executions")}`;
-  const txs = over.gone ? [{ label: kind === "manual_buy" ? "swap" : "transfer", state: "expired", sentAt: 1, signed: { hash: `0x${id}`, raw: "0x" } }] : [];
+  const txs = over.gone ? [{ label: kind.endsWith("buy") ? "swap" : "transfer", state: "expired", sentAt: 1, signed: { hash: `0x${id}`, raw: "0x" } }] : [];
   store()
     .db.prepare(
       `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, asset_in, amount_in, to_address, params, txs, created_at, updated_at)
@@ -90,6 +101,20 @@ function work(kind: "withdraw" | "forward" | "manual_buy", from: Pick<WalletRow,
 }
 /** The chain's answer: the transaction given up on never landed (engine/stuck.ts). */
 const proveNeverLanded = (id: string) => store().db.prepare("UPDATE executions SET txs = json_set(txs, '$[0].neverLanded', json('true')) WHERE id = ?").run(id);
+/** The owner's answer in Books: what the explorer shows of transactions given up on. */
+const verdict = (seen: "expiredVerified" | "sentVerified", ...ids: string[]) =>
+  ok(call("POST", "/api/diagnostics/reconciliation/repair", { executionIds: ids, [seen]: ids, confirm: "RETURN TO POT" }));
+/** The strategy's money: the pot buy it was, or the credit the withdrawal took. */
+function ofStrategy(id: string, kind: "auto_buy" | "withdraw", wallet: Pick<WalletRow, "id" | "chain">) {
+  const asset = stable(wallet.chain, "USDC");
+  store().addCredit({ id: `credit-${id}`, strategyId: w.strategy.id, walletId: wallet.id, depositId: null, asset, amount: "1", note: null });
+  store().consumeCredits([`credit-${id}`], kind === "auto_buy" ? `batch-${id}` : `withdraw:${id}`);
+  if (kind === "auto_buy") store().db.prepare("UPDATE executions SET strategy_id = ?, asset_out = ? WHERE id = ?").run(w.strategy.id, ETH_TOKEN, id);
+  else
+    store()
+      .db.prepare("UPDATE executions SET params = ? WHERE id = ?")
+      .run(JSON.stringify({ committed: { amount: "1", partial: null } }), id);
+}
 /** A lane transfer that arrived: money of the BNB wallet's pot went to the Ethereum wallet's, which spent it since. */
 function moved(credited = true) {
   const [from, to] = [stable("bsc", "USDC"), stable("ethereum", "USDC")];
@@ -126,6 +151,7 @@ const ok = async (res: Promise<{ status: number; body: unknown }>) => {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 };
 const remove = (what: "wallets" | "strategies" | "baskets", id: string) => call("DELETE", `/api/${what}/${id}`);
+const removeChecked = (id: string, key?: string) => call("DELETE", `/api/wallets/${id}`, { transactionsChecked: true }, key);
 
 /** Everything the statistics say, without what is marked on a removed strategy and the moment they were read. */
 async function statistics() {
@@ -279,31 +305,128 @@ describe("a wallet can't be removed", () => {
     await ok(remove("wallets", w.eth.id));
   });
 
-  it("while a transfer from another wallet is on its way to it, or was given up without proof", async () => {
+  it("while a transfer from another wallet is on its way to it", async () => {
     await close(w.strategy.id);
     const from = await deriveWallet(w.rig, "ethereum", "From");
     const id = work("withdraw", from, { status: "submitted", to: w.eth.address });
-    const expected = {
+    expect(await refusal(w.eth.id)).toMatchObject({
       error: "wallet_expects_money",
       message: "A transfer to this wallet has not landed yet",
-      nextAction: expect.stringContaining("Activity"),
-    };
-    expect(await refusal(w.eth.id)).toMatchObject(expected);
+      nextAction: "Wait until it lands, or cancel it in Activity while nothing was sent.",
+    });
     store().db.prepare("UPDATE executions SET status = 'confirmed' WHERE id = ?").run(id);
-    const lost = work("withdraw", from, { to: w.eth.address, gone: true });
-    expect(await refusal(w.eth.id)).toMatchObject(expected);
-    proveNeverLanded(lost);
     await ok(remove("wallets", w.eth.id));
   });
 
-  it("while a transfer or a buy by hand from it was given up without proof that it never landed", async () => {
-    await close(w.strategy.id);
-    for (const kind of ["withdraw", "forward", "manual_buy"] as const) {
-      const id = work(kind, w.eth, { gone: true });
-      expect(await refusal(w.eth.id), kind).toMatchObject({ error: "wallet_unsettled", nextAction: expect.stringContaining("Retry it in Activity") });
-      proveNeverLanded(id);
-    }
-    await ok(remove("wallets", w.eth.id));
+  describe("without the owner's word on a transaction given up without proof that it never landed", () => {
+    const unproven = (...ids: string[]) => ({
+      error: "wallet_unproven",
+      message: "Transactions from or to this wallet were given up, and nothing proves that they never landed",
+      nextAction: "Check each on an explorer. If none can still land, delete the wallet and confirm that you checked them (transactionsChecked).",
+      about: { transactions: ids.map((id) => ({ chain: "ethereum", hash: `0x${id}`, url: `https://etherscan.io/tx/0x${id}` })) },
+    });
+    const events = () =>
+      store()
+        .listEvents({ limit: 500 })
+        .filter((e) => e.message.includes("the owner checked"));
+
+    it("lists them, the wallet's own and those sent to it, and takes the word of the owner's session alone", async () => {
+      await close(w.strategy.id);
+      const from = await deriveWallet(w.rig, "ethereum", "From");
+      const own = (["withdraw", "forward", "manual_buy"] as const).map((kind) => work(kind, w.eth, { gone: true }));
+      const ids = [...own, work("withdraw", from, { to: w.eth.address, gone: true }), work("forward", from, { to: w.eth.address, gone: true })];
+      expect(await refusal(w.eth.id)).toEqual(unproven(...ids));
+      // Transfers sent together share one transaction: it is listed once.
+      store().db.prepare("UPDATE executions SET txs = (SELECT txs FROM executions WHERE id = ?) WHERE id = ?").run(ids[3]!, ids[4]!);
+      expect(await refusal(w.eth.id)).toEqual(unproven(...ids.slice(0, 4)));
+      // What the chain proves itself needs nobody's word.
+      proveNeverLanded(ids.pop()!);
+      expect(await refusal(w.eth.id)).toEqual(unproven(...ids));
+
+      const key = await call<{ secret: string }>("POST", "/api/api-keys", { name: "agent", scope: "full", password: PASSWORD });
+      expect(await removeChecked(w.eth.id, key.body.secret)).toMatchObject({ status: 403 });
+      expect(events()).toEqual([]);
+      await ok(removeChecked(w.eth.id));
+      expect(store().getWallet(w.eth.id)).toBeNull();
+      expect(events()).toMatchObject([
+        {
+          level: "warn",
+          data: { walletId: w.eth.id, transactions: ids.map((id) => ({ executionId: id, chain: "ethereum", hash: `0x${id}` })) },
+        },
+      ]);
+    });
+
+    it("no longer once a verdict on it is recorded, for the sender and for the recipient; the pool stays as strict", async () => {
+      const [from, to] = [await deriveWallet(w.rig, "ethereum", "From"), await deriveWallet(w.rig, "ethereum", "To")];
+      const [sent, back] = [work("withdraw", w.eth, { to: to.address, gone: true }), work("withdraw", w.eth, { to: to.address, gone: true })];
+      const direct = work("auto_buy", w.eth, { to: to.address, gone: true });
+      for (const id of [sent, back]) ofStrategy(id, "withdraw", w.eth);
+      ofStrategy(direct, "auto_buy", w.eth);
+      expect((await refusal(to.id)).about?.transactions).toHaveLength(3);
+      await verdict("sentVerified", sent);
+      await verdict("expiredVerified", back, direct);
+      await call("POST", `/api/strategies/${w.strategy.id}/close`, { pot: { action: "release" }, confirm: CLOSE_CONFIRMATION });
+      finishClosing(store());
+
+      expect(freeWallets(store(), "ethereum").map((x) => x.id)).toEqual([from.id]);
+      await ok(remove("wallets", to.id));
+      await ok(remove("wallets", w.eth.id));
+      expect(balanced()).toBe(true);
+    });
+
+    it("lifts nothing else with it: a pot, an open trade, a transfer under way, a strategy, the primary wallet", async () => {
+      const refusesChecked = async (error: string) => {
+        const res = await removeChecked(w.eth.id);
+        expect([res.status, res.body.error]).toEqual([409, error]);
+      };
+      const db = store().db;
+      const from = await deriveWallet(w.rig, "ethereum", "From");
+      work("withdraw", w.eth, { gone: true });
+      await refusesChecked("wallet_used");
+      await close(w.strategy.id);
+      const credit = { strategyId: w.strategy.id, walletId: w.eth.id, depositId: null, asset: stable("ethereum", "USDC"), amount: "5", note: null };
+      store().addCredit({ ...credit, id: "pot" });
+      await refusesChecked("wallet_has_pot");
+      store().consumeCredits(["pot"], `released:${w.strategy.id}`);
+      const open = work("forward", w.eth, { status: "submitted" });
+      await refusesChecked("wallet_unsettled");
+      db.prepare("UPDATE executions SET status = 'confirmed' WHERE id = ?").run(open);
+      const coming = work("withdraw", from, { status: "submitted", to: w.eth.address });
+      await refusesChecked("wallet_expects_money");
+      db.prepare("UPDATE executions SET status = 'confirmed' WHERE id = ?").run(coming);
+      await ok(call("PUT", "/api/primary-wallets/ethereum", { walletId: w.eth.id }));
+      await refusesChecked("wallet_is_primary");
+      await ok(call("DELETE", "/api/primary-wallets/ethereum"));
+      await ok(removeChecked(w.eth.id));
+    });
+
+    it("money of a strategy that still runs is settled in Books first; an archived one's is as free as the rest", async () => {
+      // The strategy left this wallet, but a buy it made there was given up on.
+      const former = await deriveWallet(w.rig, "ethereum", "Former");
+      const buy = work("auto_buy", former, { gone: true });
+      ofStrategy(buy, "auto_buy", former);
+      const inBooks = {
+        error: "wallet_unsettled",
+        message: "A strategy's money went into a transaction that was given up without proof that it never landed",
+        nextAction: "Check it on an explorer and settle it in Books.",
+      };
+      expect(await refusal(former.id)).toMatchObject(inBooks);
+      expect(await removeChecked(former.id)).toMatchObject({ status: 409, body: inBooks });
+      await close(w.strategy.id);
+      expect(await refusal(former.id)).toEqual(unproven(buy));
+      await ok(removeChecked(former.id));
+      // Its key is gone and the owner looked: nothing can come back to the strategy's pot there, so it can go too.
+      await ok(remove("strategies", w.strategy.id));
+    });
+
+    it("erase: what was given up is still no deposit if it lands after all", async () => {
+      await close(w.strategy.id);
+      const second = await deriveWallet(w.rig, "ethereum", "Second");
+      const late = work("forward", w.eth, { to: second.address, gone: true });
+      await setHistory("erase");
+      await ok(removeChecked(w.eth.id));
+      expect(store().db.prepare("SELECT tx_hash FROM erased_deposits WHERE wallet_id = ?").all(second.id)).toEqual([{ tx_hash: `0x${late}` }]);
+    });
   });
 
   it("for being sent to only if its key is here: money sent to a watched address is as reachable without it", async () => {
@@ -345,10 +468,13 @@ describe("a strategy", () => {
 
   it("stays while a swap of it was given up without proof: the money may still come back to its pot", async () => {
     await close(w.strategy.id);
-    const txs = JSON.stringify([{ label: "swap", hash: "0x1", signed: "0x", state: "expired", sentAt: 1 }]);
+    const txs = JSON.stringify([{ label: "swap", signed: { hash: "0x1", raw: "0x" }, state: "expired", sentAt: 1 }]);
     store().db.prepare("UPDATE executions SET status = 'failed', txs = ? WHERE wallet_id = ?").run(txs, w.eth.id);
-    expect((await remove("strategies", w.strategy.id)).body.error).toBe("strategy_unsettled");
-    expect((await remove("wallets", w.eth.id)).body.error).toBe("wallet_unsettled");
+    expect((await remove("strategies", w.strategy.id)).body).toMatchObject({
+      error: "strategy_unsettled",
+      nextAction: "Settle it in Books: say there what the explorer shows.",
+    });
+    expect((await remove("wallets", w.eth.id)).body.error).toBe("wallet_unproven");
     await ok(remove("wallets", w.bsc.id));
   });
 

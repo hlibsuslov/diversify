@@ -131,6 +131,7 @@ import {
   Wallet,
   WalletCreate,
   WalletResiduals,
+  WalletRemove,
   WalletUpdate,
   Withdraw,
   WithdrawEstimate,
@@ -582,6 +583,7 @@ export const ROUTES: Record<string, RouteContract> = {
   "DELETE /wallets/:id": {
     declared: "Ok",
     schema: Ok,
+    input: WalletRemove,
     samples: (s) => [{ path: `/wallets/${pick(s.wallets, "wallet no strategy uses", (w) => w.use?.strategies.length === 0).id}` }],
   },
   "GET /wallets/:id/balances": {

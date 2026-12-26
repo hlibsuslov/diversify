@@ -85,8 +85,8 @@ const ENDED = "('failed', 'skipped', 'cancelled')";
 const isUnproven = (store: Store, id: string): boolean =>
   spendState(store.getExecution(id)!).kind === "uncertain" && !store.hasReturnedCredit(withdrawReturnKey(id));
 
-/** Whether money may still arrive here from another wallet of ours: a strategy opened now would take it for its own deposit. */
-export function isRecipient(store: Store, w: WalletRow): boolean {
+/** What another wallet of ours may still pay here: a transfer or move under way, and the trades that ended without proof. */
+export function incoming(store: Store, w: WalletRow): { underWay: boolean; unproven: string[] } {
   const here = isAddressOf(w);
   const sends = store.db
     .prepare(
@@ -95,14 +95,21 @@ export function isRecipient(store: Store, w: WalletRow): boolean {
     )
     .all(w.chain) as { id: string; to_address: string; open: number }[];
   const moves = store.db.prepare(`SELECT recipient FROM bridge_ops WHERE dest_chain = ? ${AND_OPEN_MOVE}`).all(w.chain) as { recipient: string }[];
-  return sends.some((e) => here(e.to_address) && (e.open === 1 || isUnproven(store, e.id))) || moves.some((m) => here(m.recipient));
+  const mine = sends.filter((e) => here(e.to_address));
+  return {
+    underWay: mine.some((e) => e.open === 1) || moves.some((m) => here(m.recipient)),
+    unproven: mine.filter((e) => e.open === 0 && isUnproven(store, e.id)).map((e) => e.id),
+  };
 }
 
-/**
- * What on the wallet has not ended: strategies' money waiting to be spent ("pot"), a trade, transfer, move or held deposit ("work"), or
- * one that ended without proof that it never landed ("unproven").
- */
-export function openOn(store: Store, walletId: string): "pot" | "work" | "unproven" | null {
+/** Whether money may still arrive here from another wallet of ours: a strategy opened now would take it for its own deposit. */
+function isRecipient(store: Store, w: WalletRow): boolean {
+  const { underWay, unproven } = incoming(store, w);
+  return underWay || unproven.length > 0;
+}
+
+/** What on the wallet has not ended: strategies' money waiting to be spent ("pot"), or a trade, transfer, move or held deposit ("work"). */
+export function openOn(store: Store, walletId: string): "pot" | "work" | null {
   const any = (sql: string) => store.db.prepare(sql).get(walletId) !== undefined;
   if (any("SELECT 1 FROM credits WHERE wallet_id = ? AND batch_id IS NULL LIMIT 1")) return "pot";
   if (
@@ -111,19 +118,25 @@ export function openOn(store: Store, walletId: string): "pot" | "work" | "unprov
     any(`SELECT 1 FROM bridge_ops WHERE ?1 IN (source_wallet_id, dest_wallet_id) ${AND_OPEN_MOVE} LIMIT 1`)
   )
     return "work";
+  return null;
+}
+
+/** The wallet's transfers, forwards and manual buys that ended without proof that they never landed. */
+export function unprovenOn(store: Store, walletId: string): string[] {
   // +kind: by status, the few that failed; by kind SQLite would read every transfer ever made.
   const ended = store.db
     .prepare(`SELECT id FROM executions WHERE wallet_id = ? AND +kind IN ('withdraw', 'forward', 'manual_buy') AND status IN ${ENDED} AND txs != '[]'`)
     .all(walletId) as { id: string }[];
-  return unresolvedWithdrawals(store, walletId).length > 0 || unsettledBuys(store, walletId).length > 0 || ended.some((e) => isUnproven(store, e.id))
-    ? "unproven"
-    : null;
+  return ended.map((e) => e.id).filter((id) => isUnproven(store, id));
 }
 
 /** Whether something on the wallet, or on its way to it, has not ended or was never explained: whose money it is gets settled first. */
 export function isBusy(store: Store, w: WalletRow): boolean {
   return (
     openOn(store, w.id) !== null ||
+    unresolvedWithdrawals(store, w.id).length > 0 ||
+    unsettledBuys(store, w.id).length > 0 ||
+    unprovenOn(store, w.id).length > 0 ||
     // Money or blocks of the wallet that no record explains: whose it is gets settled before someone else has the address.
     scanGaps(store).some((g) => g.walletId === w.id) ||
     isRecipient(store, w)

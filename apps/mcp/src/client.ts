@@ -194,7 +194,12 @@ function snippet(text: string): string {
 function serverBody(raw: string): { message: string; code: string | null; nextAction: string | null } {
   try {
     const parsed = ErrorBody.safeParse(JSON.parse(raw));
-    if (parsed.success) return { message: parsed.data.message || parsed.data.error, code: parsed.data.error, nextAction: parsed.data.nextAction ?? null };
+    if (parsed.success) {
+      const { error, message, nextAction, about } = parsed.data;
+      // What the refusal asks to be looked at: without it there is nothing to check.
+      const listed = (about?.transactions ?? []).map((t) => t.url);
+      return { message: [message || error, ...listed].join("\n"), code: error, nextAction: nextAction ?? null };
+    }
   } catch {
     // Not JSON: fall through to the raw text.
   }

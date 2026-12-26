@@ -508,13 +508,23 @@ export const REFUSALS: ServerTextTable = [
     "A trade, a transfer or a deposit on this wallet has not ended yet",
   ],
   [
-    "A trade or transfer of this wallet was given up without proof that it never landed",
-    "Купівлю або переказ із цього гаманця припинено, але не доведено, що транзакція не пройшла",
-    "A trade or transfer from this wallet was given up, and nothing proves that it never went through",
+    "In Activity, let it finish, answer what waits for you, or cancel what was not sent yet.",
+    "В «Активності» дочекайтеся завершення, дайте відповідь там, де її чекають, або скасуйте те, що ще не надіслано.",
   ],
   [
-    "Retry it in Activity: the chain is asked again. One listed in Books can be settled there.",
-    "Повторіть її в «Активності»: мережу запитають ще раз. Якщо вона є в «Обліку», її можна закрити там.",
+    "A strategy's money went into a transaction that was given up without proof that it never landed",
+    "Транзакцію з грошима стратегії припинено, але не доведено, що вона не пройшла",
+    "A transaction with a strategy's money was given up, and nothing proves that it never went through",
+  ],
+  ["Check it on an explorer and settle it in Books.", "Перевірте її в оглядачі блоків і закрийте в «Обліку»."],
+  [
+    "Transactions from or to this wallet were given up, and nothing proves that they never landed",
+    "Транзакції з цього гаманця або на нього припинено, але не доведено, що вони не пройшли",
+  ],
+  [
+    "Check each on an explorer. If none can still land, delete the wallet and confirm that you checked them (transactionsChecked).",
+    "Перевірте кожну в оглядачі блоків. Якщо жодна вже не пройде, видаліть гаманець і підтвердьте, що перевірили їх.",
+    "Check each on an explorer. If none can still land, delete the wallet and confirm that you checked them.",
   ],
   [
     "These strategies send what they buy to this wallet: {names:list}",
@@ -528,9 +538,12 @@ export const REFUSALS: ServerTextTable = [
   ],
   ["Choose another primary wallet first.", "Спершу виберіть інший основний гаманець."],
   ["A transfer to this wallet has not landed yet", "Переказ на цей гаманець ще не надійшов"],
-  ["Wait until it lands. If it failed, retry it in Activity.", "Зачекайте, доки він надійде. Якщо він не вдався, повторіть його в «Активності»."],
+  [
+    "Wait until it lands, or cancel it in Activity while nothing was sent.",
+    "Зачекайте, доки він надійде, або скасуйте його в «Активності», якщо ще нічого не надіслано.",
+  ],
   ["This wallet was removed; nothing was queued", "Цей гаманець видалено, тож нічого не поставлено в чергу", "This wallet was removed, so nothing was queued"],
-  ["See what waits in Activity, then try again.", "Подивіться в «Активності», що ще триває, і спробуйте пізніше."],
+  ["Settle it in Books: say there what the explorer shows.", "Закрийте це в «Обліку»: там укажіть, що показує оглядач блоків."],
   ["A trade or transfer of this strategy has not been settled yet", "Купівлю або переказ цієї стратегії ще не завершено"],
   [
     "Money has moved through this strategy: close it before deleting it",
