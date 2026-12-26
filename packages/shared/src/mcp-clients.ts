@@ -72,10 +72,20 @@ export function mcpClientEntry(client: McpClientId, launch: McpLaunch, name = "d
  */
 export const mcpAllowRule = (client: McpClientId, name = "diversify"): string | null => (client === "claude-code" ? `mcp__${name}__*` : null);
 
-/** The launch as one line for a POSIX shell; its environment goes along through `env`. */
-const remoteLine = ({ command, args, env }: McpLaunch): string => {
+const remoteWords = ({ command, args, env }: McpLaunch): string[] => {
   const vars = Object.entries(env ?? {}).map(([k, v]) => `${k}=${v}`);
-  return shellLine([...(vars.length > 0 ? ["env", ...vars] : []), command, ...args]);
+  return [...(vars.length > 0 ? ["env", ...vars] : []), command, ...args];
+};
+/** The launch as one line for a POSIX shell; its environment goes along through `env`. */
+export const remoteLine = (launch: McpLaunch): string => shellLine(remoteWords(launch));
+
+/**
+ * The remote command as arguments of `ssh`, which joins them with spaces. Words that mean nothing to a shell go one by one, so the line needs
+ * no quotes: cmd on Windows takes only double ones, a POSIX shell reads those differently.
+ */
+export const sshWords = (launch: McpLaunch): string[] => {
+  const words = remoteWords(launch);
+  return words.every((w) => shellWord(w) === w) ? words : [remoteLine(launch)];
 };
 
 /** user@host or a name from ~/.ssh/config. Never something ssh would read as an option. */
@@ -87,7 +97,7 @@ export const SSH_DESTINATION = /^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$/;
  */
 export function overSsh(destination: string, remote: McpLaunch): McpLaunch {
   if (!SSH_DESTINATION.test(destination)) throw new Error("Not an SSH destination.");
-  return { command: "ssh", args: ["-T", "-o", "BatchMode=yes", destination, "--", remoteLine(remote)] };
+  return { command: "ssh", args: ["-T", "-o", "BatchMode=yes", destination, "--", ...sshWords(remote)] };
 }
 
 /** What stands before the other machine's public key in authorized_keys: that key then starts this server and nothing else (sshd(8)). */

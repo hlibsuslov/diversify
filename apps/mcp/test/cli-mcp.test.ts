@@ -89,7 +89,7 @@ describe("diversify mcp config", () => {
 
   it("wraps it in ssh for another machine, with the line that holds that machine's key to it", async () => {
     const r = await cli(["mcp", "config", "claude-code", "--profile", "cursor", "--via-ssh", "me@box"], saved());
-    expect(r.out).toBe(`claude mcp add diversify -- ssh -T -o BatchMode=yes me@box -- '${LAUNCHER} mcp serve --profile cursor'\n`);
+    expect(r.out).toBe(`claude mcp add diversify -- ssh -T -o BatchMode=yes me@box -- ${LAUNCHER} mcp serve --profile cursor\n`);
     expect(r.err).toContain(`command="${LAUNCHER} mcp serve --profile cursor",restrict`);
   });
 
