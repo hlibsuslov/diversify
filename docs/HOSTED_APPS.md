@@ -3,8 +3,9 @@
 ChatGPT, the Claude app and similar chats run their connectors on **their makers' computers**. They can't see your home network, even when your phone or
 laptop is in it, and a key alone doesn't help: they need an address to call. This page gives them one, for the MCP door and nothing else.
 
-An agent on **your own** computer (Claude Code, Claude Desktop, Codex, Cursor) needs none of this: `diversify agent setup <client>`
-([README](../README.md#ai-agents)).
+An agent on **your own** computer (Claude Code, Claude Desktop, Codex, Cursor) needs none of this: [CONNECT_AI.md](CONNECT_AI.md).
+
+The panel leads through the same steps and writes the lines for you: *Settings › Agents & API keys*.
 
 In Russian, short: [SETUP.ru.md](SETUP.ru.md), section 6.
 
@@ -111,7 +112,7 @@ The code works once, for 10 minutes. Paste it only on the page at your own addre
 | The app says it can't sign in | `DIVERSIFY_PUBLIC_MCP_HOST` isn't exactly the name in the address |
 | "The code didn't work" | Used, older than 10 minutes, or made for the other app: get a new one |
 | It worked and stopped | The key ended or was revoked. Get a new code and connect again |
-| The door never gets healthy | The engine refuses its name: `DIVERSIFY_ALLOWED_HOSTS` must contain `diversify` |
+| The app or the door's page says diversify doesn't answer, though the containers are healthy | The engine refuses the door's name for it: `DIVERSIFY_ALLOWED_HOSTS` must contain `diversify` |
 
 To close it: `docker compose --profile public-funnel --profile public-caddy --profile chatgpt-tunnel stop mcp-public public-funnel public-caddy chatgpt-tunnel`.
 Your trading goes on.

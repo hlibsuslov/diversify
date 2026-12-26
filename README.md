@@ -344,15 +344,18 @@ daily limits under the shared ones and to an end date: in *Settings → Agents &
 --scope admin --strategies '[]' --daily-buy-usd 50`. The agent reads its bounds with `get_permissions`
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
+**Connect one:** *Settings → Agents & API keys* asks where the AI runs, writes the lines to paste with your own address, and tells you when it is connected. It
+works from another computer too: diversify on the server, the AI on your laptop. The same steps as text:
+[docs/CONNECT_AI.md](docs/CONNECT_AI.md) ([на русском](docs/CONNECT_AI.ru.md)).
+
+On the server itself:
+
 ```bash
 # Shows a code. Approve it in the panel, and Claude Code has a key, the tools and the skill. Also claude-desktop, cursor, vscode, codex, gemini
 diversify agent setup claude-code
 
 # Only a key, for a script or an agent with a shell: the same code and approval
 diversify connect
-
-# The client is on another machine: run this here, paste what it prints there. SSH carries it, nothing new listens
-diversify mcp config claude-code --profile laptop --via-ssh me@server
 
 # Several agents or clients at once: one MCP server over HTTP, each with its own key
 diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker compose --profile mcp up -d
