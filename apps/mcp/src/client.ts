@@ -223,7 +223,7 @@ const NEXT_BY_CODE: Record<string, string> = {
   strategy_disabled: "Turn it on with set_strategy_enabled once the owner agreed, or buy once without that: prepare_run.",
   nothing_to_do: "get_strategy_readiness says what each token waits for; get_strategy_funding shows wallet money fund_strategy can add to the pot.",
   returned_to_pot: "Leave this execution. get_strategy_readiness says when its token is tried again; run_strategy_now spends the pot now.",
-  in_use: "Give the strategies that use it another one (list_strategies, update_strategy) first. One that is closed keeps its own for its history.",
+  in_use: "Give the strategies that use it another one (list_strategies, update_strategy) first. An archived one is not in the way.",
   live_disabled: "Only the owner can allow live trading on the server. Paper mode works without it.",
 };
 

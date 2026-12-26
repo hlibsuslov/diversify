@@ -333,7 +333,7 @@ Every result is a short text summary plus the complete data as `structuredConten
 | `create_basket` / `update_basket` / `delete_basket` | Manage baskets (tokens and weights in basis points summing to 10000). Updates merge: pass only what changes. |
 | `create_strategy` | Create a strategy. Always created disabled; there is no `enabled` field. |
 | `update_strategy` | Change a strategy. Omitted fields keep their value; never changes whether it is enabled. |
-| `delete_strategy` | Delete a strategy. Refused while it is enabled. |
+| `delete_strategy` | Delete a draft or an archived strategy. What it bought stays in the portfolio. |
 | `run_strategy_now` | Spend the pot immediately, ignoring schedule and fee guard. Requires `confirm: true`. |
 | `import_token` / `set_token_favorite` | Add a token to the catalog by address; bookmark a token. |
 | `update_settings` | Global caps, gas reserve and top-up, confirmations, deposit age guard, market-data sources. Nested values merge with the current ones. |
