@@ -363,7 +363,7 @@ function FiltersPanel({ filters, tags, count, total, counting, onChange, onResto
 
 /** The filter part of a query string, in a stable order: two strings that differ only in page, sort or the open token are the same filters. */
 function filterSignature(search: string): string {
-  const skip = new Set(["page", "sort", "dir", "token"]);
+  const skip = new Set(["page", "size", "sort", "dir", "token"]);
   return [...new URLSearchParams(search)]
     .filter(([k]) => !skip.has(k))
     .map(([k, v]) => `${k}=${v}`)

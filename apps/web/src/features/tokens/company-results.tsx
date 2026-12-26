@@ -49,7 +49,7 @@ export function CompanyResults({
   return (
     <section aria-label={t("tokens.company.heading", { query: query.trim() })} className="flex flex-col gap-2">
       <h2 className="text-sm font-medium text-muted-foreground">{t("tokens.company.heading", { query: query.trim() })}</h2>
-      <ul className="grid gap-2 @container sm:grid-cols-2">
+      <ul className="grid gap-2 @container sm:grid-cols-2 min-[112.5rem]:grid-cols-[repeat(auto-fill,minmax(24rem,1fr))]">
         {shown.map((g) => (
           <li key={g.underlying} className="flex flex-col gap-2 rounded-lg border bg-card p-3" data-company={g.underlying}>
             <div className="flex items-start justify-between gap-2">

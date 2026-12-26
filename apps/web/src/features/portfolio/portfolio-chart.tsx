@@ -64,7 +64,7 @@ export function PortfolioChart({ points, view, label }: { points: PortfolioPoint
 
   return (
     <div className="flex flex-col gap-3">
-      <ChartContainer config={config} className="aspect-auto h-64 w-full xl:h-72" role="img" aria-label={label}>
+      <ChartContainer config={config} className="aspect-auto h-64 w-full xl:h-72 min-[137.5rem]:h-[34rem]" role="img" aria-label={label}>
         <ComposedChart data={data} margin={MARGIN}>
           <CartesianGrid vertical={false} />
           <XAxis {...X_AXIS} />

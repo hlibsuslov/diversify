@@ -9,7 +9,7 @@ import { DataPagination } from "@/components/common/data-pagination";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionAction } from "@/features/strategies/strategies-section";
-import { SourceAges } from "@/components/common/catalog-sources";
+import { OldSources } from "@/components/common/catalog-sources";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
@@ -19,7 +19,9 @@ import { CompanyResults } from "./company-results";
 import { TokenFilterBar } from "./token-filters";
 import { TokenDialog } from "./token-dialog";
 import { TokenTable } from "./token-table";
-import { PAGE_SIZE, useTokenFilters } from "./use-token-filters";
+import { PAGE_SIZES } from "./page-size";
+import { useListScroll } from "./use-list-scroll";
+import { useTokenFilters } from "./use-token-filters";
 
 function parseSelected(value: string | null): { chain: ChainKey; address: string } | null {
   if (!value) return null;
@@ -29,7 +31,7 @@ function parseSelected(value: string | null): { chain: ChainKey; address: string
 
 export default function TokensPage() {
   const t = useT();
-  const { filters, query, update, toggleSort, clear, restore, activeCount, panelCount, params, setParams } = useTokenFilters();
+  const { filters, query, update, setPage, setPageSize, toggleSort, clear, restore, activeCount, panelCount, params, setParams } = useTokenFilters();
   const tokens = useTokens(query);
   const sync = useSyncTokens();
   const selected = parseSelected(params.get("token"));
@@ -43,11 +45,14 @@ export default function TokensPage() {
   }, [tokens.data, filters.tag]);
 
   // An old link or a narrower set can point past the last page: go to the last page that has rows instead of an empty one.
-  const lastPage = tokens.data ? Math.max(0, Math.ceil(tokens.data.total / PAGE_SIZE) - 1) : 0;
+  const lastPage = tokens.data ? Math.max(0, Math.ceil(tokens.data.total / filters.pageSize) - 1) : 0;
   const pastEnd = Boolean(tokens.data) && !tokens.isPlaceholderData && filters.page > lastPage;
   useEffect(() => {
-    if (pastEnd) update({ page: lastPage });
-  }, [pastEnd, lastPage, update]);
+    if (pastEnd) setPage(lastPage, { replace: true });
+  }, [pastEnd, lastPage, setPage]);
+
+  const offset = filters.page * filters.pageSize;
+  const { listRef, resize } = useListScroll({ offset, limit: filters.pageSize, loading: tokens.isPlaceholderData, onResize: setPageSize });
 
   function open(token: Pick<Token, "chain" | "address">) {
     setParams((prev) => {
@@ -63,6 +68,27 @@ export default function TokensPage() {
       return next;
     });
   }
+
+  // Up to 500 rows: they are drawn again only when what they show changes, not on each step of turning a page.
+  // The kept rows call through this, so a click acts on the current address, not the one they were drawn at.
+  const handlers = useRef({ toggleSort, open });
+  handlers.current = { toggleSort, open };
+  const selectedKey = selected ? `${selected.chain}:${selected.address}` : null;
+  const table = useMemo(
+    () =>
+      tokens.data && (
+        <TokenTable
+          tokens={tokens.data.items}
+          sort={filters.sort}
+          dir={filters.dir}
+          onSort={(key) => handlers.current.toggleSort(key)}
+          onOpen={(token) => handlers.current.open(token)}
+          selected={selectedKey}
+          availability={tokens.data.availability}
+        />
+      ),
+    [tokens.data, filters.sort, filters.dir, selectedKey],
+  );
 
   return (
     <div className={PAGE.wide}>
@@ -104,7 +130,7 @@ export default function TokensPage() {
           ) : undefined
         }
       />
-      <SourceAges />
+      <OldSources />
       <CompanyResults query={filters.q} assetClass={filters.assetClass} onOpen={open} />
 
       {tokens.isPending ? (
@@ -149,25 +175,20 @@ export default function TokensPage() {
           />
         )
       ) : (
-        <div className="flex flex-col gap-3" aria-busy={tokens.isFetching}>
+        <div ref={listRef} className="flex scroll-mt-20 flex-col gap-3" aria-busy={tokens.isFetching}>
           {/* Rows of the previous sort stay until the new ones arrive; a slow answer dims them so the click never looks ignored. */}
-          <div className={cn("transition-opacity duration-150", tokens.isPlaceholderData && "opacity-60 delay-200")}>
-            <TokenTable
-              tokens={tokens.data.items}
-              sort={filters.sort}
-              dir={filters.dir}
-              onSort={toggleSort}
-              onOpen={open}
-              selected={selected ? `${selected.chain}:${selected.address}` : null}
-              availability={tokens.data.availability}
-            />
-          </div>
+          <div className={cn("transition-opacity duration-150", tokens.isPlaceholderData && "opacity-60 delay-200")}>{table}</div>
+          {/* Stays at the foot of the screen (above the phone's tab bar), so no page turn needs a scroll through the rows. */}
           <DataPagination
-            offset={filters.page * PAGE_SIZE}
-            limit={PAGE_SIZE}
-            count={tokens.data.items.length}
+            className="sticky bottom-[calc(3.7rem+env(safe-area-inset-bottom))] z-20 border-t border-border/60 bg-background/95 py-2 backdrop-blur-md md:bottom-0"
+            offset={offset}
+            limit={filters.pageSize}
+            // While the next rows are on the way the old ones are still listed: count what the new page will hold.
+            count={tokens.isPlaceholderData ? Math.max(0, Math.min(filters.pageSize, tokens.data.total - offset)) : tokens.data.items.length}
             total={tokens.data.total}
-            onChange={(offset) => update({ page: offset / PAGE_SIZE })}
+            onChange={(next) => setPage(next / filters.pageSize)}
+            limits={PAGE_SIZES}
+            onLimitChange={resize}
           />
         </div>
       )}

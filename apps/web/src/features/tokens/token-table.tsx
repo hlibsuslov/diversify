@@ -7,8 +7,10 @@ import { MarketValue } from "@/components/common/market-value";
 import { StockBadges } from "@/components/common/stock-badges";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useToggleFavorite } from "@/hooks/use-tokens";
-import { formatAge, formatCompactUsd, formatPct, formatPriceUsd } from "@/lib/format";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { formatAge, formatCompactUsd, formatPct, formatPriceUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { PROVIDER_NAME } from "@/lib/stocks";
 import { isThinLiquidity } from "@/lib/token-check";
 import { cn } from "@/lib/utils";
 import type { TokenPage } from "@/lib/types";
@@ -90,6 +92,14 @@ function FavoriteButton({ token }: { token: Token }) {
   );
 }
 
+/** Words, not a colour alone; a token that was never checked has no risk to show. */
+function Risk({ risk }: { risk: Token["risk"] }) {
+  const t = useT();
+  if (!risk || risk.level === "unknown") return <span className="text-muted-foreground">—</span>;
+  if (risk.level === "low") return t("tokens.filters.riskLow");
+  return <span className={risk.level === "high" ? "text-danger" : "text-warning"}>{t(`tokens.table.riskLevel.${risk.level}`)}</span>;
+}
+
 interface TokenTableProps {
   tokens: Token[];
   sort: SortKey;
@@ -105,6 +115,9 @@ interface TokenTableProps {
 export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availability }: TokenTableProps) {
   const t = useT();
   const head = { sort, dir, onSort };
+  // Columns only a very wide screen has room for. They are not rendered below it, so 500 rows stay as light as they were.
+  const wide = useMediaQuery("(min-width: 100rem)");
+  const widest = useMediaQuery("(min-width: 125rem)");
   // A market maker fills it (Jupiter's order venue): the pool's size is not the market's.
   const rfq = (key: string) => availability?.[key]?.venue === "jupiter-order";
   return (
@@ -117,6 +130,12 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
             </TableHead>
             <SortableHead label="#" name={t("tokens.table.rank")} sortKey="rank" {...head} align="left" className="hidden w-14 @min-[760px]:table-cell" />
             <SortableHead label={t("tokens.table.token")} sortKey="symbol" {...head} align="left" />
+            {wide && (
+              <>
+                <TableHead>{t("tokens.table.name")}</TableHead>
+                <TableHead>{t("tokens.table.issuer")}</TableHead>
+              </>
+            )}
             <SortableHead label={t("tokens.table.chain")} sortKey="chain" {...head} align="left" className="hidden @min-[820px]:table-cell" />
             <TableHead className="hidden @min-[640px]:table-cell">{t("tokens.table.availability")}</TableHead>
             <SortableHead label={t("tokens.table.price")} sortKey="price" {...head} />
@@ -125,6 +144,13 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
             <SortableHead label={t("tokens.table.volume")} sortKey="volume" {...head} className="hidden @min-[700px]:table-cell" />
             <SortableHead label={t("tokens.table.marketCap")} sortKey="marketCap" {...head} className="hidden @min-[940px]:table-cell" />
             <SortableHead label={t("tokens.table.pairAge")} sortKey="pairAge" {...head} className="hidden @min-[1020px]:table-cell" />
+            {wide && <TableHead>{t("tokens.table.risk")}</TableHead>}
+            {widest && (
+              <>
+                <TableHead>{t("tokens.table.tags")}</TableHead>
+                <SortableHead label={t("tokens.table.updated")} sortKey="updated" {...head} />
+              </>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -154,12 +180,14 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                         {tk.symbol}
                         {tk.verified && <BadgeCheckIcon className="size-3.5 text-info" aria-label={t("tokens.table.verified")} />}
                       </span>
-                      <span className="max-w-[9rem] truncate text-xs text-muted-foreground @min-[520px]:max-w-[11rem] @min-[940px]:max-w-[14rem]">
-                        {tk.name}
-                      </span>
+                      {!wide && (
+                        <span className="max-w-[9rem] truncate text-xs text-muted-foreground @min-[520px]:max-w-[11rem] @min-[940px]:max-w-[14rem]">
+                          {tk.name}
+                        </span>
+                      )}
                       {tk.assetClass === "stock" && (
                         <span className="mt-1">
-                          <StockBadges token={tk} />
+                          <StockBadges token={tk} compact={wide} />
                         </span>
                       )}
                       <span className="mt-1 flex flex-wrap gap-1 @min-[820px]:hidden">
@@ -170,6 +198,16 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                   {/* As wide as the column is without it. */}
                   <AvailabilityCell token={tk} summary={availability?.[key]} className="mt-1 w-0 min-w-full @min-[640px]:hidden" />
                 </TableCell>
+                {wide && (
+                  <>
+                    <TableCell className="text-muted-foreground">
+                      <span className="block max-w-[18rem] truncate" title={tk.name}>
+                        {tk.name}
+                      </span>
+                    </TableCell>
+                    <TableCell className={cn(!tk.stock && "text-muted-foreground")}>{tk.stock ? PROVIDER_NAME[tk.stock.provider] : "—"}</TableCell>
+                  </>
+                )}
                 <TableCell className="hidden @min-[820px]:table-cell">
                   <ChainBadge chain={tk.chain} />
                 </TableCell>
@@ -208,6 +246,21 @@ export function TokenTable({ tokens, sort, dir, onSort, onOpen, selected, availa
                   )}
                 </TableCell>
                 <TableCell className="hidden text-right tabular-nums @min-[1020px]:table-cell">{formatAge(m?.pairCreatedAt)}</TableCell>
+                {wide && (
+                  <TableCell>
+                    <Risk risk={tk.risk} />
+                  </TableCell>
+                )}
+                {widest && (
+                  <>
+                    <TableCell className="text-muted-foreground">
+                      <span className="block max-w-[16rem] truncate" title={tk.tags.join(", ")}>
+                        {tk.tags.join(", ") || "—"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground">{timeAgo(tk.updatedAt)}</TableCell>
+                  </>
+                )}
               </TableRow>
             );
           })}

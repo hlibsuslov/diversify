@@ -191,7 +191,16 @@ export default function StrategyListPage() {
         <div
           className={cn(
             "grid gap-4",
-            large ? (list.length === 1 ? "" : list.length === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2") : "md:grid-cols-2 2xl:grid-cols-3",
+            // A short list keeps its cards in reading width; a long one fills the screen with as many columns as fit.
+            large
+              ? list.length === 1
+                ? "min-[112.5rem]:max-w-[70rem]"
+                : list.length === 3
+                  ? "lg:grid-cols-2 xl:grid-cols-3"
+                  : list.length === 4
+                    ? "lg:grid-cols-2 min-[150rem]:grid-cols-4"
+                    : "lg:grid-cols-2 min-[150rem]:max-w-[150rem]"
+              : "md:grid-cols-2 2xl:grid-cols-3 min-[112.5rem]:grid-cols-[repeat(auto-fill,minmax(28rem,1fr))]",
           )}
         >
           {list.map((s) => (

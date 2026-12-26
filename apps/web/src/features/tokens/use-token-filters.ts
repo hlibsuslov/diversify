@@ -1,8 +1,8 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ChainKey, defaultTokenSort, StockProvider, TOKEN_SORT_DEFAULT_DIR, TradingStatus, type TokenQuery, type TokenSort } from "@diversify/shared";
+import { DEFAULT_PAGE_SIZE, pageSizeOf, rememberPageSize, rememberedPageSize, withPage } from "./page-size";
 
-export const PAGE_SIZE = 50;
 export type SortKey = TokenSort;
 export type SortDir = NonNullable<TokenQuery["dir"]>;
 export type MaxRisk = NonNullable<TokenQuery["maxRisk"]>;
@@ -36,7 +36,9 @@ export interface TokenFilters {
   sort: SortKey;
   /** Direction of the sort as shown: the URL value, or the sort's natural one. */
   dir: SortDir;
+  /** 0-based. */
   page: number;
+  pageSize: number;
 }
 
 /**
@@ -67,7 +69,7 @@ function num(v: string | null): number | undefined {
 }
 
 /** The filters a query string holds; anything unknown or malformed reads as off. */
-export function readFilters(params: URLSearchParams): TokenFilters {
+export function readFilters(params: URLSearchParams, remembered = DEFAULT_PAGE_SIZE): TokenFilters {
   const chain = ChainKey.safeParse(params.get("chain"));
   const sort = readSort(params.get("sort"), params.get("q"));
   const risk = params.get("risk") as MaxRisk | null;
@@ -92,7 +94,8 @@ export function readFilters(params: URLSearchParams): TokenFilters {
     trusted: params.get("top") === "1",
     sort,
     dir: readDir(params.get("dir")) ?? defaultDir(sort),
-    page: Math.max(0, Number(params.get("page") ?? 0) || 0),
+    page: Math.max(0, Math.trunc(Number(params.get("page") ?? 0)) || 0),
+    pageSize: pageSizeOf(params, remembered),
   };
 }
 
@@ -100,7 +103,8 @@ export function readFilters(params: URLSearchParams): TokenFilters {
 export function useTokenFilters() {
   const [params, setParams] = useSearchParams();
 
-  const filters = useMemo(() => readFilters(params), [params]);
+  const [remembered, setRemembered] = useState(rememberedPageSize);
+  const filters = useMemo(() => readFilters(params, remembered), [params, remembered]);
 
   const update = useCallback(
     (change: FilterChange) => {
@@ -133,8 +137,31 @@ export function useTokenFilters() {
         set("sort", sort === defaultTokenSort(next.get("q") ?? "") ? undefined : sort);
         set("dir", dir === defaultDir(sort) ? undefined : dir);
       }
-      set("page", "page" in patch ? patch.page : undefined);
+      // Other conditions make another list: back to its first page.
+      next.delete("page");
       setParams(next, { replace: true });
+    },
+    [setParams],
+  );
+
+  /**
+   * Turns to a page. Turning is a step in the history, so Back returns to the page before; a correction (a page past the
+   * end) replaces the address instead.
+   */
+  const setPage = useCallback(
+    (page: number, { replace = false }: { replace?: boolean } = {}) => {
+      const prev = currentParams();
+      setParams(withPage(prev, page, pageSizeOf(prev, remembered)), { replace });
+    },
+    [setParams, remembered],
+  );
+
+  /** Another page size, on the page that holds `keepRow` (0-based across all results). Remembered for the next visit. */
+  const setPageSize = useCallback(
+    (size: number, keepRow: number) => {
+      rememberPageSize(size);
+      setRemembered(size);
+      setParams(withPage(currentParams(), Math.floor(keepRow / size), size), { replace: true });
     },
     [setParams],
   );
@@ -149,7 +176,7 @@ export function useTokenFilters() {
   const clear = useCallback(() => {
     const prev = currentParams();
     const next = new URLSearchParams();
-    for (const key of ["sort", "dir", "token"]) {
+    for (const key of ["sort", "dir", "token", "size"]) {
       const value = prev.get(key);
       if (value) next.set(key, value);
     }
@@ -187,8 +214,8 @@ export function useTokenFilters() {
       ...(filters.trusted && { trusted: true }),
       sort: filters.sort,
       ...(filters.dir !== defaultDir(filters.sort) && { dir: filters.dir }),
-      limit: PAGE_SIZE,
-      offset: filters.page * PAGE_SIZE,
+      limit: filters.pageSize,
+      offset: filters.page * filters.pageSize,
     }),
     [filters],
   );
@@ -212,5 +239,5 @@ export function useTokenFilters() {
   ].filter(Boolean).length;
   const activeCount = panelCount + (filters.q ? 1 : 0);
 
-  return { filters, query, update, toggleSort, clear, restore, activeCount, panelCount, params, setParams };
+  return { filters, query, update, setPage, setPageSize, toggleSort, clear, restore, activeCount, panelCount, params, setParams };
 }
