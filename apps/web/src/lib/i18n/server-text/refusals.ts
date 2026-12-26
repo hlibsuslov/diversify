@@ -496,6 +496,37 @@ export const REFUSALS: ServerTextTable = [
     "Кошик використовують стратегії: {names}. Спершу виберіть у них інший кошик.",
     "Strategies use this basket: {names}. Pick another basket in them first.",
   ],
+  ["Give the strategy another basket, or close it.", "Виберіть у стратегії інший кошик або закрийте її."],
+  ["This wallet is used by: {names:list}", "Гаманець використовують стратегії: {names}", "Strategies use this wallet: {names}"],
+  ["Close the strategy first; its history is kept.", "Спершу закрийте стратегію: її історія збережеться."],
+  ["Money on this wallet still belongs to a strategy's pot", "На гаманці ще є гроші з каси стратегії", "Money on this wallet still belongs to a strategy"],
+  ["Let the strategy spend it, or close the strategy and release its pot.", "Дайте стратегії їх витратити або закрийте її та звільніть касу."],
+  [
+    "Something on this wallet has not ended yet: a trade, a transfer or a deposit",
+    "На гаманці ще не завершено купівлю, переказ або депозит",
+    "A trade, a transfer or a deposit on this wallet has not ended yet",
+  ],
+  ["See what waits in Activity, then try again.", "Подивіться в «Активності», що ще триває, і спробуйте пізніше."],
+  ["A trade or transfer of this strategy has not been settled yet", "Купівлю або переказ цієї стратегії ще не завершено"],
+  [
+    "Money has moved through this strategy: close it before deleting it",
+    "Через цю стратегію вже йшли гроші: спершу закрийте її",
+    "Money has moved through this strategy: close it first",
+  ],
+  [
+    "Close it (close_strategy): its pot is released or transferred, and it is archived. Then delete it.",
+    "Закрийте стратегію, і вона піде в архів. Тоді її можна видалити.",
+    "Close the strategy; once it is archived, it can be deleted.",
+  ],
+  [
+    "It traded or moved money in the last 24 hours, and the daily limits count that",
+    "За останню добу тут були купівлі або перекази, і їх рахують денні ліміти",
+  ],
+  [
+    "Remove it a day after its last trade, or set history to be kept (Settings).",
+    "Видаліть за добу після останньої купівлі або ввімкніть збереження історії в налаштуваннях.",
+    "Delete it a day after its last trade, or turn on keeping history in Settings.",
+  ],
   [
     "Strategies run on deposit wallets",
     "Стратегія працює лише на гаманці для депозитів. Виберіть інший гаманець.",

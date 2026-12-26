@@ -203,7 +203,7 @@
     "apps/web/src/features/wallets/security/security-page.tsx SecurityPage": 26,
     "apps/web/src/features/wallets/security/seed-flow.tsx SeedFlow": 28,
     "apps/web/src/features/wallets/send-review.tsx SendReview": 34,
-    "apps/web/src/features/wallets/wallet-card.tsx WalletCard": 31,
+    "apps/web/src/features/wallets/wallet-card.tsx WalletCard": 28,
     "apps/web/src/features/wallets/wallets-page.tsx WalletsPage": 38,
     "apps/web/src/features/wallets/withdraw-dialog.tsx TransferFlow": 47,
     "apps/web/src/features/wallets/withdraw-dialog.tsx send": 26,

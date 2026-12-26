@@ -1,4 +1,5 @@
 import type { TokenQuery } from "@diversify/shared";
+import type { QueryClient } from "@tanstack/react-query";
 
 /** Central query keys so mutations and the live stream can invalidate by prefix. */
 export const qk = {
@@ -10,6 +11,8 @@ export const qk = {
   market: ["market"] as const,
   providers: ["providers"] as const,
   wallets: ["wallets"] as const,
+  /** Under "wallets": whatever adds, renames or removes a wallet or a strategy refreshes them. */
+  historyNames: ["wallets", "history-names"] as const,
   balances: (walletId: string) => ["wallets", walletId, "balances"] as const,
   tokenAccounts: (walletId: string) => ["wallets", walletId, "token-accounts"] as const,
   tokens: (q: Partial<TokenQuery>) => ["tokens", "list", q] as const,
@@ -49,3 +52,11 @@ export const qk = {
   // Own root: invalidating qk.telegram must not refetch (and wipe) the in-memory bind link.
   telegramBind: ["telegram-bind"] as const,
 };
+
+/** What was removed or erased is part of every list and total: what was bought, where it is and what is still to happen. */
+export const refreshAfterRemoval = (qc: QueryClient) =>
+  Promise.all(
+    [qk.wallets, qk.strategies, qk.baskets, qk.overview, qk.books, qk.executionsAll, qk.depositsAll, qk.analyticsAll, qk.bridges].map((queryKey) =>
+      qc.invalidateQueries({ queryKey }),
+    ),
+  );

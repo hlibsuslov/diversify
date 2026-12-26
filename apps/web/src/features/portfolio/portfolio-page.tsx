@@ -196,7 +196,7 @@ export default function PortfolioPage() {
                   <SelectItem value={ANY}>{t("portfolio.allStrategies")}</SelectItem>
                   {strategies.map((s) => (
                     <SelectItem key={s.id} value={s.id}>
-                      {s.archived ? t("portfolio.closed", { name: s.name }) : s.name}
+                      {s.removed ? t("portfolio.deleted", { name: s.name }) : s.archived ? t("portfolio.closed", { name: s.name }) : s.name}
                     </SelectItem>
                   ))}
                   {picked === BY_HAND && <SelectItem value={BY_HAND}>{t("portfolio.byHand")}</SelectItem>}

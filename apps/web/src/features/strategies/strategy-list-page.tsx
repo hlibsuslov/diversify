@@ -12,6 +12,7 @@ import { PageTitle } from "@/components/layout/sub-nav";
 import { PrimaryAction } from "@/components/common/primary-action";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
+import { useHistoryNames } from "@/hooks/use-lookups";
 import { useSettings } from "@/hooks/use-settings";
 import { useArchivedStrategies, useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
 import { useVault } from "@/hooks/use-vault";
@@ -39,6 +40,7 @@ export default function StrategyListPage() {
   const strategies = useStrategies();
   const archived = useArchivedStrategies();
   const wallets = useWallets();
+  const names = useHistoryNames();
   const baskets = useBaskets();
   const settings = useSettings();
   const vault = useVault();
@@ -109,7 +111,7 @@ export default function StrategyListPage() {
   /** A closed strategy's address may be another's now. */
   const closedWalletLabel = (id: string) => {
     const use = wallets.data?.find((w) => w.id === id)?.use;
-    const label = { wallet: walletLabel(id) };
+    const label = { wallet: names.data?.wallets.find((w) => w.id === id)?.label ?? walletLabel(id) };
     if (use && use.strategies.length > 0) return t("strategies.archive.addressNow", { ...label, names: use.strategies.map((s) => s.name).join(", ") });
     return use?.state === "free" ? t("strategies.archive.addressFree", label) : label.wallet;
   };

@@ -632,6 +632,10 @@ route("PATCH", "/settings/reclaim-rent", ({ body }) => {
   db.settings.reclaimRent = { enabled: body.enabled === true };
   return db.settings;
 });
+route("PATCH", "/settings/history", ({ body }) => {
+  db.settings.history = { onRemove: body.onRemove === "erase" ? "erase" : "keep" };
+  return db.settings;
+});
 route("PATCH", "/settings/cross-chain", ({ body }) => {
   Object.assign(db.settings.crossChain, body);
   return db.settings;
@@ -747,6 +751,12 @@ route("POST", "/settings/kill-switch", ({ body }) => {
   return db.settings;
 });
 
+/** What was removed with its history kept: no list has it, the statistics and the names do. */
+const removed: { wallets: Wallet[]; strategies: Strategy[]; baskets: Basket[] } = { wallets: [], strategies: [], baskets: [] };
+const keepsHistory = () => db.settings.history.onRemove === "keep";
+const strategyRecords = () => [...db.strategies, ...removed.strategies];
+const basketRecords = () => [...db.baskets, ...removed.baskets];
+
 // Wallets
 const hdIndexOf = (path: string | null): number =>
   Number((path && (/^m\/44'\/60'\/0'\/0\/(\d+)$/.exec(path) ?? /^m\/44'\/501'\/(\d+)'\/0'$/.exec(path))?.[1]) ?? -1);
@@ -807,9 +817,11 @@ function deriveMockWallet(body: Json): Wallet {
 }
 route("PATCH", "/wallets/:id", ({ params, body }) => Object.assign(find(db.wallets, params.id, "Wallet"), body));
 route("DELETE", "/wallets/:id", ({ params }) => {
-  find(db.wallets, params.id, "Wallet");
-  db.wallets = db.wallets.filter((w) => w.id !== params.id);
-  db.strategies = db.strategies.filter((s) => s.walletId !== params.id);
+  const wallet = find(db.wallets, params.id, "Wallet");
+  const users = walletUse(wallet).strategies;
+  if (users.length > 0) throw new MockHttpError(409, "wallet_used", `This wallet is used by: ${users.map((s) => s.name).join(", ")}`, { strategies: users });
+  db.wallets = db.wallets.filter((w) => w.id !== wallet.id);
+  if (keepsHistory()) removed.wallets.push(wallet);
   return { ok: true };
 });
 route("GET", "/wallets/:id/balances", ({ params }) => {
@@ -2019,8 +2031,14 @@ route("PUT", "/baskets/:id", ({ params, body }) => {
 });
 route("DELETE", "/baskets/:id", ({ params }) => {
   find(db.baskets, params.id, "Basket");
-  const used = db.strategies.find((s) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(params.id as string));
-  if (used) throw new MockHttpError(409, "basket_in_use", `"${used.name}" still uses this basket. Pick another basket there first.`);
+  const users = db.strategies.filter(
+    (s) => s.lifecycle !== "archived" && (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds).includes(params.id as string),
+  );
+  if (users.length)
+    throw new MockHttpError(409, "in_use", `Used by: ${users.map((s) => s.name).join(", ")}`, {
+      strategies: users.map(({ id, name }) => ({ id, name })),
+    });
+  if (keepsHistory()) removed.baskets.push(...db.baskets.filter((b) => b.id === params.id));
   db.baskets = db.baskets.filter((b) => b.id !== params.id);
   return { ok: true };
 });
@@ -2402,8 +2420,11 @@ route("POST", "/strategies/:id/close", ({ params, body }) => {
   return { strategy: withState(s), cancelled: 0, moved, supersededRuns: 0, ...(conversion ? { conversion } : {}) };
 });
 route("DELETE", "/strategies/:id", ({ params }) => {
-  find(db.strategies, params.id, "Strategy");
-  db.strategies = db.strategies.filter((s) => s.id !== params.id);
+  const strategy = find(db.strategies, params.id, "Strategy");
+  if (strategy.lifecycle !== "draft" && strategy.lifecycle !== "archived")
+    throw new MockHttpError(409, "not_closed", "Money has moved through this strategy: close it before deleting it");
+  db.strategies = db.strategies.filter((s) => s.id !== strategy.id);
+  if (strategy.lifecycle === "archived" && keepsHistory()) removed.strategies.push(strategy);
   return { ok: true };
 });
 route("POST", "/strategies/:id/preview", ({ params }) => previewOf(find(db.strategies, params.id, "Strategy")));
@@ -2442,6 +2463,10 @@ route("POST", "/strategies/:id/fund", ({ params, body }) => {
 // Activity
 route("GET", "/activity/feed", ({ query: q }) => activity?.feed(q) ?? { items: [], total: 0 });
 route("GET", "/errors", ({ query: q }) => mockErrorReport(db, ErrorReportQuery.parse(Object.fromEntries(q)), flags.has("errors")));
+route("GET", "/activity/names", () => ({
+  wallets: [...db.wallets, ...removed.wallets].map(({ id, label, chain, address }) => ({ id, label, chain, address })),
+  strategies: strategyRecords().map(({ id, name }) => ({ id, name })),
+}));
 route("GET", "/activity/trace/:id", ({ params }) => {
   const trace = activity?.trace(params.id as string);
   if (!trace) throw new MockHttpError(404, "not_found", "No batch or transaction with this id");
@@ -2706,8 +2731,12 @@ route("GET", "/analytics", ({ query: q }) => {
   return { ...data, includePaper: q.get("includePaper") !== "false" };
 });
 const scopeOf = (q: URLSearchParams) => PortfolioQuery.parse(Object.fromEntries(q));
-route("GET", "/portfolio", ({ query: q }) => buildMockPortfolio(db.strategies, db.baskets, db.tokens, scopeOf(q)));
-route("GET", "/portfolio/asset", ({ query: q }) => buildMockAssetHistory(db.strategies, db.baskets, db.tokens, q.get("id") ?? "", scopeOf(q)));
+route("GET", "/portfolio", ({ query: q }) => {
+  const portfolio = buildMockPortfolio(strategyRecords(), basketRecords(), db.tokens, scopeOf(q));
+  const gone = new Set(removed.strategies.map((s) => s.id));
+  return { ...portfolio, strategies: portfolio.strategies.map((s) => (gone.has(s.id) ? { ...s, removed: true } : s)) };
+});
+route("GET", "/portfolio/asset", ({ query: q }) => buildMockAssetHistory(strategyRecords(), basketRecords(), db.tokens, q.get("id") ?? "", scopeOf(q)));
 route("GET", "/events", ({ query: q }) => {
   const before = q.get("beforeId") ? Number(q.get("beforeId")) : Infinity;
   return page(
@@ -3060,7 +3089,9 @@ route("PATCH", "/address-book/:id", ({ params, body }) => {
 });
 route("DELETE", "/address-book/:id", ({ params }) => {
   const entry = find(db.addressBook, params.id, "Address");
-  const users = db.strategies.filter((s) => s.destination.mode === "forward" && s.destination.address.toLowerCase() === entry.address.toLowerCase());
+  const users = db.strategies.filter(
+    (s) => s.lifecycle !== "archived" && s.destination.mode === "forward" && s.destination.address.toLowerCase() === entry.address.toLowerCase(),
+  );
   if (users.length) throw new MockHttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
   db.addressBook = db.addressBook.filter((e) => e.id !== entry.id);
   return { ok: true };
