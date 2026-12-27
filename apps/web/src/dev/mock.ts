@@ -454,7 +454,7 @@ route("GET", "/auth/device/waiting", () => {
 });
 /** ?mock=no-https: a panel that knows no https address, so SSH is the only way. */
 route("GET", "/auth/device/connect-info", () => ({
-  launch: { command: "docker", args: ["exec", "-i", "diversify-on-demand", "node", "apps/mcp/src/cli.ts"] },
+  launch: { command: "docker", args: ["exec", "-i", showcase ? "diversify" : "diversify-on-demand", "node", "apps/mcp/src/cli.ts"] },
   hosts: flags.has("no-https") ? ["127.0.0.1"] : ["diversify.example.ts.net"],
   https: !flags.has("no-https"),
   clientPackage: "/cli/diversify.tgz",
