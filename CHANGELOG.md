@@ -9,7 +9,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-27
+## [0.3.1] - 2026-12-27
 
 The first stable release under the name diversify. It includes both release candidates, described below in the changelog.
 
@@ -1175,6 +1175,10 @@ From a review of the money path and the API-key rails (2026-12-12), see `docs/TH
   carry `X-Content-Type-Options: nosniff` and a `default-src 'none'; sandbox` policy. An SVG an earlier version cached is
   never served and is fetched again.
 
+## [0.3.0] - 2026-12-27
+
+Tagged but never published: its release run could not start. Everything meant for it is in 0.3.1.
+
 ## [0.3.0-rc.2] - 2026-12-11
 
 ### Changed
@@ -1378,7 +1382,8 @@ First public release.
   a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
 - Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...v0.3.1
 [0.3.0]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...v0.3.0
 [0.3.0-rc.2]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.1...v0.3.0-rc.2
 [0.3.0-rc.1]: https://github.com/hlibsuslov/diversify/compare/v0.2.0...v0.3.0-rc.1

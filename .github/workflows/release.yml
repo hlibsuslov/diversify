@@ -17,6 +17,10 @@ concurrency:
 jobs:
   # The same checks as every pull request: typecheck, tests, web build, Docker build.
   ci:
+    # What its jobs ask for: GitHub starts nothing when a called workflow wants more than it is given.
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   # The tag, every package.json and the changelog must name the same version, and the tag must be on main.
@@ -66,6 +70,8 @@ jobs:
   # Multi-arch image on ghcr.io, signed (keyless), with build provenance and an SBOM attested to the image.
   image:
     needs: [ci, version]
+    # Said out loud: some jobs of the checks are skipped on a tag, which by itself could skip this one too.
+    if: ${{ !cancelled() && needs.ci.result == 'success' && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -140,6 +146,7 @@ jobs:
   # The GitHub Release: notes from CHANGELOG.md, then GitHub's generated list of pull requests (.github/release.yml).
   release:
     needs: [version, image]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
