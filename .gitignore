@@ -52,3 +52,5 @@ docs/media/screens/
 
 # The mascot's originals at full size (scripts/mascot)
 scripts/mascot/raw/
+# Its packs for Telegram (scripts/mascot/telegram/make.py)
+scripts/mascot/telegram/out/

@@ -19,6 +19,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Its thoughts**, a tiny line under the name now and then: its own, or how a token of your baskets moved in 24 hours. Settings › Account calms it.
 - **It covers its eyes while you type the master password**, and peeks when you show it. It is told only that something is typed, never what.
 - **Films and stills of all 22 moods** for documents: `docs/media/mascot`.
+- **The mascot in Telegram**: on the bot's portfolio picture, and 32 moods as stickers and custom emoji, still and moving
+  ([docs/design/mascot.md](docs/design/mascot.md)).
 - **A three-page PDF** for people who have never heard of diversify: [docs/diversify-how-it-works.pdf](docs/diversify-how-it-works.pdf), printed by
   `node apps/web/scripts/one-pager/build.mjs`.
 
