@@ -50,7 +50,8 @@ value and flip it when the request succeeds, so the thumb never runs ahead of th
 a mode or view (Value / Profit, 7D / 30D). The only look for such a switch: a tinted track without a border, a tile without a
 shadow that glides to the choice. Radio semantics, arrow keys, can't be cleared; `disabled` on the control or on a segment.
 
-- `size`: `sm` 32 over a chart or table, `default` 36 beside a default select, `lg` 40 in forms (the default).
+- `size`: `sm` 32 over a chart or table, `default` 36 beside a default select, `lg` 40 in forms (the default), `xl` 44 beside
+  44 px fields in a dialog (48 on touch).
 - `width`: `content` (the default) or `full`; `width="full" className="sm:w-fit"` fills the row on phones only.
 - A row too long for its container scrolls inside itself. Don't set heights, padding or colours on a segment.
 - Radio items of a menu wear the same look through `segmentedTrack`, `segment` and `SegmentedIndicator` (account menu).

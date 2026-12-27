@@ -2,7 +2,7 @@
 
 diversify runs on your server. The AI runs on your laptop, or on its maker's computers. This page connects them; it takes about five minutes.
 
-**The easiest way is the guide in the panel:** *Settings › Agents & API keys › Connect an AI*. It writes every line below with your own names, shows when the
+**The easiest way is the guide in the panel:** *Settings › Agents & API keys › Connect your AI*. It writes every line below with your own names, shows when the
 AI asks for access and says when it is connected. По-русски: [CONNECT_AI.ru.md](CONNECT_AI.ru.md).
 
 | Where the AI runs | Go to |

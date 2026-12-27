@@ -34,6 +34,12 @@ import { FundDialog } from "./fund-dialog";
 /** Up to this many strategies the page shows the large cards. */
 const LARGE_MAX = 4;
 
+function columns(count: number): string {
+  if (count > LARGE_MAX) return "md:grid-cols-2 2xl:grid-cols-3";
+  if (count === 1) return "";
+  return count === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2";
+}
+
 export default function StrategyListPage() {
   const t = useT();
   const rich = useRich();
@@ -188,12 +194,7 @@ export default function StrategyListPage() {
           }
         />
       ) : (
-        <div
-          className={cn(
-            "grid gap-4",
-            large ? (list.length === 1 ? "" : list.length === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2") : "md:grid-cols-2 2xl:grid-cols-3",
-          )}
-        >
+        <div className={cn("grid gap-4", columns(list.length))}>
           {list.map((s) => (
             <StrategyCard
               key={s.id}

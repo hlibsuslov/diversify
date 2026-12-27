@@ -19,7 +19,27 @@ async function newKey(page: Page) {
   await expect(dialog).toBeVisible();
   return dialog;
 }
-const template = (page: Page, client: string) => page.getByLabel(t("settings.mcp.commandLabel", { client }), { exact: true });
+const guide = (page: Page) => page.locator("#connect");
+const choose = (page: Page, name: string | RegExp) =>
+  guide(page)
+    .getByRole("radio", { name, exact: typeof name === "string" })
+    .click();
+const step = (page: Page, name: string) =>
+  guide(page)
+    .getByRole("listitem")
+    .filter({ has: page.getByText(name, { exact: true }) });
+const line = (page: Page, label: string) => guide(page).getByRole("group", { name: label, exact: true });
+const figure = (page: Page, label: string) => guide(page).getByRole("figure", { name: label, exact: true });
+/** The mock's request "appears" by itself; the owner types its code and says yes with a Read key, which takes no password. */
+async function approve(page: Page, name: string) {
+  await expect(step(page, t("settings.guide.step.ask"))).toContainText(t("settings.guide.asking", { name }));
+  await guide(page).getByLabel(t("settings.connect.code")).fill("klmnpqrs");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(t("settings.connect.title", { name }));
+  await dialog.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
+  await dialog.getByRole("button", { name: t("settings.connect.approve"), exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
 
 test("integrations: three keys — each with its own access and limits, the last use named on the Overview, never 'online'", async ({ page }) => {
   await page.goto("/settings/integrations");
@@ -74,19 +94,105 @@ test("integrations: the two cards that moved keep their old addresses", async ({
   await expect(keysTable(page)).toBeInViewport();
 });
 
-test("integrations: one command per client with nothing to fill in, and templates that never hold a key", async ({ page }) => {
-  await page.goto("/settings/integrations");
-  await expect(template(page, "Claude Code")).toHaveText("diversify agent setup claude-code");
-  await page.getByRole("combobox", { name: t("settings.mcp.client") }).click();
-  await page.getByRole("option", { name: "Cursor" }).click();
-  await expect(template(page, "Cursor")).toHaveText("diversify agent setup cursor");
+test("integrations: the guide over SSH leads from the sign-in to a connected client", async ({ page }) => {
+  await page.goto("/settings/integrations?mock=no-https#connect");
+  await expect(guide(page)).toContainText(t("settings.guide.noHttps"));
+  await choose(page, "Codex CLI");
+  // No line with a gap: the sign-in is asked for first.
+  await expect(guide(page).getByText(t("settings.guide.needSsh")).first()).toBeVisible();
+  await expect(line(page, t("settings.guide.askLabel"))).toHaveCount(0);
+  await guide(page).getByLabel(t("settings.guide.ssh")).fill("me@box");
+  await expect(line(page, t("settings.guide.askLabel"))).toHaveText(
+    "ssh me@box docker exec -i diversify-on-demand node apps/mcp/src/cli.ts connect --profile codex-laptop --timeout 10m",
+  );
 
-  await page.getByText(t("settings.mcp.elsewhere")).click();
-  await expect(page.getByLabel(t("settings.mcp.elsewhereLabel", { client: "Cursor" }))).toContainText("diversify mcp config cursor --via-ssh ");
-  await page.getByText(t("settings.mcp.noCommand")).click();
-  const byHand = page.getByLabel(t("settings.mcp.byHandLabel", { client: "Cursor" }));
-  await expect(byHand).toContainText('"mcpServers"');
-  await expect(byHand).toContainText('"DIVERSIFY_API_KEY": "<your key>"');
+  // What the SSH key reaches is said before the first command; narrowing it is one fold away.
+  await expect(guide(page)).toContainText(t("settings.guide.sshReach"));
+  await guide(page).getByText(t("settings.guide.restrict")).click();
+  const restrict = figure(page, t("settings.guide.restrictLabel"));
+  await expect(restrict).toContainText("~/.ssh/authorized_keys");
+  await expect(restrict).toContainText('mcp serve --profile codex-laptop",restrict');
+  await approve(page, "codex-laptop@laptop");
+  const add = figure(page, t("settings.guide.addLabel", { client: "Codex CLI" }));
+  await expect(add).toContainText("config.toml");
+  await expect(add).toContainText("[mcp_servers.diversify]");
+  await expect(add).toContainText("BatchMode=yes");
+  await expect(figure(page, t("settings.guide.promptLabel"))).toContainText(t("settings.guide.prompt"));
+  await expect(
+    guide(page)
+      .locator("[aria-live=polite]")
+      .filter({ hasText: t("settings.guide.waitingCall", { client: "Codex CLI" }) }),
+  ).toHaveCount(1);
+  await expect(page).toHaveURL(/key=codex-laptop%40laptop/);
+  // The mock's AI calls a little later.
+  await expect(
+    guide(page)
+      .getByText(t("settings.guide.connected", { client: "Codex CLI" }))
+      .last(),
+  ).toBeVisible();
+  await expect(keysTable(page)).toContainText("codex-laptop@laptop");
+  await guide(page)
+    .getByRole("button", { name: t("settings.guide.again") })
+    .click();
+  await expect(page).not.toHaveURL(/key=/);
+});
+
+test("integrations: with an https address there is no sign-in to type, and nothing to add by hand", async ({ page }) => {
+  await page.goto("/settings/integrations#connect");
+  await expect(line(page, t("settings.guide.installLabel"))).toHaveText("npm install -g https://diversify.example.ts.net/cli/diversify.tgz");
+  await expect(line(page, t("settings.guide.askLabel"))).toHaveText(
+    "diversify agent setup claude-code --url https://diversify.example.ts.net --profile claude-code-laptop",
+  );
+  await expect(guide(page).getByLabel(t("settings.guide.ssh"))).toHaveCount(0);
+  await expect(guide(page).getByText(t("settings.guide.sshReach"))).toHaveCount(0);
+  await expect(step(page, t("settings.guide.step.add", { client: "Claude Code" }))).toHaveCount(0);
+  await approve(page, "claude-code-laptop@laptop");
+  await expect(
+    guide(page)
+      .getByText(t("settings.guide.connected", { client: "Claude Code" }))
+      .last(),
+  ).toBeVisible();
+});
+
+test("integrations: a sign-in that is none gives no line", async ({ page }) => {
+  await page.goto("/settings/integrations#connect");
+  await choose(page, "SSH");
+  const ssh = guide(page).getByLabel(t("settings.guide.ssh"));
+  await ssh.fill("-oProxyCommand=x");
+  await expect(guide(page).getByText(t("settings.guide.sshBad"))).toBeVisible();
+  await expect(ssh).toHaveAttribute("aria-invalid", "true");
+  await expect(line(page, t("settings.guide.askLabel"))).toHaveCount(0);
+});
+
+test("integrations: a reload goes on where the person was", async ({ page }) => {
+  await page.goto("/settings/integrations#connect");
+  await choose(page, "Cursor");
+  await choose(page, "SSH");
+  await guide(page).getByLabel(t("settings.guide.ssh")).pressSequentially("me@box");
+  await guide(page).getByLabel(t("settings.guide.machine")).fill("desk");
+  await expect(page).toHaveURL(/machine=desk/);
+  await page.reload();
+  await expect(guide(page).getByRole("radio", { name: "Cursor" })).toBeChecked();
+  await expect(guide(page).getByLabel(t("settings.guide.ssh"))).toHaveValue("me@box");
+  await expect(line(page, t("settings.guide.askLabel"))).toContainText("ssh me@box ");
+  await expect(line(page, t("settings.guide.askLabel"))).toContainText("--profile cursor-desk");
+});
+
+test("integrations: on this server the line runs here", async ({ page }) => {
+  await page.goto("/settings/integrations#connect");
+  await choose(page, t("settings.guide.place.server"));
+  await expect(line(page, t("settings.guide.askLabel"))).toHaveText(
+    "docker exec -i diversify-on-demand node apps/mcp/src/cli.ts connect --profile claude-code --timeout 10m",
+  );
+});
+
+test("integrations: the guide fits a 360 px screen", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const query of ["", "?ssh=me%40box&via=ssh&client=codex", "?where=app&mock=empty&host=mcp.example.com"]) {
+    await page.goto(`/settings/integrations${query}#connect`);
+    await expect(guide(page).getByRole("listitem").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  }
 });
 
 test("integrations: a Read key is created at once, its secret shown once and gone after", async ({ page }) => {
@@ -278,12 +384,15 @@ test("integrations: an agent's code gives it a key: who asks, full access as ask
   await expect(page).not.toHaveURL(/KLMN/);
   await expect(dialog.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
   await expect(dialog).toContainText(t("settings.connect.paper"));
-  await expect(dialog).toContainText(t("settings.keys.boundBuy", { usd: "$500.00" }));
+  await expect(dialog.getByRole("definition").filter({ hasText: "$500.00" })).toHaveCount(2);
   await dialog.getByText(t("settings.connect.limits")).click();
   await dialog.getByLabel(t("settings.keys.ownBuy")).fill("50");
   const approve = dialog.getByRole("button", { name: t("settings.connect.approve"), exact: true });
-  await expect(approve).toBeDisabled();
   const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  // Without the password nothing is approved: the press leads to the field.
+  await approve.click();
+  await expect(password).toBeFocused();
+  await expect(dialog.getByText(t("auth.vault.passwordNeeded"))).toBeVisible();
   await password.fill("wrong");
   await approve.click();
   await expect(dialog.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
@@ -308,9 +417,8 @@ test("integrations: a code typed on the wrong page goes to the right one; less a
   await expect(dialog).toBeHidden();
   await expect(keysTable(page)).toContainText("claude-code@laptop");
 
-  await expect(page.getByRole("status").filter({ hasText: t("settings.connect.done", { name: "claude-code@laptop" }) })).toBeVisible();
-  await page.getByRole("button", { name: t("common.code.another") }).click();
-  await expect(page.getByLabel(t("settings.connect.code"))).toBeFocused();
+  // On a fresh visit the guide waits for this very code.
+  await page.goto("/settings/integrations");
   await typed(t("settings.connect.code"), "ZZZZ-ZZZZ");
   await expect(page.getByText(t("settings.connect.unknownCode"))).toBeVisible();
   await typed(t("settings.connect.code"), "BCDF-GHJK");
@@ -321,13 +429,21 @@ test("integrations: a code typed on the wrong page goes to the right one; less a
 test("integrations: ChatGPT gets a code once its limits and the password are in, and its key says Internet", async ({ page, consoleGuard }) => {
   consoleGuard.allow(/401/);
   await page.goto("/settings/integrations#hosted");
-  await page.locator("#hosted").getByRole("button", { name: "ChatGPT" }).click();
+  // The old section's address lands on the guide.
+  await expect(page).toHaveURL(/#connect$/);
+  await choose(page, t("settings.guide.place.app"));
+  await guide(page)
+    .getByRole("button", { name: t("settings.hosted.getCode"), exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(t("settings.hosted.anywhere"));
-  await expect(dialog).toContainText(t("settings.keys.boundBuy", { usd: "$100.00" }));
+  await expect(dialog.getByRole("definition").filter({ hasText: "$100.00" })).toHaveCount(2);
   const get = dialog.getByRole("button", { name: t("settings.hosted.getCode"), exact: true });
-  await expect(get).toBeDisabled();
   const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  // Without the password no code is asked for: the press leads to the field.
+  await get.click();
+  await expect(password).toBeFocused();
+  await expect(dialog.getByText(t("auth.vault.passwordNeeded"))).toBeVisible();
   await password.fill("wrong");
 
   // It can't go without a limit of its own or an end.
@@ -353,18 +469,37 @@ test("integrations: ChatGPT gets a code once its limits and the password are in,
   await expect(row).toContainText("$40");
   await expect(row.getByText(t("settings.keys.internet")).filter({ visible: true })).toHaveCount(1);
 
+  await expect(
+    guide(page)
+      .getByText(t("settings.guide.connected", { client: "ChatGPT" }))
+      .last(),
+  ).toBeVisible();
+
   // Even a Read key takes the password: it works from anywhere.
-  await page.locator("#hosted").getByRole("button", { name: "Claude" }).click();
+  await choose(page, "Claude");
+  await guide(page)
+    .getByRole("button", { name: t("settings.hosted.getCode"), exact: true })
+    .click();
   await dialog.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
   await expect(password).toBeVisible();
 });
 
-test("integrations: without a public address there is a key for a tunnel, and how to get an address", async ({ page }) => {
-  await page.goto("/settings/integrations?mock=empty");
-  const hosted = page.locator("#hosted");
-  await expect(hosted).toContainText(t("settings.hosted.noAddress"));
-  await expect(hosted.getByRole("button", { name: "ChatGPT" })).toHaveCount(0);
-  await hosted.getByRole("button", { name: t("settings.hosted.makeKey") }).click();
+test("integrations: without a public address the guide gives the lines that open one", async ({ page }) => {
+  await page.goto("/settings/integrations?mock=empty#connect");
+  await choose(page, t("settings.guide.place.app"));
+  await expect(guide(page)).toContainText(t("settings.guide.needHost"));
+  const env = figure(page, t("settings.guide.envLabel"));
+  await expect(env).toHaveCount(0);
+  await guide(page).getByLabel(t("settings.guide.host")).fill("mcp.example.com");
+  await expect(env).toContainText("DIVERSIFY_PUBLIC_MCP_HOST=mcp.example.com");
+  await expect(line(page, t("settings.guide.startLabel"))).toHaveText("docker compose --profile public-funnel up -d --build");
+
+  // OpenAI's tunnel publishes nothing: a key instead of a code.
+  await choose(page, /OpenAI/);
+  await expect(env).not.toContainText("DIVERSIFY_PUBLIC_MCP_HOST");
+  await guide(page)
+    .getByRole("button", { name: t("settings.guide.makeKey") })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText(t("settings.connect.limits")).click();
   await dialog.getByLabel(t("settings.keys.name")).fill("Tunnel");
@@ -372,6 +507,9 @@ test("integrations: without a public address there is a key for a tunnel, and ho
   await dialog.getByRole("button", { name: t("settings.keys.create"), exact: true }).click();
   await expect(dialog.getByLabel(t("settings.hosted.key"), { exact: true })).toHaveValue(/^acr_/);
   await dialog.getByRole("button", { name: t("settings.hosted.done"), exact: true }).click();
-  await hosted.getByRole("link", { name: t("help.learnMore") }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t("help.topics.hostedApps.title"));
+  await expect(
+    guide(page)
+      .getByText(t("settings.guide.connected", { client: "ChatGPT" }))
+      .last(),
+  ).toBeVisible();
 });

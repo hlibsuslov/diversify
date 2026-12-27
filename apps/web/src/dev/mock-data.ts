@@ -2185,8 +2185,17 @@ export function buildEvents(): EventEntry[] {
 
 export function buildApiKeys(): ApiKey[] {
   return [
-    { id: "k_1", name: "Claude desktop (MCP)", scope: "read", createdAt: iso(14 * DAY), lastUsedAt: iso(3 * HOUR), bounds: NO_KEY_BOUNDS, remote: false },
-    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null, bounds: NO_KEY_BOUNDS, remote: false },
+    {
+      id: "k_1",
+      name: "Claude desktop (MCP)",
+      scope: "read",
+      createdAt: iso(14 * DAY),
+      lastUsedAt: iso(3 * HOUR),
+      bounds: NO_KEY_BOUNDS,
+      remote: false,
+      agentSeenAt: null,
+    },
+    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null, bounds: NO_KEY_BOUNDS, remote: false, agentSeenAt: null },
     // Made for an app on the internet: such a key has an end and limits of its own.
     {
       id: "k_3",
@@ -2196,6 +2205,7 @@ export function buildApiKeys(): ApiKey[] {
       lastUsedAt: iso(26 * HOUR),
       bounds: { strategies: null, dailyBuyUsd: 50, dailySendUsd: null, expiresAt: iso(-28 * DAY) },
       remote: true,
+      agentSeenAt: null,
     },
   ];
 }

@@ -1,12 +1,18 @@
 # Upgrading
 
-## 0.3.0 → Unreleased: apps on the internet
+## 0.3.0-rc.2 → 0.3.0: deleting keeps history
+
+Nothing to do. Database migrations **v33** and **v34** run at the first start (marks for what was deleted, two indexes). A deleted wallet, strategy or basket now
+stays in the statistics; to erase them together: Settings › Mode & limits. An older version refuses a v34 database: going back means restoring the copy made
+before the update.
+
+## 0.3.0-rc.2 → 0.3.0: apps on the internet
 
 Nothing to do, and nothing is opened. Database migration **v32** adds the column `remote` to `api_keys`; existing keys are not for the internet. An older version
 refuses a v32 database: going back means restoring the copy made before the update. To let ChatGPT or Claude in: [docs/HOSTED_APPS.md](docs/HOSTED_APPS.md).
 Docker Compose 2.24.4 or newer is needed.
 
-## 0.3.0 → Unreleased: `bin/diversify`, `diversify connect` and `diversify mcp`
+## 0.3.0-rc.2 → 0.3.0: `bin/diversify`, `diversify connect` and `diversify mcp`
 
 Nothing to do. MCP clients set up with `DIVERSIFY_API_KEY`, `diversify-mcp` and the shell function from the old README work as before. Docker Compose
 creates one more volume, `diversify-cli`, for the sign-ins of the `diversify` command run in the container. It holds API keys: remove it with
