@@ -17,7 +17,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - The engine serves its own command line: `npm install -g https://<your address>/cli/diversify.tgz` puts `diversify` on another computer. To update it, run the line
   again.
 - `diversify agent setup`, `mcp add` and `mcp config` take `--url`, for an engine on another computer.
-- API, the owner's session only: `GET /api/auth/device/waiting` and `GET /api/connect-info`; `agentSeenAt` in the list of API keys.
+- API, the owner's session only: `GET /api/auth/device/waiting` and `GET /api/auth/device/connect-info`; `agentSeenAt` in the list of API keys.
 
 ### Fixed (command line)
 
