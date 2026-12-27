@@ -10,7 +10,7 @@ for (const locale of ["en", "uk"] as const) {
     test(`access form: switching the level resizes nothing (${locale}, ${size})`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await speak(page, locale);
-      const dialog = await inviteChatGpt(page);
+      const dialog = await inviteChatGpt(page, locale);
       await expectStillWindow(dialog, locale);
       await dialog.getByText(t("settings.connect.limits", undefined, locale)).click();
       await expect(dialog.getByLabel(t("settings.keys.name", undefined, locale))).toBeVisible();

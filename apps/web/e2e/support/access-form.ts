@@ -9,9 +9,12 @@ export async function speak(page: Page, locale: Locale): Promise<void> {
   await page.addInitScript((l) => localStorage.setItem("diversify-locale", l), locale);
 }
 
-export async function inviteChatGpt(page: Page): Promise<Locator> {
-  await page.goto("/settings/integrations#hosted");
-  await page.locator("#hosted").getByRole("button", { name: "ChatGPT" }).click();
+export async function inviteChatGpt(page: Page, locale: Locale = "en"): Promise<Locator> {
+  await page.goto("/settings/integrations?where=app#connect");
+  await page
+    .locator("#connect")
+    .getByRole("button", { name: t("settings.hosted.getCode", undefined, locale), exact: true })
+    .click();
   return page.getByRole("dialog");
 }
 
