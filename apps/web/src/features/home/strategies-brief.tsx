@@ -12,6 +12,7 @@ import { ErrorState } from "@/components/common/states";
 import { TokenStack } from "@/components/common/token-stack";
 import { useToggleStrategy } from "@/hooks/use-strategies";
 import { formatUsd, timeUntil } from "@/lib/format";
+import { tokenChain } from "@/features/strategies/basket-mix";
 import { tNow, useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
@@ -44,7 +45,11 @@ function StrategyRow({ strategy: s, baskets }: { strategy: Strategy; baskets: Ba
       )}
     >
       <span className="hidden shrink-0 sm:flex sm:min-w-12">
-        {tokens.length > 0 ? <TokenStack chain={s.chain} tokens={tokens} size="md" max={4} /> : <ChainIcon chain={s.chain} size={32} />}
+        {tokens.length > 0 ? (
+          <TokenStack chain={s.chain} tokens={tokens} chains={tokens.map((token) => tokenChain(s, basket, token))} size="md" max={4} />
+        ) : (
+          <ChainIcon chain={s.chain} size={32} />
+        )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <Link to="/strategies" className="truncate text-base font-semibold outline-none after:absolute after:inset-0 focus-visible:after:bg-foreground/10">

@@ -1,5 +1,5 @@
 import { CircleDollarSignIcon } from "lucide-react";
-import { CASH, isMultiChain, itemChain, type Basket, type Strategy } from "@diversify/shared";
+import { CASH, isMultiChain, itemChain, type Basket, type ChainKey, type Strategy } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { AssetSymbol } from "@/components/common/token-amount";
@@ -20,6 +20,12 @@ const BAR_TONE: Record<Kind, string> = { crypto: "bg-primary", stock: "bg-chart-
 export function activeBasketOf(s: Strategy, baskets: Basket[]): Basket | undefined {
   const activeId = s.allocation.mode === "basket" ? s.allocation.basketId : (s.state.activeBasketId ?? s.allocation.basketIds[0] ?? null);
   return baskets.find((b) => b.id === activeId);
+}
+
+/** Where a token of the strategy's basket is bought: a basket with lanes may put it on another chain than the strategy's own. */
+export function tokenChain(s: Pick<Strategy, "chain">, basket: Basket | undefined, token: string): ChainKey {
+  const item = basket?.items.find((i) => i.token === token);
+  return basket && item ? itemChain(item, basket) : s.chain;
 }
 
 /**
