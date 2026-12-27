@@ -441,9 +441,14 @@ function callsLater(key: { agentSeenAt: string | null }) {
 function askedFor(): string {
   const q = new URLSearchParams(window.location.search);
   const client = MCP_CLIENTS.find((c) => c === q.get("client")) ?? "claude-code";
-  return `${profileFor(client, q.get("where") === "server" ? "" : (q.get("machine") ?? "laptop"))}@laptop`;
+  const here = q.get("where") === "server";
+  // As the CLI: `agent setup` (the https line) names the client, `connect` the profile.
+  if (!here && !flags.has("no-https") && q.get("via") !== "ssh") return `${client}@laptop`;
+  return `${profileFor(client, here ? "" : (q.get("machine") ?? "laptop"))}@laptop`;
 }
 route("GET", "/auth/device/waiting", () => {
+  // ?mock=no-wallet: a panel without wallet sign-in (DIVERSIFY_AUTH=none), which may not see who asks.
+  if (flags.has("no-wallet")) throw new MockHttpError(403, "forbidden", "Sign in with a wallet to manage sign-in wallets");
   if (!asking && ++looks >= 2) asking = { name: askedFor(), startedAt: new Date(Date.now() - 1000).toISOString() };
   return { waiting: asking ? [{ ...asking, ip: "192.168.1.20", grant: "key", scope: "full" }] : [] };
 });
@@ -478,9 +483,11 @@ route("POST", "/auth/device/approve", ({ body }) => {
       bounds: withBounds(NO_KEY_BOUNDS, bounds ?? {}),
       remote: false,
     };
-    db.apiKeys.unshift(made);
     asking = null;
     looks = 0;
+    // ?mock=not-collected: the terminal stopped before it came for its key.
+    if (flags.has("not-collected")) return { ok: true };
+    db.apiKeys.unshift(made);
     callsLater(made);
     return { ok: true };
   }

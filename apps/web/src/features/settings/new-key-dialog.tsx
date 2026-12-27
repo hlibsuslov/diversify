@@ -13,7 +13,7 @@ import type { ApiKeyCreated, ApiKeyScope } from "@/lib/types";
 import { BoundsBlock, QUIET_FOOTER, toInvalidField, useBoundRows } from "./bounds-block";
 import { needsConfirmation } from "./integrations-model";
 import { KeyBoundsFields } from "./key-bounds-fields";
-import { type BoundsErrors, changeOf, NO_BOUNDS_DRAFT, summaryOf } from "./key-bounds-model";
+import { type BoundsErrors, chosenBounds, NO_BOUNDS_DRAFT, summaryOf } from "./key-bounds-model";
 import { SCOPES } from "./scope-badge";
 import { ScopeField, ScopeRights } from "./scope-field";
 
@@ -45,7 +45,7 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   }
 
   async function createKey(password?: string) {
-    const key = await create.mutateAsync({ name: name.trim(), scope, bounds: changeOf(bounds).change, ...(password ? { password } : {}) });
+    const key = await create.mutateAsync({ name: name.trim(), scope, bounds: chosenBounds(bounds, scope).change, ...(password ? { password } : {}) });
     setCreated(key);
     reset();
     onOpenChange(false);
@@ -53,7 +53,7 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const found = changeOf(bounds).errors;
+    const found = chosenBounds(bounds, scope).errors;
     const form = e.currentTarget;
     flushSync(() => setErrors(found));
     if (Object.keys(found).length > 0) toInvalidField(form);

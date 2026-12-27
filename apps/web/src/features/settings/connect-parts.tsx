@@ -92,6 +92,10 @@ export function PasteBlock({ line, label, caption }: { line: PasteLine; label: s
   );
 }
 
+/** For a button that leaves with what it did: the focus goes on to the step the person is at now. */
+export const focusStep = () =>
+  requestAnimationFrame(() => document.querySelector<HTMLElement>('#connect [aria-current="step"] summary')?.focus({ preventScroll: true }));
+
 /** What is being waited for, in the step that waits. */
 export function Waiting({ children }: { children: ReactNode }) {
   return (
