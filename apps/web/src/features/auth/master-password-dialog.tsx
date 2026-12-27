@@ -2,11 +2,9 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { VaultUsername } from "./auth-layout";
+import { PasswordField } from "./password-field";
 
 interface Props {
   title: string;
@@ -49,28 +47,16 @@ function PasswordForm({ title, description, action, destructive = false, onConfi
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
-        <Field data-invalid={confirm.isError || undefined}>
-          <VaultUsername />
-          <FieldLabel htmlFor="confirm-master-password">{t("auth.vault.masterPassword")}</FieldLabel>
-          <Input
-            id="confirm-master-password"
-            name="password"
-            size="xl"
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (confirm.isError) confirm.reset();
-            }}
-            aria-invalid={confirm.isError || undefined}
-            aria-describedby="confirm-master-password-note"
-          />
-          <div id="confirm-master-password-note" aria-live="polite">
-            {problem && <FieldError>{problem}</FieldError>}
-          </div>
-        </Field>
+        <PasswordField
+          id="confirm-master-password"
+          autoFocus
+          value={password}
+          problem={problem ?? null}
+          onChange={(next) => {
+            setPassword(next);
+            if (confirm.isError) confirm.reset();
+          }}
+        />
         <DialogFooter>
           <Button type="button" variant="outline" size="xl" onClick={onClose}>
             {t("common.cancel")}
