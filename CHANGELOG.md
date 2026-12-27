@@ -9,6 +9,21 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added (connecting an AI)
+
+- Settings › Agents & API keys, "Connect your AI": say where the AI runs (another computer, the ChatGPT or Claude app, this server) and which client it is, and get
+  the lines to paste with your own names in them. The steps tick themselves off as the request arrives, is approved and the AI makes its first call.
+  In writing: `docs/CONNECT_AI.md`; the decision: ADR 0030.
+- The engine serves its own command line: `npm install -g https://<your address>/cli/diversify.tgz` puts `diversify` on another computer. To update it, run the line
+  again.
+- `diversify agent setup`, `mcp add` and `mcp config` take `--url`, for an engine on another computer.
+- API, the owner's session only: `GET /api/auth/device/waiting` and `GET /api/connect-info`; `agentSeenAt` in the list of API keys.
+
+### Fixed (command line)
+
+- `run --wait` and `/run` said that nothing had started while the buy went on. They follow it to its end again.
+- Typed commands could not be read in a light terminal.
+
 ### Added (deleting keeps history)
 
 - An archived strategy can be deleted. A deleted wallet, strategy or basket leaves every list and stops working, and what was bought with it stays in the
