@@ -59,7 +59,7 @@ Anchors in ALL CAPS (SECURITY, STATISTICS…) are rendered with CSS `uppercase`;
 - `pnpm dev:mock` (apps/web) = `vite --mode mock`; src/main.tsx:9 installs src/dev/mock.ts when `MODE==="mock"` or `VITE_MOCK=1`
 - src/dev/mock.ts:3,65-106 — `?mock=` comma flags: signin, setup, vault-new, vault-locked, noseed, unbacked, live, kill, empty, error, bulk, lowgas, tg-active, tg-error, tg-waiting; seed data src/dev/mock-data.ts, activity src/dev/mock-activity.ts (replies delayed 140-360 ms)
 - Real backend: `pnpm dev` (proxy `/api` → `DIVERSIFY_API_TARGET`, default 127.0.0.1:8787, vite.config.ts); repo root `pnpm dev` runs server + web
-- Screenshots: `node apps/web/scripts/capture-screens.mjs [base-url]` against dev:mock (1440×900, light and dark)
+- Screenshots: `node apps/web/scripts/capture-screens.mjs [name …]`, which starts the mock panel itself (1440×900, light and dark)
 
 ### Tests
 - Unit: `pnpm test` (vitest, node env, `test/**/*.test.ts`, vitest.config.ts) — pure models only, no component tests
