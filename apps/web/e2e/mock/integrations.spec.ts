@@ -384,12 +384,15 @@ test("integrations: an agent's code gives it a key: who asks, full access as ask
   await expect(page).not.toHaveURL(/KLMN/);
   await expect(dialog.getByRole("radio", { name: t("settings.keys.scopeFull") })).toHaveAttribute("aria-checked", "true");
   await expect(dialog).toContainText(t("settings.connect.paper"));
-  await expect(dialog).toContainText(t("settings.keys.boundBuy", { usd: "$500.00" }));
+  await expect(dialog.getByRole("definition").filter({ hasText: "$500.00" })).toHaveCount(2);
   await dialog.getByText(t("settings.connect.limits")).click();
   await dialog.getByLabel(t("settings.keys.ownBuy")).fill("50");
   const approve = dialog.getByRole("button", { name: t("settings.connect.approve"), exact: true });
-  await expect(approve).toBeDisabled();
   const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  // Without the password nothing is approved: the press leads to the field.
+  await approve.click();
+  await expect(password).toBeFocused();
+  await expect(dialog.getByText(t("auth.vault.passwordNeeded"))).toBeVisible();
   await password.fill("wrong");
   await approve.click();
   await expect(dialog.getByText(t("auth.vault.wrongPassword"))).toBeVisible();
@@ -434,10 +437,13 @@ test("integrations: ChatGPT gets a code once its limits and the password are in,
     .click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(t("settings.hosted.anywhere"));
-  await expect(dialog).toContainText(t("settings.keys.boundBuy", { usd: "$100.00" }));
+  await expect(dialog.getByRole("definition").filter({ hasText: "$100.00" })).toHaveCount(2);
   const get = dialog.getByRole("button", { name: t("settings.hosted.getCode"), exact: true });
-  await expect(get).toBeDisabled();
   const password = dialog.getByLabel(t("auth.vault.masterPassword"), { exact: true });
+  // Without the password no code is asked for: the press leads to the field.
+  await get.click();
+  await expect(password).toBeFocused();
+  await expect(dialog.getByText(t("auth.vault.passwordNeeded"))).toBeVisible();
   await password.fill("wrong");
 
   // It can't go without a limit of its own or an end.

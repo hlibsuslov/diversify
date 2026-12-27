@@ -31,7 +31,7 @@ export function InviteDialog({ open, onClose, ...props }: Props) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       {/* Closes only on purpose: a stray click outside would lose the only copy of the code or the key. */}
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" onInteractOutside={(e) => e.preventDefault()}>
+      <DialogContent className="max-h-[90dvh] scroll-pb-32 overflow-y-auto sm:max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
         {open && <Invite onClose={onClose} {...props} />}
       </DialogContent>
     </Dialog>

@@ -1,7 +1,7 @@
 /** Settings › API keys: the form of a key's own limits sends what was changed and nothing else. */
 import { NO_KEY_BOUNDS } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
-import { changeOf, draftOf, isExpired, NO_BOUNDS_DRAFT } from "../src/features/settings/key-bounds-model.ts";
+import { changeOf, draftOf, isExpired, NO_BOUNDS_DRAFT, summaryOf } from "../src/features/settings/key-bounds-model.ts";
 
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 const bounds = { strategies: ["a"], dailyBuyUsd: 50, dailySendUsd: 0, expiresAt: "2027-01-31T10:30:00.000Z" };
@@ -38,5 +38,30 @@ describe("the form of a key's limits", () => {
     expect(isExpired(bounds, Date.parse(bounds.expiresAt))).toBe(true);
     expect(isExpired({ ...bounds, expiresAt: "?" }, NOW)).toBe(true);
     expect(isExpired(NO_KEY_BOUNDS, NOW)).toBe(false);
+  });
+});
+
+describe("summaryOf", () => {
+  const draft = { strategies: [], buy: "100", send: "50", lastDay: "2999-01-01" };
+
+  it("says what a level can't do instead of a limit that means nothing for it", () => {
+    const read = summaryOf(draft, "read", false);
+    expect([read.strategies.kind, read.buy.kind, read.send.kind]).toEqual(["view", "never", "never"]);
+    expect(summaryOf(draft, "admin", false).send.kind).toBe("never");
+    expect(summaryOf(draft, "full", false).send).toEqual({ kind: "usd", usd: 50 });
+  });
+
+  it("names an empty bound, and calls it missing for a key for the internet", () => {
+    const empty = { strategies: null, buy: "", send: "", lastDay: "" };
+    const own = summaryOf(empty, "full", false);
+    expect([own.strategies.kind, own.buy.kind, own.until.kind]).toEqual(["all", "shared", "noEnd"]);
+    const remote = summaryOf(empty, "full", true);
+    expect([remote.buy.kind, remote.send.kind, remote.until.kind]).toEqual(["unset", "unset", "unset"]);
+  });
+
+  it("flags a text that is not a bound and counts the chosen strategies", () => {
+    const rows = summaryOf({ strategies: ["a", "b"], buy: "-5", send: "1", lastDay: "2000-01-01" }, "full", false);
+    expect(rows.strategies).toEqual({ kind: "chosen", count: 2 });
+    expect([rows.buy.kind, rows.until.kind]).toEqual(["check", "check"]);
   });
 });

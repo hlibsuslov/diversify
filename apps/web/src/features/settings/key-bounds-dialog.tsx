@@ -7,6 +7,7 @@ import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { useSetKeyBounds } from "@/hooks/use-api-keys";
 import { useT } from "@/lib/i18n";
 import type { ApiKey } from "@/lib/types";
+import { QUIET_FOOTER } from "./bounds-block";
 import { KeyBoundsFields } from "./key-bounds-fields";
 import { type BoundsErrors, changeOf, draftOf, missingFor } from "./key-bounds-model";
 
@@ -14,7 +15,9 @@ import { type BoundsErrors, changeOf, draftOf, missingFor } from "./key-bounds-m
 export function KeyBoundsDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
   return (
     <Dialog open={apiKey !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">{apiKey && <BoundsForm key={apiKey.id} apiKey={apiKey} onClose={onClose} />}</DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        {apiKey && <BoundsForm key={apiKey.id} apiKey={apiKey} onClose={onClose} />}
+      </DialogContent>
     </Dialog>
   );
 }
@@ -50,13 +53,20 @@ function BoundsForm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }
         <DialogTitle>{t("settings.keys.boundsTitle", { name: apiKey.name })}</DialogTitle>
         <DialogDescription>{t("settings.keys.boundsDesc")}</DialogDescription>
       </DialogHeader>
-      <form onSubmit={submit} className="flex min-w-0 flex-col gap-6" noValidate>
-        <KeyBoundsFields id="edit-key" scope={apiKey.scope} value={draft} errors={errors} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
-        <DialogFooter>
-          <Button type="button" variant="outline" size="lg" onClick={onClose}>
+      <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
+        <KeyBoundsFields
+          id="edit-key"
+          remote={apiKey.remote}
+          scope={apiKey.scope}
+          value={draft}
+          errors={errors}
+          onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+        />
+        <DialogFooter className={QUIET_FOOTER}>
+          <Button type="button" variant="ghost" size="xl" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" size="lg" loading={mutation.isPending && !confirming}>
+          <Button type="submit" size="xl" loading={mutation.isPending && !confirming}>
             {t("settings.form.save")}
           </Button>
         </DialogFooter>

@@ -41,7 +41,7 @@ export function ApprovalDialog({ device, onApproved }: { device: ReturnType<type
   return (
     <Dialog open={device.asking !== null && settings !== undefined} onOpenChange={(open) => !open && device.close()}>
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        className="max-h-[90dvh] scroll-pb-32 overflow-y-auto sm:max-w-lg"
         // Starts at the question, not at a choice that is already made.
         onOpenAutoFocus={(e) => {
           approved.current = false;
