@@ -6,7 +6,8 @@
  * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
  * buying: a buy is due when a token's check starts; no-answer: no venue answers a check; budget: the day's checks are used up;
- * errors: the same failures on several buys and chains)
+ * errors: the same failures on several buys and chains;
+ * showcase: the account of the README's pictures, with the icons asked for over the network as in the real panel, see mock-showcase.ts)
  */
 import {
   AvailabilityCheckRequest,
@@ -127,6 +128,7 @@ import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
 import { applyBasketScenario } from "./mock-baskets";
 import { buildMockAssetHistory, buildMockPortfolio } from "./mock-portfolio";
+import { applyShowcase, SHOWCASE_PRIMARY, showcaseAnalytics, showcaseGas } from "./mock-showcase";
 
 type Json = Record<string, any>;
 
@@ -143,6 +145,8 @@ class MockHttpError extends Error {
 
 const flags = new Set((new URLSearchParams(window.location.search).get("mock") ?? "").split(",").filter(Boolean));
 const empty = flags.has("empty");
+const showcase = flags.has("showcase");
+if (showcase) for (const flag of ["nodes-ok", "tg-active"]) flags.add(flag);
 
 const db = {
   session: {
@@ -194,6 +198,7 @@ function syncRpcHosts() {
   }
 }
 applyBasketScenario(flags, db);
+if (showcase) applyShowcase(db);
 if (flags.has("live")) db.settings.tradingMode = "live";
 const scene = moveScene(flags);
 if (scene && !empty) applyMoveScene(db, scene);
@@ -2102,10 +2107,13 @@ route("DELETE", "/baskets/:id", ({ params }) => {
 });
 
 // The owner's primary wallet per chain: suggested, set by the owner (see server routes-primary.ts).
-const primaryWallets: { chain: string; kind: "wallet"; walletId: string; address: string; label: string; setAt: string }[] = [];
+const primaryWallets: { chain: string; kind: "wallet"; walletId: string; address: string; label: string; setAt: string }[] = showcase
+  ? [...SHOWCASE_PRIMARY]
+  : [];
 
 // Transfers an agent asked for between the owner's wallets (one waits, as an MCP agent would leave it).
 const transferRequests: TransferRequest[] = (() => {
+  if (showcase) return [];
   const keyed = db.wallets.filter((w) => w.hasKey);
   const from = keyed.find((w) => keyed.some((o) => o.id !== w.id && o.chain === w.chain));
   const to = from && keyed.find((o) => o.id !== from.id && o.chain === from.chain);
@@ -2773,7 +2781,8 @@ route("POST", "/trade/execute", ({ body }) => {
 
 // Analytics, events, keys
 route("GET", "/analytics", ({ query: q }) => {
-  const analytics = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets);
+  const seeded = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets, db.tokens);
+  const analytics = showcase ? showcaseAnalytics(seeded) : seeded;
   // Nothing was ever bought on an empty account: zero days, no rate, like the server.
   const data = empty
     ? {
@@ -3016,7 +3025,7 @@ const makePhrase = (n: number) => Array.from({ length: n }, (_, i) => WORDS[(i *
 route("GET", "/wallets/:id/gas", ({ params }) => {
   const w = find(db.wallets, params.id, "Wallet");
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
-  const gas = seed.buildGas(w.id);
+  const gas = showcase ? showcaseGas(w) : seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
   // ?mock=small: the BNB Chain lane has no BNB at all; with `gas` it has enough.
   if (flags.has("small") && !flags.has("gas") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
@@ -3240,7 +3249,8 @@ function mockIcon(chain: ChainKey, asset: string): string {
 }
 
 export function installMock() {
-  setTokenIconResolver(mockIcon);
+  // The pictures show real marks: the icons are asked for as in the real panel, and scripts/capture-screens.mjs answers.
+  if (!showcase) setTokenIconResolver(mockIcon);
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin);

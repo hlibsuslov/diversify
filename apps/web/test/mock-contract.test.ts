@@ -45,6 +45,7 @@ const FLAGS = [
   "proposal",
   "lanes-off",
   "errors",
+  "showcase",
 ];
 
 /** The routes the mock registers, read from its source: every `route("GET", "/path", ...)` call. */

@@ -2262,7 +2262,7 @@ export function buildSettings(): Settings {
   };
 }
 
-export function buildAnalytics(range: Analytics["range"], strategies: Strategy[], baskets: Basket[]): Analytics {
+export function buildAnalytics(range: Analytics["range"], strategies: Strategy[], baskets: Basket[], tokens: readonly Token[]): Analytics {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : 120;
   const r = rng(days);
   const daily = Array.from({ length: days }, (_, i) => {
@@ -2292,14 +2292,14 @@ export function buildAnalytics(range: Analytics["range"], strategies: Strategy[]
       ][i] ?? [];
     const holdings = (basket?.items ?? []).map((it, k) => {
       const actual = Math.max(100, it.weightBps + (drift[k] ?? 0) * 100);
-      const meta = CURATED.find((c) => c.address.toLowerCase() === it.token.toLowerCase());
+      const meta = tokens.find((c) => c.address.toLowerCase() === it.token.toLowerCase());
       const decimals = meta?.decimals ?? 18;
       const investedUsd = Math.round(((inv * actual) / 10_000) * 100) / 100;
       return {
         token: it.token,
         symbol: meta?.symbol ?? null,
         decimals,
-        acquired: (BigInt(Math.round((investedUsd / (meta?.price ?? 1)) * 1e6)) * 10n ** BigInt(Math.max(0, decimals - 6))).toString(),
+        acquired: (BigInt(Math.round((investedUsd / (meta?.market?.priceUsd ?? 1)) * 1e6)) * 10n ** BigInt(Math.max(0, decimals - 6))).toString(),
         investedUsd,
         valueUsd: Math.round(investedUsd * (1 + pnlPct / 100) * 100) / 100,
         weightBps: actual,

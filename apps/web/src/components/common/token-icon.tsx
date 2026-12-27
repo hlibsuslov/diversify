@@ -58,6 +58,8 @@ function IconImage({
 
   return (
     <span
+      data-slot="token-icon"
+      data-icon-kind={Mark ? "mark" : state === "ready" ? "image" : "initials"}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted font-semibold text-muted-foreground select-none",
         className,
