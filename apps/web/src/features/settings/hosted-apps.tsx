@@ -70,7 +70,7 @@ export function HostedApps() {
       )}
       <Dialog open={choice !== null && settings !== undefined} onOpenChange={(open) => !open && setChoice(null)}>
         {/* Closes only on purpose: a stray click outside would lose the only copy of the code or the key. */}
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" onInteractOutside={(e) => e.preventDefault()}>
+        <DialogContent className="max-h-[90dvh] scroll-pb-32 overflow-y-auto sm:max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
           {choice && settings && <Invite key={choice} choice={choice} mcpUrl={mcpUrl} settings={settings} onClose={() => setChoice(null)} />}
         </DialogContent>
       </Dialog>
