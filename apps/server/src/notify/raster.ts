@@ -1,13 +1,19 @@
-import { crc32, deflateSync } from "node:zlib";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import glyphs from "./glyphs.json" with { type: "json" };
 
 /**
- * The little drawing the bot's picture needs: filled shapes and text, anti-aliased, to a PNG. Written here rather than taken from a
+ * The little drawing the bot's picture needs: filled shapes, text and one ready image, anti-aliased, to a PNG. Written here rather than taken from a
  * library because this process holds the vault's keys, and every image library with text is a native binary.
  */
 
 export type Rgb = readonly [number, number, number];
 export type Weight = "medium" | "bold";
+/** Red, green, blue and alpha of each pixel, deflated, in base64 (scripts/mascot/telegram/card.py writes one). */
+export interface Pixels {
+  width: number;
+  height: number;
+  rgba: string;
+}
 type Point = readonly [number, number];
 type Glyph = [advance: number, outline: string];
 
@@ -123,13 +129,16 @@ export class Canvas {
     return width;
   }
 
-  logo(x: number, y: number, height: number, color: Rgb): number {
-    const scale = height / glyphs.logo.height;
-    this.fill(
-      polygons(glyphs.logo.path, (gx, gy) => [x + gx * scale, y + gy * scale]),
-      color,
-    );
-    return glyphs.logo.width * scale;
+  /** Ready pixels with their alpha, at their own size: whole coordinates only. */
+  image(picture: Pixels, x: number, y: number): void {
+    const rgba = inflateSync(Buffer.from(picture.rgba, "base64"));
+    for (let row = Math.max(0, -y); row < Math.min(picture.height, this.height - y); row++)
+      for (let col = Math.max(0, -x); col < Math.min(picture.width, this.width - x); col++) {
+        const from = (row * picture.width + col) * 4;
+        const at = ((y + row) * this.width + x + col) * 3;
+        const alpha = rgba[from + 3]! / 255;
+        for (let c = 0; c < 3; c++) this.rgb[at + c] = Math.round(this.rgb[at + c]! * (1 - alpha) + rgba[from + c]! * alpha);
+      }
   }
 
   png(): Buffer {

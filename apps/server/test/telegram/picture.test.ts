@@ -1,7 +1,8 @@
-import { inflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { portfolioPicture, type PortfolioCard } from "../../src/notify/portfolio-card.ts";
 import { Canvas, hex, textWidth } from "../../src/notify/raster.ts";
+import { testMessage, vaultLockedMessage } from "../../src/notify/telegram-format.ts";
 import { CAPTION_MAX, dayCard, fitCaption, portfolioScreen, visibleLength, type JournalEntry } from "../../src/notify/telegram-screens.ts";
 
 // The panel's picture is drawn by this code alone, and its text has to fit Telegram's limits whatever the numbers and names are.
@@ -32,6 +33,30 @@ describe("the picture", () => {
     expect(at(0, 0)).toEqual([0, 0, 0]);
     expect(at(20, 10)).toEqual([255, 128, 0]);
     expect(textWidth("WW", 40, "bold")).toBeGreaterThan(textWidth("ii", 40, "bold"));
+  });
+
+  it("lays an image over what is there by its alpha, and cuts it at the edges", () => {
+    const c = new Canvas(4, 2, hex("#000000"));
+    const rgba = deflateSync(Buffer.from([255, 0, 0, 255, 0, 0, 255, 0, 200, 100, 0, 128, 0, 255, 0, 255])).toString("base64");
+    c.image({ width: 2, height: 2, rgba }, 0, 0);
+    c.image({ width: 2, height: 2, rgba }, 3, 1);
+    const { at } = read(c.png());
+    expect([at(0, 0), at(1, 0), at(0, 1), at(1, 1)]).toEqual([
+      [255, 0, 0],
+      [0, 0, 0],
+      [100, 50, 0],
+      [0, 255, 0],
+    ]);
+    expect([at(2, 1), at(3, 1)]).toEqual([
+      [0, 0, 0],
+      [255, 0, 0],
+    ]);
+  });
+
+  it("has the mascot beside the name", () => {
+    const { at } = read(portfolioPicture({ paper: true, valueUsd: 1, pnlUsd: null, pnlPct: null, daily: [1], holdings: [] }));
+    const [red, , blue] = at(64 + 50, 24 + 20);
+    expect(blue! - red!).toBeGreaterThan(60);
   });
 
   it.each<[string, Partial<PortfolioCard>]>([
@@ -99,5 +124,17 @@ describe("limits of a message", () => {
     expect(visibleLength(text)).toBeLessThanOrEqual(4096);
     expect(text).toMatch(/… and \d+ earlier/);
     expect(text).toContain("Day before");
+  });
+});
+
+describe("the mascot in a message", () => {
+  it("stands in a tag around the plain emoji, which is what counts and what stays without Premium", () => {
+    for (const [message, plain] of [
+      [testMessage(NOW), "👋 Test message"],
+      [vaultLockedMessage(NOW), "🔒 Vault locked"],
+    ] as const) {
+      expect(message.text).toMatch(/^<b><tg-emoji emoji-id="\d+">\p{Emoji}<\/tg-emoji> /u);
+      expect(message.text.replace(/<[^>]*>/g, "").split("\n")[0]).toBe(plain);
+    }
   });
 });

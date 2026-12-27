@@ -1,13 +1,12 @@
-// Writes apps/server/src/notify/glyphs.json: the outlines the Telegram bot's picture is drawn with (Inter, the panel's font, SIL OFL 1.1,
-// and the logo). Run by hand when the characters or the logo change; its tools are not dependencies of the project:
-//   npm i --prefix <dir> fontkit@2 svgpath@2 wawoff2@2 && node scripts/build-bot-glyphs.mjs <dir>
+// Writes apps/server/src/notify/glyphs.json: the outlines the Telegram bot's picture is drawn with (Inter, the panel's font, SIL OFL 1.1).
+// Run by hand when the characters change; its tools are not dependencies of the project:
+//   npm i --prefix <dir> fontkit@2 wawoff2@2 && node scripts/build-bot-glyphs.mjs <dir>
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
 const tools = createRequire(join(resolve(process.argv[2]), "package.json"));
 const fontkit = tools("fontkit");
-const svgpath = tools("svgpath");
 const { decompress } = tools("wawoff2");
 const root = join(import.meta.dirname, "..");
 const CHARS = [...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)), "·", "…", "−", "–", "≥"];
@@ -35,23 +34,6 @@ function weight(wght) {
   return out;
 }
 
-const svg = readFileSync(join(root, "docs/media/logo.svg"), "utf8");
-const shapes = [...svg.matchAll(/<polygon points="([^"]+)"|<path d="([^"]+)"/g)].map((m) => (m[2] ? m[2] : `M${m[1]}Z`));
-const logo = shapes
-  .map((d) => {
-    let s = "";
-    svgpath(d)
-      .translate(-80, -238)
-      .abs()
-      .unshort()
-      .iterate(([cmd, ...a], _i, x, y) => {
-        const abs = cmd === "H" ? ["L", a[0], y] : cmd === "V" ? ["L", x, a[0]] : [cmd, ...a];
-        s += abs[0].toUpperCase() + abs.slice(1).map(round).join(" ");
-      });
-    return s;
-  })
-  .join("");
-
 const file = join(root, "apps/server/src/notify/glyphs.json");
-writeFileSync(file, `${JSON.stringify({ em: EM, medium: weight(500), bold: weight(700), logo: { width: 1094, height: 610, path: logo } })}\n`);
+writeFileSync(file, `${JSON.stringify({ em: EM, medium: weight(500), bold: weight(700) })}\n`);
 console.log(`${file}: now run "pnpm exec biome format --write" on it`);

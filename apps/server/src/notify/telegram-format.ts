@@ -63,6 +63,14 @@ export function hhmm(d: Date): string {
 }
 
 export const paper = (isPaper: boolean) => (isPaper ? " · PAPER" : "");
+/**
+ * The mascot in place of a plain emoji: ids of the set t.me/addemoji/kit_629e24c4a2_by_hlixli_mosaic_bot (read back 2026-12-27). Telegram shows it when
+ * the bot's owner has Premium and otherwise drops the tag by itself, which leaves the plain emoji.
+ */
+const mascot = (id: string, plain: string) => `<tg-emoji emoji-id="${id}">${plain}</tg-emoji>`;
+const HELLO = mascot("5301122002801703234", "👋");
+const LOCKED = mascot("5299022137456113333", "🔒");
+
 export const header = (icon: string, title: string, tag = "") => `<b>${icon} ${title}${tag}</b>`;
 export const footer = (text: string) => `<i>${text}</i>`;
 export const join = (...blocks: (string | null | undefined | false)[]) => blocks.filter((b): b is string => typeof b === "string" && b.length > 0).join("\n\n");
@@ -371,7 +379,7 @@ export function killSwitchMessage(on: boolean, by: string, now: Date): OutMessag
 export function vaultLockedMessage(now: Date): OutMessage {
   return {
     silent: false,
-    text: join(`${header("🔒", "Vault locked")}`, "Live signing is paused until you unlock the vault in the admin panel.", footer(esc(hhmm(now)))),
+    text: join(`${header(LOCKED, "Vault locked")}`, "Live signing is paused until you unlock the vault in the admin panel.", footer(esc(hhmm(now)))),
   };
 }
 
@@ -379,7 +387,7 @@ export function vaultLockedMessage(now: Date): OutMessage {
 export function buyingWaitsMessage(now: Date): OutMessage {
   return {
     silent: false,
-    text: join(header("🔒", "Vault locked"), "Buying waits until you unlock it in the admin panel. Deposits are still counted.", footer(esc(hhmm(now)))),
+    text: join(header(LOCKED, "Vault locked"), "Buying waits until you unlock it in the admin panel. Deposits are still counted.", footer(esc(hhmm(now)))),
   };
 }
 
@@ -424,7 +432,7 @@ export function noticeLostMessage(now: Date): OutMessage {
 }
 
 export function testMessage(now: Date): OutMessage {
-  return { silent: false, text: join(header("👋", "Test message"), "Reports from diversify will arrive in this chat.", footer(esc(hhmm(now)))) };
+  return { silent: false, text: join(header(HELLO, "Test message"), "Reports from diversify will arrive in this chat.", footer(esc(hhmm(now)))) };
 }
 
 // ------------------------------------------------------------------ commands

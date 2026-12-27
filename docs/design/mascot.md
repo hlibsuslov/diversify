@@ -34,7 +34,7 @@ The engine's face. It shows what the engine is doing right now, so that a glance
 | File | Drawn from the pose | WebP with transparency: sheets for the panel (`sheets.py`), 288 px for the screens before it, 512 px for documents |
 | Clear space **(proposal)** | A quarter of its height on every side | A sixth of the figure's height, measured from the figure, not from the file's edge |
 
-- Never a third form (outline, emoji, flat vector).
+- Never a third form (outline, flat vector). The stickers and emoji for Telegram are the 3D one.
 - **One mascot per view, beside the one that is the mark**: the mark is in the top bar and says how the engine is; a page, a window over it and a
   notification may have one each. One on a page of a document. An opened batch in Activity has its own beside it while it is bought.
 - **It has a place of its own**: a slot in the layout, level with the element it belongs to, kept from the first paint on. Its mood changes, its place doesn't: it
@@ -306,6 +306,24 @@ has `DIVERSIFY_REDUCED_MOTION=1`. It never moves to say "look here".
   in the engine's card on page 3. The diagram on page 1 is about amounts and stays without one.
 - 3D: the 512 px files reach 43 mm at 300 dpi; for more, the originals (1024 px, not in git).
 - In grey it still reads: crown 80%, body 74%, tentacles 64%, eyes 10% lightness.
+
+## Telegram: stickers and emoji
+
+32 moods in four packs, made by one command from the same puppet (`rig.py`), so they are the same character:
+
+```bash
+py -3 scripts/mascot/telegram/make.py --ffmpeg <ffmpeg>    # all of it, to scripts/mascot/telegram/out (not in git)
+py -3 scripts/mascot/telegram/make.py --draft love wait    # a sheet of these moods, to look at
+```
+
+- **Stickers** are 512 px with a white edge, **emoji** 100 px without one. An emoji has its own framing: what flies about is larger and closer, because it is
+  read at 20 px. Each has a still and a loop of 2.8 s; `make.py` names Telegram's limits and holds them.
+- `moods.py` says what each does, its plain emoji and its place: Telegram shows eight in a row, so each eight belong together.
+- The emoji are out: [moving](https://t.me/addemoji/kit_629e24c4a2_by_hlixli_mosaic_bot), [still](https://t.me/addemoji/kit_4e28d13541_by_hlixli_mosaic_bot).
+  Their ids are in `published.json`. A changed picture is a new set, so look at every one before it goes out.
+- They are for people's chats, so here it may have things, letters and brows that it never has in the panel. The panel and documents keep their 22 moods.
+- **In the bot** it is on the portfolio picture (`card.py` writes its pixels), and in the test message and "Vault locked" as a custom emoji. Telegram shows that
+  only when the bot's owner has Premium, else the plain emoji. Never beside an amount, a failure or a question.
 
 ## Do and don't
 

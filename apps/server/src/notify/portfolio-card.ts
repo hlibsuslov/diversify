@@ -1,3 +1,4 @@
+import mascot from "./mascot.json" with { type: "json" };
 import { Canvas, hex, textWidth, type Rgb } from "./raster.ts";
 
 /**
@@ -51,8 +52,8 @@ export function portfolioPicture(card: PortfolioCard): Buffer {
   const c = new Canvas(WIDTH, HEIGHT, COLOR.background);
   const right = WIDTH - PAD;
 
-  const logo = c.logo(PAD, 52, 44, COLOR.text);
-  c.text("diversify", PAD + logo + 18, 88, 36, "bold", COLOR.text);
+  c.image(mascot, PAD, 24);
+  c.text("Diversify", PAD + mascot.width + 20, 90, 40, "bold", COLOR.text);
   const mode = card.paper ? "PAPER" : "LIVE";
   const modeWidth = textWidth(mode, 28, "bold");
   c.rect(right - modeWidth - 40, 50, modeWidth + 40, 50, 25, card.paper ? COLOR.paperSoft : COLOR.liveSoft);

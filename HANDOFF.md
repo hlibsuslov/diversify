@@ -1,5 +1,14 @@
 # HANDOFF
 
+## 2026-12-27 23:59 — `feat/telegram-mascot`: маскот в Telegram (Claude Code)
+
+- `scripts/mascot/telegram`: 32 настроения одной командой (`make.py`) в четыре пака: стикеры 512 px и эмодзи 100 px, неподвижные и движущиеся. Нужен `--ffmpeg`,
+  полная сборка около 5 минут и до 20 ГБ памяти на 10 процессов; `--draft` рисует лист для просмотра за полминуты.
+- Эмодзи опубликованы от бота владельца `hlixli_mosaic_bot`, ссылки и id в `published.json`. Удалять наборы владелец запретил, новая картинка = новый набор.
+- Бот: осьминог на карточке портфеля (`card.py` → `notify/mascot.json`), кастомные эмодзи в тестовом сообщении и «Vault locked». Без Premium у владельца бота
+  Telegram сам оставит обычный эмодзи. Живой отправкой не проверено: инструкция владельца запрещает `send*` от того бота.
+- Дальше: обычные стикеры (`stickers/`) готовы, но не залиты, ждут слова владельца.
+
 ## 2026-12-27 23:04 — Strategy overview and deposit controls (Codex, feat/strategy-overview)
 
 - Based on feat/mascot at 588eace9. The saved strategy window groups balance and schedule, estimated split and delivery, token readiness, transfers and recent buys. The split marks deferred assets using the readiness response. Basket history includes catch-up details. The simplified StrategySummary no longer needs its complexity exception.
