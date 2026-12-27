@@ -53,6 +53,11 @@ The first stable release under the name diversify. It includes both release cand
 - `run --wait` and `/run` said that nothing had started while the buy went on. They follow it to its end again.
 - Typed commands could not be read in a light terminal.
 
+### Fixed (panel)
+
+- A strategy that buys on several chains showed letters instead of a token's logo on Home, on its card and in its window.
+- Making a new API key: an amount typed for another level blocked the button without saying why.
+
 ### Added (deleting keeps history)
 
 - An archived strategy can be deleted. A deleted wallet, strategy or basket leaves every list and stops working, and what was bought with it stays in the
