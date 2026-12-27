@@ -90,10 +90,7 @@ test("owner: sign-in, vault, strategy, deposits, emergency stop, lock and sign-o
     await chooseStrategySection(dialog, "source");
     await expect(dialog.getByRole("combobox", { name: t("strategies.source.network") })).toHaveText("Simulator");
     // The simulator's stablecoin pays for buys unless changed.
-    await expect(dialog.getByRole("toolbar", { name: t("strategies.trigger.stablecoins") }).getByRole("button", { name: "mUSD" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(dialog.getByRole("group", { name: t("strategies.trigger.stablecoins") }).getByRole("switch", { name: "mUSD" })).toBeChecked();
     // New strategies start paused: the switch is off and is left off.
     await expect(dialog.getByRole("switch", { name: t("strategies.fields.startCollecting") })).not.toBeChecked();
     await chooseStrategySection(dialog, "allocation");

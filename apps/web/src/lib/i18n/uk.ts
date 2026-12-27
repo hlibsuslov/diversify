@@ -1751,6 +1751,9 @@ export const uk: typeof en = {
     overview: {
       catchUp: "Вирівнювання: {speed}",
       summary: "Підсумок",
+      estimate: "Орієнтовний розподіл",
+      estimateNote: "До комісій і перевірки цін. Купівлю окремих активів може бути відкладено.",
+      collapse: "Згорнути",
       readyToBuy: "Готові до купівлі",
       readyCount: "{ready} з {total}",
       assets: "Активи",

@@ -283,7 +283,8 @@ test("phone: the stock policy cards stack inside the screen", async ({ page }) =
   await cards.last().scrollIntoViewIfNeeded();
   await expect(dialog.getByRole("combobox", { name: t("strategies.form.sections") })).toBeInViewport();
   await chooseStrategySection(dialog, "source");
-  await expect(dialog.getByRole("heading", { name: t("strategies.source.title") })).toBeInViewport();
+  await expect(dialog.getByRole("combobox", { name: t("strategies.form.sections") })).toHaveValue("source");
+  await expect(dialog.getByRole("combobox", { name: t("strategies.source.wallet"), exact: true })).toBeInViewport();
 });
 
 test("phone: the addresses and lanes of a strategy across chains fit the screen", async ({ page }) => {

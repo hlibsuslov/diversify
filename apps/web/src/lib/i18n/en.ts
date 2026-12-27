@@ -1748,6 +1748,9 @@ export const en = {
     overview: {
       catchUp: "Catch-up: {speed}",
       summary: "Summary",
+      estimate: "Estimated split",
+      estimateNote: "Before fees and price checks. Assets may be deferred.",
+      collapse: "Show less",
       readyToBuy: "Ready to buy",
       readyCount: "{ready} of {total}",
       assets: "Assets",

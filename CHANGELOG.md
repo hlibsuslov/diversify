@@ -31,6 +31,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Home**: all its blocks share one surface and spacing, so more of it fits a screen. A strategy's basket opens to its weights, the rest of what you hold unfolds in
   place, and Customize Home adds a block with a press on its card.
 - **Attaching a free wallet** says what happens to new deposits and to the money already there, and offers a new strategy beside the existing ones.
+- **A strategy's window**: the balance and the next buy first, then what the next buy splits into, with a word at every asset that may be put off. The tokens' readiness,
+  transfers and last buys stand beside it. The stablecoins that count as a deposit are switches with their names.
 - **Find an asset** is one window of one size: categories on the left, a search over all of them by name, ticker or alias, one amount, and a table with the
   network, the issuer, what a buy costs and whether the amount is enough. It filters by network, issuer, availability and cost, and sorts by name and cost over
   the whole list. An opened asset lies over the list, which is as it was when you come back. `GET /api/assets/catalog` takes the same questions.

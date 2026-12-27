@@ -5,7 +5,7 @@ import { ExecutionStatusBadge } from "@/components/common/status-badges";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useExecutions } from "@/hooks/use-activity";
 import { useAssetMetaState } from "@/hooks/use-tokens";
-import { formatUsd, timeAgo } from "@/lib/format";
+import { formatDateTime, formatUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
@@ -61,12 +61,14 @@ function LastBuy({ ex }: { ex: Execution }) {
 export function LastBuys({
   strategy: s,
   count = 3,
+  showBatch = false,
   className,
   listClassName,
   skeletonClassName,
 }: {
   strategy: Strategy;
   count?: number;
+  showBatch?: boolean;
   className?: string;
   listClassName?: string;
   skeletonClassName?: string;
@@ -76,7 +78,14 @@ export function LastBuys({
   const buys = (q.data?.items ?? []).filter((e) => BUY_KINDS.includes(e.kind)).slice(0, count);
   return (
     <div className={cn("flex min-w-0 flex-col gap-3", className)}>
-      <Heading>{t("strategies.cards.lastBuys")}</Heading>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <Heading>{t("strategies.cards.lastBuys")}</Heading>
+        {showBatch && (
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("strategies.status.lastBatch")} · {s.state.lastBatchAt ? formatDateTime(s.state.lastBatchAt) : t("strategies.status.noneYet")}
+          </span>
+        )}
+      </div>
       {q.isPending ? (
         <div className={cn("flex flex-col gap-3", skeletonClassName)} role="status" aria-label={t("home.recent.loading")}>
           {Array.from({ length: count }, (_, i) => (
