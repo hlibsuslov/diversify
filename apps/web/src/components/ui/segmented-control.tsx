@@ -32,6 +32,7 @@ const segment = cva(
         sm: "h-[28px] min-w-[32px] text-[0.8rem] pointer-coarse:h-[36px]",
         default: "h-[32px] min-w-[36px] text-sm pointer-coarse:h-[36px]",
         lg: "h-[36px] min-w-[40px] text-sm",
+        xl: "h-[40px] min-w-[44px] text-sm pointer-coarse:h-[44px]",
       },
       // Full width: equal segments, and a longer label takes more only when an equal share is too narrow for it.
       width: { content: "px-3", full: "min-w-fit flex-1 px-1 sm:px-3" },
@@ -103,7 +104,8 @@ const LookContext = createContext<SegmentLook>({});
  * One choice out of a few short options that switches a view or a mode (Value / Profit, 7D / 30D). Radio semantics: arrows move
  * between segments, Space or Enter picks one, and the choice can't be cleared by pressing it again. For filters that can hold
  * several values, or a long list of chips that wraps, use ToggleGroup.
- * `size`: sm 32 over a chart or a table, default 36 beside a default select, lg 40 in forms (the default).
+ * `size`: sm 32 over a chart or a table, default 36 beside a default select, lg 40 in forms (the default), xl 44 beside 44 px
+ * fields in a dialog (48 on touch).
  * `width`: "content", or "full" for equal segments across the container; `className="sm:w-fit"` limits that to phones.
  */
 function SegmentedControl({
