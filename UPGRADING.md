@@ -1,5 +1,7 @@
 # Upgrading
 
+0.3.0 was never published: where this page says 0.3.0, install 0.3.1.
+
 ## 0.3.0-rc.2 → 0.3.0: deleting keeps history
 
 Nothing to do. Database migrations **v33** and **v34** run at the first start (marks for what was deleted, two indexes). A deleted wallet, strategy or basket now
@@ -241,7 +243,7 @@ Nothing is lost if this happens: stop, don't set a new password, and follow the 
    start without `--build`:
 
    ```sh
-   docker pull ghcr.io/hlibsuslov/diversify:0.3.0 && docker tag ghcr.io/hlibsuslov/diversify:0.3.0 diversify:local
+   docker pull ghcr.io/hlibsuslov/diversify:0.3.1 && docker tag ghcr.io/hlibsuslov/diversify:0.3.1 diversify:local
    docker compose up -d
    ```
 
