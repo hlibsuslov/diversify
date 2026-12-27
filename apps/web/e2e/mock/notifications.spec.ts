@@ -43,6 +43,12 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
 
   // The mock "opens" the bind link after a few seconds; the page follows by itself.
   await expect(badge(page, "settings.telegram.statusActive")).toBeVisible({ timeout: 20_000 });
+  await expect(
+    telegram(page)
+      .getByRole("status")
+      .filter({ hasText: t("settings.telegram.connected") }),
+  ).toBeVisible();
+  await expect(telegram(page).locator("[data-mascot]")).toHaveAttribute("data-mascot", "hello");
   await expect(telegram(page)).toContainText("@satoshi_owner");
   await expect(telegram(page)).toContainText(t("settings.telegram.accountId", { id: "100200300" }));
   await expect(reports(page)).not.toContainText(t("settings.reports.notBound"));
@@ -135,8 +141,8 @@ test("notifications: delivering — reports counted the same on both pages, movi
       .getByRole("navigation", { name: t("settings.nav.label") })
       .getByRole("link", { name: t("settings.shell.pages.overview") })
       .click();
-    const card = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.nav.notifications")}`) });
-    await expect(card).toContainText(t("settings.integrations.reportsOn", { on: 6, total: 6 }));
+    const line = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.integrations.factReports")}`) });
+    await expect(line).toContainText(t("settings.shell.overview.someOn", { on: 6, total: 6 }));
   });
 });
 

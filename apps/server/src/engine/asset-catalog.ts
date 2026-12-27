@@ -2,7 +2,9 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   type AssetCatalog,
   type AssetCatalogQuery,
-  type AssetKind,
+  type AssetCatalogRow,
+  assetFacets,
+  AssetKind,
   type CatalogAsset,
   catalogAssets,
   catalogRow,
@@ -10,12 +12,20 @@ import {
   type ChainKey,
   COMMODITY_TOKENS,
   DEFAULT_PLACEMENT_RULES,
+  everyKind,
   inTheme,
   isUsMarketOpen,
+  keepRows,
+  keepTokens,
+  needsEveryRow,
   type PlacementContext,
+  searchAssets,
+  sortByCost,
+  sortByTicker,
   THEMES_OF_KIND,
 } from "@diversify/shared";
 import type { TokenCatalog } from "../tokens/catalog.ts";
+import type { LiquidityWatch } from "./liquidity-watch.ts";
 import { type BuyTerms, buyTerms, explainRanked, networkFees, type PlacementDeps, placementToken, rankTokens } from "./placement.ts";
 
 /**
@@ -24,23 +34,29 @@ import { type BuyTerms, buyTerms, explainRanked, networkFees, type PlacementDeps
  * asset is measured when somebody opens it (engine/placement.ts).
  */
 
-/** The ranked pages and the chains' fees are kept this long. */
+/** A row that is shown and the chains' fees are at most this old. */
 const KEPT_MS = 30_000;
+/** For the order by cost and the filters about costs a row may be older: every asset is ranked for them, and measurements last for hours. */
+const ORDER_KEPT_MS = 2 * 60_000;
 /** Which tokens make an asset and the order of the assets: thousands of tokens are read for it, and the issuers' lists change once a day. */
 const GROUPS_KEPT_MS = 5 * 60_000;
 /** Stock tokens read at a time, about 5 ms. */
 const READ_AT_ONCE = 250;
-/** Ranked pages kept at once: more than a person turns in half a minute. */
-const MAX_PAGES = 100;
+/** Buys (an amount, a strategy, the networks and issuers kept to) whose rows are kept at once. */
+const MAX_BUYS = 6;
 
 export interface AssetCatalogDeps extends PlacementDeps {
   funds: Pick<TokenCatalog["funds"], "asOf">;
+  liquidity?: NonNullable<PlacementDeps["liquidity"]> & Pick<LiquidityWatch, "glance">;
 }
+
+/** Ranked rows of one buy by asset: pages, orders and filters of the same buy share them, and so do requests at the same time. */
+type RankedRows = Map<string, { at: number; row: AssetCatalogRow }>;
 
 export class AssetCatalogPages {
   private readonly deps: AssetCatalogDeps;
   private readonly groups = new Map<AssetKind, { at: number; assets: Promise<CatalogAsset[]> }>();
-  private readonly pages = new Map<string, { at: number; page: Promise<AssetCatalog> }>();
+  private readonly rows = new Map<string, RankedRows>();
   private readonly fees = new Map<string, { at: number; usd: Promise<PlacementContext["networkFeeUsd"]> }>();
 
   constructor(deps: AssetCatalogDeps) {
@@ -81,55 +97,106 @@ export class AssetCatalogPages {
     return usd;
   }
 
-  /** A page as ranked at most KEPT_MS ago; asked for twice at once, it is ranked once. */
-  page(q: AssetCatalogQuery): Promise<AssetCatalog> {
-    const now = this.deps.now?.() ?? new Date();
-    const key = JSON.stringify([q.kind, q.theme, q.buyUsd, q.offset, q.limit, q.strategyId]);
-    for (const [k, kept] of this.pages) if (now.getTime() - kept.at >= KEPT_MS || this.pages.size > MAX_PAGES) this.pages.delete(k);
-    const kept = this.pages.get(key);
-    if (kept) return kept.page;
-    const page = this.rank(q, now);
-    this.pages.set(key, { at: now.getTime(), page });
-    page.catch(() => this.pages.delete(key));
-    return page;
+  /** Within a theme from the start: what is listed under two kinds is kept under one of them, and the theme may be the other's. */
+  private async everyKind(theme: AssetCatalogQuery["theme"], now: number): Promise<CatalogAsset[]> {
+    const kinds = await Promise.all(AssetKind.options.map((k) => this.assets(k, now)));
+    return everyKind(theme ? kinds.map((k) => k.filter((a) => inTheme(a, theme))) : kinds);
   }
 
-  private async rank(q: AssetCatalogQuery, now: Date): Promise<AssetCatalog> {
-    const all = await this.assets(q.kind, now.getTime());
-    const shown = all.filter((a) => inTheme(a, q.theme));
+  /** The assets of a kind, or of every kind, as many as answer the question; only their order and their tokens are settled, nothing is ranked. */
+  private async asked(q: AssetCatalogQuery, now: number): Promise<{ all: CatalogAsset[]; found: CatalogAsset[] }> {
+    const all = q.kind ? await this.assets(q.kind, now) : await this.everyKind(q.theme, now);
+    if (q.theme || !q.q)
+      return {
+        all,
+        found: searchAssets(
+          all.filter((a) => inTheme(a, q.theme)),
+          q.q ?? "",
+          q.underlyings,
+        ),
+      };
+    // Asked for by name, a leveraged fund is found too, after everything that answers as well.
+    const ordered = [...all.filter((a) => inTheme(a, undefined)), ...all.filter((a) => !inTheme(a, undefined))];
+    return { all, found: searchAssets(ordered, q.q, q.underlyings) };
+  }
+
+  /** The rows kept for a buy; the buy asked about longest ago makes room for a new one. */
+  private rowsOf(q: AssetCatalogQuery): RankedRows {
+    const key = JSON.stringify([q.buyUsd, q.strategyId, [...(q.chains ?? [])].sort(), [...(q.issuers ?? [])].sort()]);
+    const rows = this.rows.get(key) ?? new Map();
+    this.rows.delete(key);
+    this.rows.set(key, rows);
+    if (this.rows.size > MAX_BUYS) this.rows.delete(this.rows.keys().next().value!);
+    return rows;
+  }
+
+  private async context(q: AssetCatalogQuery, now: Date): Promise<PlacementContext> {
     const terms = buyTerms(this.deps.store, q.strategyId);
-    const networkFeeUsd = await this.networkFees(terms, now.getTime());
-    // Where the money lands isn't asked: moving it between chains is not counted, as in a placement without a deposit.
-    const fundingPct = Object.fromEntries(Object.keys(CHAINS).map((c) => [c, 0]));
-    const ctx: PlacementContext = {
+    return {
       buyUsd: q.buyUsd,
       maxFeePct: terms.maxFeePct,
       now: now.toISOString(),
       rules: DEFAULT_PLACEMENT_RULES,
-      networkFeeUsd,
-      fundingPct,
+      networkFeeUsd: await this.networkFees(terms, now.getTime()),
+      // Where the money lands isn't asked: moving it between chains is not counted, as in a placement without a deposit.
+      fundingPct: Object.fromEntries(Object.keys(CHAINS).map((c) => [c, 0])),
     };
-    const rows: AssetCatalog["rows"] = [];
-    for (const grouped of shown.slice(q.offset, q.offset + q.limit)) {
+  }
+
+  /** The assets' rows, ranked again where the one kept is older than `maxAge`. */
+  private async ranked(assets: readonly CatalogAsset[], ctx: PlacementContext, kept: RankedRows, maxAge: number): Promise<AssetCatalogRow[]> {
+    const now = () => (this.deps.now?.() ?? new Date()).getTime();
+    const { liquidity } = this.deps;
+    const deps: PlacementDeps = liquidity
+      ? { ...this.deps, liquidity: { ...liquidity.glance(), enqueueSpare: (...a) => liquidity.enqueueSpare(...a) } }
+      : this.deps;
+    const rows: AssetCatalogRow[] = [];
+    for (const grouped of assets) {
+      const known = kept.get(grouped.id);
+      if (known && now() - known.at < maxAge) {
+        rows.push(known.row);
+        continue;
+      }
       // The tokens as they are now: a halt since the grouping counts.
       const asset = { ...grouped, tokens: grouped.tokens.map((t) => this.deps.store.getToken(t.chain, t.address) ?? t) };
       const tokens = asset.tokens.map(placementToken);
-      const options = explainRanked(this.deps, tokens, rankTokens(this.deps, tokens, ctx), ctx);
-      const row = catalogRow(asset, options, q.buyUsd);
+      const options = explainRanked(deps, tokens, rankTokens(deps, tokens, ctx), ctx);
+      const found = catalogRow(asset, options, ctx.buyUsd);
       // A list waits for no place in the queue: it asked for none.
-      rows.push(row.wait?.why === "queue_full" ? { ...row, wait: null } : row);
+      const row = found.wait?.why === "queue_full" ? { ...found, wait: null } : found;
+      kept.set(grouped.id, { at: now(), row });
+      rows.push(row);
       // Between rows everything else gets its turn: a page is up to 150 options, and the engine runs on this thread.
       await nextTurn();
     }
-    const themes = THEMES_OF_KIND[q.kind].map((theme) => ({ theme, count: all.filter((a) => a.theme === theme).length }));
+    return rows;
+  }
+
+  /** The assets a question about costs leaves, in its order: known only once every one of them is ranked. */
+  private async byCost(q: AssetCatalogQuery, assets: readonly CatalogAsset[], ctx: PlacementContext, kept: RankedRows): Promise<CatalogAsset[]> {
+    const left = keepRows(await this.ranked(assets, ctx, kept, ORDER_KEPT_MS), q);
+    const byId = new Map(assets.map((a) => [a.id, a]));
+    return (q.sort === "cost" ? sortByCost(left, q.desc ?? false) : left).flatMap((r) => byId.get(r.id) ?? []);
+  }
+
+  async page(q: AssetCatalogQuery): Promise<AssetCatalog> {
+    const now = this.deps.now?.() ?? new Date();
+    const { all, found } = await this.asked(q, now.getTime());
+    const left = keepTokens(found, q);
+    const inOrder = q.sort === "name" ? sortByTicker(left, q.desc ?? false) : left;
+    const ctx = await this.context(q, now);
+    const kept = this.rowsOf(q);
+    const assets = needsEveryRow(q) ? await this.byCost(q, inOrder, ctx, kept) : inOrder;
+    const themes = (q.kind ? THEMES_OF_KIND[q.kind] : []).map((theme) => ({ theme, count: all.filter((a) => a.theme === theme).length }));
     const crypto = q.kind === "crypto";
     return {
-      kind: q.kind,
+      kind: q.kind ?? null,
       theme: q.theme ?? null,
       buyUsd: q.buyUsd,
       themes: themes.filter((t) => t.count > 0),
-      rows,
-      total: shown.length,
+      ...assetFacets(found),
+      rows: await this.ranked(assets.slice(q.offset, q.offset + q.limit), ctx, kept, KEPT_MS),
+      total: assets.length,
       session: crypto ? null : isUsMarketOpen(now) ? "open" : "closed",
       fundsAsOf: crypto ? null : this.deps.funds.asOf(),
     };

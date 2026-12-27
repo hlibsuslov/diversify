@@ -6,6 +6,7 @@ import { PageBoundary } from "@/components/common/page-boundary";
 import { LoadingRows } from "@/components/common/states";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { SectionMascot } from "./section-mascot";
 
 const ActionSlot = createContext<HTMLElement | null>(null);
 
@@ -21,9 +22,10 @@ export function StrategiesSection() {
     <div className="-mt-1 flex w-full min-w-0 flex-col gap-4 md:-mt-4 md:gap-6">
       {/* As wide as its container allows: one row with the modes in its true centre, else the modes over Tokens and the action. */}
       <div className="@container">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
           <SectionNav />
           <div ref={setSlot} className="flex min-h-11 items-center justify-end gap-2 @2xl:col-start-3 @2xl:row-start-1" />
+          <SectionMascot />
         </div>
       </div>
       <ActionSlot value={slot}>

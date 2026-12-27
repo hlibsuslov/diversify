@@ -11,6 +11,8 @@
  * showcase: the account of the README's pictures, with the icons asked for over the network as in the real panel, see mock-showcase.ts)
  */
 import {
+  catalogAssets,
+  catalogRow,
   AvailabilityCheckRequest,
   AvailabilityDepth,
   basketChains,
@@ -124,6 +126,7 @@ import { setTokenIconResolver } from "@/components/common/token-icon";
 import { fallbackIconLoader } from "@/components/common/token-icon-fallback";
 import { iconInitials } from "@/components/common/token-icon-model";
 import { catalogTokens, mockCatalog } from "./mock-catalog";
+import { mockMark } from "./mock-marks";
 import { MockChecks } from "./mock-checks";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
@@ -595,7 +598,7 @@ route("POST", "/vault/init", ({ body }) => {
   return db.vault;
 });
 route("POST", "/vault/unlock", ({ body }) => {
-  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
   db.vault.unlocked = true;
   return db.vault;
 });
@@ -1665,7 +1668,13 @@ route("GET", "/assets/catalog", ({ query: q }) => {
   if (flags.has("catalog-error")) throw new MockHttpError(503, "unavailable", "Couldn't read the catalog");
   const parsed = AssetCatalogQuery.safeParse(Object.fromEntries(q));
   if (!parsed.success) throw new MockHttpError(400, "bad_request", parsed.error.message);
-  const catalog = mockCatalog(parsed.data);
+  const { buyUsd } = parsed.data;
+  // The coins and shares of the mock's own tokens (a ranked one is a coin CoinGecko matched), ranked as a placement of the same buy ranks them.
+  const matched = db.tokens.map((t) => (t.rank !== null && !t.stock ? { ...t, coingeckoId: t.symbol.toLowerCase() } : t));
+  const listed = (["crypto", "stock"] as const).flatMap((kind) =>
+    catalogAssets(kind, matched).map((a) => catalogRow(a, placed(a.tokens, { buyUsd }).options, buyUsd)),
+  );
+  const catalog = mockCatalog(parsed.data, listed);
   if (mockWait) for (const r of catalog.rows) if (r.queued) r.wait = mockWait;
   return empty ? { ...catalog, themes: [], rows: [], total: 0 } : catalog;
 });
@@ -3100,7 +3109,7 @@ route("GET", "/chains/:chain/buy-fee", ({ params, query }) => {
 });
 route("POST", "/wallets/:id/reveal", ({ params, body }) => {
   const w = find(db.wallets, params.id, "Wallet");
-  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
   return CHAINS[w.chain].kind === "solana"
     ? { privateKey: `${seed.hex(10)}3xKq${seed.hex(20)}`.replace(/[0-9a-f]{4}/g, "Zq7K"), format: "base58" }
     : { privateKey: `0x${seed.hex(64)}`, format: "hex" };
@@ -3135,7 +3144,7 @@ route("POST", "/vault/seed", ({ body }) => {
   return { mnemonic: phrase.join(" ") };
 });
 route("POST", "/vault/seed/reveal", ({ body }) => {
-  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
   if (phrase.length === 0) phrase = makePhrase(24);
   return { mnemonic: phrase.join(" ") };
 });
@@ -3144,7 +3153,7 @@ route("POST", "/vault/seed/confirm-backup", () => {
   return db.vault;
 });
 route("POST", "/vault/password", ({ body }) => {
-  if (body.current === "wrong") throw new MockHttpError(401, "bad_password", "The current password is not correct.");
+  if (body.current === "wrong") throw new MockHttpError(401, "wrong_password", "The current password is not correct.");
   passkeys = []; // as on the server: a new password drops every passkey
   return { ok: true };
 });
@@ -3155,7 +3164,7 @@ route("DELETE", "/vault/passkeys/:id", ({ params }) => {
   return passkeys;
 });
 route("POST", "/vault/backup", ({ body }) => {
-  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password is not correct.");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "That password is not correct.");
   const backup: VaultBackup = {
     format: VAULT_BACKUP_FORMAT,
     version: 1,
@@ -3167,7 +3176,7 @@ route("POST", "/vault/backup", ({ body }) => {
   return backup;
 });
 route("POST", "/vault/restore", ({ body }) => {
-  if (body.password === "wrong") throw new MockHttpError(401, "bad_password", "That password does not open this backup.");
+  if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "That password does not open this backup.");
   return db.vault;
 });
 
@@ -3287,6 +3296,8 @@ function mockIcon(chain: ChainKey, asset: string): string {
   const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
   // "no-logo": the server has no icon for it, so the initials show.
   if (tokenOf(chain, asset)?.tags.includes("no-logo") || (asset === NATIVE && fallbackIconLoader(symbol))) return "data:,";
+  const mark = mockMark(asset, symbol);
+  if (mark) return mark;
   let hash = 0;
   for (const c of asset) hash = (hash * 31 + c.charCodeAt(0)) | 0;
   const hue = 215 + (Math.abs(hash) % 50) - 20;

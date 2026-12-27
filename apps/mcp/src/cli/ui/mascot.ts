@@ -1,87 +1,57 @@
-import { between, COLUMNS, type Depth, linesOf, type Pose, REST, ROWS } from "./mascot-body.ts";
-import { type Clip, CLIPS, type Mood } from "./mascot-clips.ts";
+import { type Act, cellAt, COLUMNS, INKS, type Ink, type Mark, pixelsOf, type Pose, poseOf, ROWS, TONES } from "@diversify/shared/mascot";
 import { cut, type Theme, width } from "./text.ts";
 
 /**
- * The mascot (docs/design/cli.md, "The mascot"), a component of its own: `mascot(theme, act)` gives four lines of ten columns to put anywhere,
- * `beside` puts text next to it, `director` says since when it does what. How it looks is in mascot-body.ts, what it does in mascot-clips.ts.
+ * The mascot in the terminal (docs/design/cli.md, "The mascot"), a component of its own: `mascot(theme, act)` gives four lines of ten columns
+ * to put anywhere, `beside` puts text next to it. How it looks and what it does is shared with the panel (packages/shared/src/mascot).
  */
-export type { Mood };
 export const MASCOT = { width: COLUMNS, height: ROWS } as const;
-export const MOODS = Object.keys(CLIPS) as Mood[];
-const clip = (mood: Mood): Clip => CLIPS[mood];
 
-/** What it does, for how long already, and what it did when that began. Everything drawn follows from this alone. */
-export interface Act {
-  mood: Mood;
-  ms: number;
-  from?: { mood: Mood; ms: number } | undefined;
-}
+/** Four pixels as one character, by which of them are on. */
+const SHAPES = " ▗▖▄▝▐▞▟▘▚▌▙▀▜▛█";
+const shape = (cell: readonly string[], on: (ink: string) => boolean): string => SHAPES[cell.reduce((n, ink) => n * 2 + (on(ink) ? 1 : 0), 0)]!;
 
-/** How long a mood that ends takes, ms; null: it goes round. */
-export const lengthOf = (mood: Mood): number | null => (clip(mood).loop ? null : (clip(mood).lasts ?? 0));
+export type Depth = "true" | "256" | "16" | "none";
 
-/** What a part is at a moment. */
-function valueAt<K extends keyof Pose>(mood: Mood, part: K, ms: number): Pose[K] {
-  const { loop, lasts = 0, pose, moves } = clip(mood);
-  const track = moves?.[part];
-  let is = pose?.[part] ?? REST[part];
-  if (!track) return is;
-  const at = loop ? Math.max(0, ms) % (track.every ?? lasts) : Math.max(0, ms);
-  for (const [since, value] of Object.entries(track)) if (Number(since) <= at) is = value as Pose[K];
-  return is;
-}
+/** Without colours the shape says it all: what is dark or white is left open, and the pupil of a white eye stands in it. */
+const OPEN = ".kW";
 
-/** When the eyes close for a moment while something goes on, ms: not evenly, once twice in a row. */
-const BLINKS = [1_900, 5_200, 5_520, 9_800, 12_700, 18_600] as const;
-const BLINKS_AGAIN = 21_000;
-const BLINK = 100;
-/** How late the point of the head and the legs follow a lean, ms: first by all of it, then by half. */
-const LAG = 80;
-
-/** The pose of a mood `ms` after it began. Where nothing may move, the picture that says it best. */
-export function poseAt(mood: Mood, ms: number, motion = true): Pose {
-  const { loop, still, lasts = 0 } = clip(mood);
-  if (!motion) return still ? { ...REST, ...still } : poseAt(mood, lasts);
-  const now = Object.fromEntries(Object.keys(REST).map((part) => [part, valueAt(mood, part as keyof Pose, ms)])) as unknown as Pose;
-  const behind = [LAG, 2 * LAG].reduce((n, late) => n + valueAt(mood, "lean", ms - late) - now.lean, 0);
-  now.tip += behind;
-  if (behind !== 0 && now.legs === "rest") now.legs = behind < 0 ? "left" : "right";
-  if (loop && now.eyes === "open" && BLINKS.some((at) => ms % BLINKS_AGAIN >= at && ms % BLINKS_AGAIN < at + BLINK)) now.eyes = "shut";
-  return now;
-}
-
-/** How long the way from one mood to the next takes, ms. */
-const PASSING = 160;
-export function poseOf({ mood, ms, from }: Act, motion = true): Pose {
-  const pose = poseAt(mood, ms, motion);
-  if (!motion || !from || ms >= PASSING) return pose;
-  const half = between(poseAt(from.mood, from.ms), pose);
-  return ms < PASSING / 2 ? half : { ...between(half, pose), eyes: pose.eyes };
-}
-
-/** A step of a buy may be over in 50 ms: what goes on is shown at least this long, ms, then whatever goes on by then. */
-const HOLD = 480;
-
-/**
- * Keeps what the mascot does and since when. Asked the same again, it goes on; asked for something else, it finishes the gesture first.
- * Where nothing may move there are no gestures to finish: it changes at once, and only when things do.
- */
-export function director(motion = true): (mood: Mood, now?: number) => Act {
-  let act: { mood: Mood; since: number; from?: Act["from"] } | null = null;
-  return (asked, now = Date.now()) => {
-    // A clock that was set back would hold the present picture until it has caught up.
-    if (act && now < act.since) act = { mood: act.mood, since: now };
-    const ms = act ? now - act.since : 0;
-    if (!act || (!motion && asked !== act.mood)) act = { mood: asked, since: now };
-    else if (asked !== act.mood) {
-      // What had to wait goes on: it gets up first.
-      const next: Mood = act.mood === "wait" && clip(asked).loop ? "resume" : asked;
-      const busy = clip(act.mood).loop ? HOLD : act.mood === "resume" ? lengthOf("resume")! : 0;
-      if (ms >= busy || !clip(next).loop) act = { mood: next, since: now, from: { mood: act.mood, ms } };
-    }
-    return { mood: act.mood, ms: now - act.since, from: act.from };
+/** Four lines of ten columns. Each closes its colours; the terminal's own background is touched only under the body. */
+export function linesOf(p: Pose, depth: Depth, tones: Record<Mark[3], (s: string) => string>): string[] {
+  const px = pixelsOf(p);
+  const tone = TONES[p.tone];
+  const inks: Record<string, Ink> = { ...INKS, ...tone, a: tone.s };
+  const code = (ink: string, ground: boolean): string => {
+    const [exact, near, basic] = inks[ink]!;
+    if (depth === "true") return `${ground ? 48 : 38};2;${[1, 3, 5].map((i) => Number.parseInt(exact.slice(i, i + 2), 16)).join(";")}`;
+    return depth === "256" ? `${ground ? 48 : 38};5;${near}` : String(basic + (ground ? 10 : 0));
   };
+  /** The character of a cell and its colours. */
+  const draw = (r: number, c: number): readonly [text: string, style: string] => {
+    const mark = p.marks.find((m) => m[0] === r && m[1] === c);
+    if (mark) return [tones[mark[3]](mark[2]), ""];
+    if (depth === "none") return [shape(cellAt(px, r, c), (ink) => !OPEN.includes(ink)), ""];
+    // Light falls from above; raised arms and what is under the head lie in the shade.
+    const arm = (c === 0 && p.left !== "down") || (c === COLUMNS - 1 && p.right !== "down");
+    const body = r === 0 ? "t" : r === ROWS - 1 || arm ? "s" : "b";
+    const cell = cellAt(px, r, c).map((ink) => (ink === "b" ? body : ink));
+    // The body is the ground where it can be: a terminal that leaves gaps between rows shows the ground in them.
+    const last = (ink: string) => (ink === "." ? 2 : ink === body ? 1 : 0);
+    const [one, two] = [...new Set(cell)].sort((a, b) => last(a) - last(b));
+    if (one === ".") return [" ", ""];
+    return [shape(cell, (ink) => ink === one), two === "." ? code(one!, false) : `${code(one!, false)};${code(two ?? one!, true)}`];
+  };
+  return Array.from({ length: ROWS }, (_, r) => {
+    let out = "";
+    let now = "";
+    for (let c = 0; c < COLUMNS; c++) {
+      const [text, style] = draw(r, c);
+      if (style !== now) out += `${now && "\x1b[39;49m"}${style && `\x1b[${style}m`}`;
+      now = style;
+      out += text;
+    }
+    return `${out}${now && "\x1b[39;49m"}`;
+  });
 }
 
 /** Four lines of ten columns in the colours the terminal has: true colour, 256, 16, or the shape alone. */

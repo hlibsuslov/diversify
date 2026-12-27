@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { Mascot } from "@/components/common/mascot";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useT } from "@/lib/i18n";
 import { useGuardedNavigate } from "./leave-guard";
@@ -64,7 +65,10 @@ export function SettingsSearch({ open, onOpenChange }: { open: boolean; onOpenCh
       <Command filter={(_, typed, [own = "", words = "", page = ""] = []) => searchScore(typed, own, words, page)}>
         <CommandInput placeholder={t("settings.shell.search.placeholder")} />
         <CommandList className="max-h-[min(24rem,60dvh)]">
-          <CommandEmpty>{t("settings.shell.search.empty")}</CommandEmpty>
+          <CommandEmpty className="flex flex-col items-center gap-2">
+            <Mascot mood="look" live="once" className="size-18" />
+            {t("settings.shell.search.empty")}
+          </CommandEmpty>
           <CommandGroup heading={t("settings.shell.search.pages")}>{entries.filter((e) => !e.page).map(item)}</CommandGroup>
           <CommandGroup heading={t("settings.shell.search.sections")}>{entries.filter((e) => e.page).map(item)}</CommandGroup>
         </CommandList>

@@ -1,6 +1,5 @@
 /** The pop-ups themselves: an operation has one, updated in place; what is said once is not said again by a reload or another tab. */
 import type { QueryClient } from "@tanstack/react-query";
-import type { NavigateFunction } from "react-router";
 import { toast } from "sonner";
 import {
   CHAINS,
@@ -19,13 +18,16 @@ import {
 } from "@diversify/shared";
 import { errorCodeText } from "@/features/help/error-code-text";
 import { chainShortName } from "@/features/wallets/chain-names";
+import { fateUnknown } from "@/features/wallets/send-model";
 import { api } from "@/lib/api";
 import { formatMoveCost, formatUsd } from "@/lib/format";
 import { getLocale, tNow } from "@/lib/i18n";
 import { qk } from "@/lib/query-keys";
 import { moveCost } from "@/features/activity/move-model";
-import { wasOwn } from "./own-actions";
-import { batchOutcome, claim, Group, groupLine, moveNews, paysInto, toastAmount } from "./toast-model";
+import { heardDeposit, heardMove, heardStep, react, stepsOver } from "./engine-news";
+import { inWindow, wasOwn } from "./own-actions";
+import { batchOutcome, claim, Group, groupLine, MOVE_MOODS, moveNews, outcomeMood, paysInto, toastAmount } from "./toast-model";
+import { endStarted, follow, says, toned } from "./toast-mood";
 
 /** Long enough to read two lines without hurry. */
 export const INFO_MS = 8_000;
@@ -53,26 +55,92 @@ async function assetMeta(qc: QueryClient, chain: ChainKey, asset: string): Promi
 const strategiesOf = (qc: QueryClient) => qc.ensureQueryData({ queryKey: qk.strategies, queryFn: () => api.get<Strategy[]>("/strategies") }).catch(() => []);
 const walletsOf = (qc: QueryClient) => qc.ensureQueryData({ queryKey: qk.wallets, queryFn: () => api.get<Wallet[]>("/wallets") }).catch(() => []);
 
+type Go = (href: string) => void;
+
 /** Looking is optional, so its button is the quiet one (sonner's cancel slot); a filled one is left for what the owner must do. */
-const viewButton = (href: string, navigate: NavigateFunction) => ({ cancel: { label: tNow("live.view"), onClick: () => void navigate(href) } });
+const viewButton = (href: string, navigate: Go) => ({ cancel: { label: tNow("live.view"), onClick: () => navigate(href) } });
 
 /** The catalog's words for a failure, and the way to where it is fixed, or else to the entry itself. */
-function failure(code: string | null, href: string, navigate: NavigateFunction) {
+function failure(code: string | null, href: string, navigate: Go) {
   const info = errorCodeInfo(code);
   const fix = info.fixIn;
   return {
     title: errorCodeText(info.code, getLocale()).title,
-    button: fix ? { action: { label: tNow(`help.errors.fixIn.${fix}`), onClick: () => void navigate(ERROR_FIX_PATH[fix]) } } : viewButton(href, navigate),
+    button: fix ? { action: { label: tNow(`help.errors.fixIn.${fix}`), onClick: () => navigate(ERROR_FIX_PATH[fix]) } } : viewButton(href, navigate),
   };
 }
 
-export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
+/** What came, its worth, where, and for which strategy. */
+function depositFacts(d: Deposit, strategy: string | null) {
+  const native = d.asset === NATIVE ? CHAINS[d.chain] : null;
+  const amount = toastAmount(d.amount, native ? native.nativeDecimals : d.decimals, native ? native.nativeSymbol : d.symbol);
+  return amount
+    ? groupLine([`+${amount}`, d.usdValue !== null ? formatUsd(d.usdValue) : null, chainShortName(d.chain), strategy])
+    : groupLine([tNow("live.depositUnknown", { chain: chainShortName(d.chain) }), strategy]);
+}
+
+/** How much of a move is where now; `back`: on the chain it came from. */
+function moveTitle(op: BridgeOp, back: boolean, meta: Awaited<ReturnType<typeof assetMeta>>) {
+  const chain = chainShortName(back ? op.sourceChain : op.destChain);
+  const amount = op.receivedAmount ? toastAmount(op.receivedAmount, meta?.decimals, meta?.symbol) : null;
+  return amount
+    ? tNow(back ? "live.moveBack" : "live.moveArrived", { amount, chain })
+    : tNow(back ? "live.moveBackUnknown" : "live.moveArrivedUnknown", { chain });
+}
+
+/** Where a move's money is. What waits for approval is the shell's own, from the list (live-notifications.tsx). */
+async function move(op: BridgeOp, qc: QueryClient, navigate: Go) {
+  heardMove(op);
+  const news = moveNews(op);
+  if (!news || news === "waits" || wasOwn(`move:${op.id}`)) return;
+  if (!(await mine(`m:${op.id}:${news}`))) return;
+  const back = news === "returned";
+  const [src, dst] = await Promise.all([assetMeta(qc, op.sourceChain, op.sourceAsset), assetMeta(qc, op.destChain, op.destAsset)]);
+  const strategy = (await strategiesOf(qc)).find((s) => s.id === op.strategyId)?.name;
+  const route = `${chainShortName(op.sourceChain)} → ${chainShortName(op.destChain)}`;
+  const href = `/activity?open=${op.id}`;
+  const id = `move:${op.id}`;
+  if (news === "needsYou") {
+    const description = urgent(groupLine([route, strategy]));
+    // The pop-up may have had a mascot before; this is about the owner's money.
+    toast.warning(tNow("live.moveNeedsYou"), { id, duration: Infinity, description, icon: undefined, ...viewButton(href, navigate) });
+    return;
+  }
+  const face = says(MOVE_MOODS[news]);
+  if (news === "arrived" || back) {
+    const cost = src && dst && !back ? moveCost({ op, outcome: "arrived" }, src.decimals, dst.decimals) : null;
+    (back ? toast.info : toast.success)(moveTitle(op, back, back ? src : dst), {
+      id,
+      duration: INFO_MS,
+      description: groupLine([route, cost ? tNow("activity.move.cost", { cost: formatMoveCost(cost.usd) }) : null]),
+      ...viewButton(href, navigate),
+      ...face,
+    });
+    return;
+  }
+  if (news === "retrying") {
+    toast.info(tNow("activity.transfers.retrying"), {
+      id,
+      duration: INFO_MS,
+      description: groupLine([route, strategy]),
+      ...viewButton(href, navigate),
+      ...face,
+    });
+    return;
+  }
+  const code = op.dvfCode ?? null;
+  const f = failure(code, href, navigate);
+  toast.error(toned("danger", f.title), { id, duration: ERROR_MS, description: urgent(groupLine([route, strategy])), ...f.button, ...face });
+}
+
+export function createNotifier(qc: QueryClient, navigate: Go) {
   const deposits = new Group<{ d: Deposit; strategy: string | null }>("deposit", GROUP_MS);
   const failures = new Group<Execution>("failure", GROUP_MS);
   const batches = new Map<string, number>();
   const view = (href: string) => viewButton(href, navigate);
 
   async function deposit(d: Deposit) {
+    heardDeposit(d);
     // The strategy's own money from its other chain is news of a move, never of a deposit.
     if (d.lane || d.status !== "confirmed" || (d.simulated && wasOwn("simulate"))) return;
     if (!(await mine(`d:${d.id}`))) return;
@@ -88,18 +156,27 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
           [...new Set(items.map((i) => chainShortName(i.d.chain)))].join(", "),
         ]),
         ...view("/activity?type=deposit"),
+        ...says("resume"),
       });
       return;
     }
-    const native = d.asset === NATIVE ? CHAINS[d.chain] : null;
-    const amount = toastAmount(d.amount, native ? native.nativeDecimals : d.decimals, native ? native.nativeSymbol : d.symbol);
     toast.info(tNow(d.simulated ? "live.simulatedDeposit" : "live.depositDetected"), {
       id,
       duration: INFO_MS,
-      description: amount
-        ? groupLine([`+${amount}`, d.usdValue !== null ? formatUsd(d.usdValue) : null, chainShortName(d.chain), strategy])
-        : groupLine([tNow("live.depositUnknown", { chain: chainShortName(d.chain) }), strategy]),
+      description: depositFacts(d, strategy),
       ...view(`/activity?type=deposit&open=${d.id}`),
+      ...says("resume"),
+    });
+  }
+
+  /** A signed transfer whose fate is not settled: not a failure, and nothing to send again. */
+  function inDoubt(id: string, href: string, strategy: string | null = null) {
+    toast.warning(toned("warning", tNow("wallets.transfer.outcome.unknownTitle")), {
+      id,
+      duration: ERROR_MS,
+      description: urgent(groupLine([tNow("wallets.transfer.outcome.unknownBody"), strategy])),
+      ...view(href),
+      ...says("check"),
     });
   }
 
@@ -107,8 +184,11 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
   async function batch(ref: string) {
     const trace = await api.get<ActivityTrace>(`/activity/trace/${encodeURIComponent(ref)}`).catch(() => null);
     const out = trace && batchOutcome(trace);
+    stepsOver();
     if (!trace || !out) return;
     const b = trace.batch;
+    const mood = outcomeMood(out);
+    react(mood);
     if (!(await mine(`b:${b.id}:${out.kind}`))) return;
     const symbols = await Promise.all(out.assets.map(async (a) => (await assetMeta(qc, trace.legs[0]!.execution.chain, a))?.symbol ?? null));
     const bought =
@@ -119,43 +199,55 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
       b.simulated || trace.legs[0]?.execution.mode === "paper" ? tNow("activity.paper") : null,
     ]);
     const href = `/activity?open=${b.id}`;
+    const id = `batch:${b.id}`;
+    if (b.strategyId) endStarted(b.strategyId);
     if (out.kind === "bought") {
-      toast.success(bought, { id: `batch:${b.id}`, duration: INFO_MS, description: facts, ...view(href) });
+      toast.success(bought, { id, duration: INFO_MS, description: facts, ...view(href), ...says(mood) });
       return;
     }
+    if (out.unknown) return inDoubt(id, href, b.strategyName);
     const f = failure(out.failed?.code ?? null, href, navigate);
-    toast.error(f.title, {
-      id: `batch:${b.id}`,
+    toast.error(toned("danger", f.title), {
+      id,
       duration: ERROR_MS,
       description: urgent(groupLine([tNow("activity.progress.bought", { bought: out.assets.length, total: out.total }), b.strategyName])),
       ...f.button,
+      ...says(mood),
     });
   }
 
   async function single(ex: Execution) {
     if (ex.status !== "failed" || !(await mine(`x:${ex.id}:${ex.attempts}`))) return;
+    const href = `/activity?open=${ex.id}`;
+    // Said even beside its open window: who misses it may send twice.
+    if (fateUnknown(ex)) return inDoubt(`unknown:${ex.id}`, href);
+    if (inWindow(qc, ex)) return;
     const { id, items } = failures.add(ex, Date.now());
     if (items.length > 1) {
-      toast.error(tNow("live.failures", { count: items.length }), {
+      toast.error(toned("danger", tNow("live.failures", { count: items.length })), {
         id,
         duration: ERROR_MS,
         description: urgent(tNow("live.seeActivity")),
         ...view("/activity?type=failed"),
+        ...says("sad"),
       });
       return;
     }
     const code = ex.dvfCode !== undefined ? ex.dvfCode : errorCodeOf(ex.error, ex.errorCode);
-    const f = failure(code, `/activity?open=${ex.id}`, navigate);
+    const f = failure(code, href, navigate);
     const wallet = (await walletsOf(qc)).find((w) => w.id === ex.walletId)?.label;
-    toast.error(f.title, {
+    toast.error(toned("danger", f.title), {
       id,
       duration: ERROR_MS,
       description: urgent(groupLine([tNow(`status.kind.${ex.kind}`), chainShortName(ex.chain), wallet])),
       ...f.button,
+      ...says("sad"),
     });
   }
 
   function execution(ex: Execution) {
+    heardStep(ex, ex.status === "failed" && inWindow(qc, ex));
+    follow(ex);
     // A buy of a batch (or the transfer after one) speaks through its batch.
     const ref = ex.batchId ?? ex.parentId;
     if (!ref) return void single(ex);
@@ -170,51 +262,10 @@ export function createNotifier(qc: QueryClient, navigate: NavigateFunction) {
     );
   }
 
-  /** Where a move's money is. What waits for approval is the shell's own, from the list (live-notifications.tsx). */
-  async function move(op: BridgeOp) {
-    const news = moveNews(op);
-    if (!news || news === "waits" || wasOwn(`move:${op.id}`)) return;
-    if (!(await mine(`m:${op.id}:${news}`))) return;
-    const back = news === "returned";
-    const chain = back ? op.sourceChain : op.destChain;
-    const [src, dst] = await Promise.all([assetMeta(qc, op.sourceChain, op.sourceAsset), assetMeta(qc, op.destChain, op.destAsset)]);
-    const strategy = (await strategiesOf(qc)).find((s) => s.id === op.strategyId)?.name;
-    const route = `${chainShortName(op.sourceChain)} → ${chainShortName(op.destChain)}`;
-    const href = `/activity?open=${op.id}`;
-    const id = `move:${op.id}`;
-    if (news === "arrived" || back) {
-      const meta = back ? src : dst;
-      const amount = op.receivedAmount ? toastAmount(op.receivedAmount, meta?.decimals, meta?.symbol) : null;
-      const cost = src && dst && !back ? moveCost({ op, outcome: "arrived" }, src.decimals, dst.decimals) : null;
-      const title = amount
-        ? tNow(back ? "live.moveBack" : "live.moveArrived", { amount, chain: chainShortName(chain) })
-        : tNow(back ? "live.moveBackUnknown" : "live.moveArrivedUnknown", { chain: chainShortName(chain) });
-      (back ? toast.info : toast.success)(title, {
-        id,
-        duration: INFO_MS,
-        description: groupLine([route, cost ? tNow("activity.move.cost", { cost: formatMoveCost(cost.usd) }) : null]),
-        ...view(href),
-      });
-      return;
-    }
-    if (news === "retrying") {
-      toast.info(tNow("activity.transfers.retrying"), { id, duration: INFO_MS, description: groupLine([route, strategy]), ...view(href) });
-      return;
-    }
-    const code = op.dvfCode ?? null;
-    const f = failure(code, href, navigate);
-    toast.error(news === "needsYou" ? tNow("live.moveNeedsYou") : f.title, {
-      id,
-      duration: news === "needsYou" ? Infinity : ERROR_MS,
-      description: urgent(groupLine([route, strategy])),
-      ...(news === "needsYou" ? view(href) : f.button),
-    });
-  }
-
   return {
     deposit: (d: Deposit) => void deposit(d),
     execution,
-    move: (op: BridgeOp) => void move(op),
+    move: (op: BridgeOp) => void move(op, qc, navigate),
     stop: () => batches.forEach((t) => window.clearTimeout(t)),
   };
 }

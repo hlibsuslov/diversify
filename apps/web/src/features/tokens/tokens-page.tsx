@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { CoinsIcon, RefreshCwIcon, SearchXIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey, Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionAction } from "@/features/strategies/strategies-section";
 import { OldSources } from "@/components/common/catalog-sources";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, EmptyState, ErrorPage } from "@/components/common/states";
 import { useSyncTokens, useTokens } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -144,12 +144,11 @@ export default function TokensPage() {
           ))}
         </div>
       ) : tokens.isError ? (
-        <ErrorState error={tokens.error} onRetry={() => void tokens.refetch()} />
+        <ErrorPage error={tokens.error} onRetry={() => void tokens.refetch()} />
       ) : tokens.data.items.length === 0 ? (
         activeCount > 0 ? (
           // The conditions stay listed above as chips; the way out is here, the search on its own when there is one.
           <EmptyState
-            icon={SearchXIcon}
             title={t("tokens.page.noMatch")}
             description={filters.q ? t("tokens.page.noMatchSearch", { query: filters.q }) : t("tokens.page.noMatchDesc")}
             action={
@@ -166,8 +165,7 @@ export default function TokensPage() {
             }
           />
         ) : (
-          <EmptyState
-            icon={CoinsIcon}
+          <EmptyPage
             title={t("tokens.page.emptyTitle")}
             description={t("tokens.page.emptyDesc")}
             action={

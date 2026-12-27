@@ -118,7 +118,7 @@ For the strictest check pin the digest: run the commands against `$IMAGE@sha256:
 - **Package visibility.** A package created by the first workflow run is private. Open the package settings
   (`https://github.com/users/hlibsuslov/packages/container/diversify/settings`), *Change visibility*, *Public*.
   Visibility cannot be changed through the API.
-- **Social preview and pinned repository.** Upload `docs/media/social-preview.png` in *Settings > General > Social
+- **Social preview and pinned repository.** Upload `docs/media/social-preview.png` (made by `node apps/web/scripts/social-preview.mjs`) in *Settings > General > Social
   preview* and pin the repository in your profile. Neither has an API.
 - **Private vulnerability reporting** must be on (*Settings > Advanced Security*): `SECURITY.md` sends reporters there.
 - Optional: a branch rule for `main` that requires the CI checks, and a tag rule for `v*` that blocks deleting and

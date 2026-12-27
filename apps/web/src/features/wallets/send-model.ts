@@ -7,6 +7,7 @@ import {
   normalizeAsset,
   parseUnits,
   StableCoin,
+  TERMINAL_STATUSES,
   toFloat,
   type Balance,
   type Basket,
@@ -15,6 +16,8 @@ import {
   type Strategy,
   type WithdrawEstimate,
 } from "@diversify/shared";
+import type { Mood } from "@diversify/shared/mascot";
+import { workMood } from "@/features/activity/batch-mood";
 import { checkAddress } from "@/lib/address-check";
 import { normalizeDecimal } from "@/lib/format";
 
@@ -184,7 +187,17 @@ export function addressFromText(chain: ChainKey, text: string): string | null {
  */
 export type TransferPhase = "queued" | "submitted" | "awaiting" | "confirmed" | "not_sent" | "failed" | "unknown";
 
-type Tracked = Pick<Execution, "status" | "fundsStatus" | "phase" | "transactionSubmitted">;
+type Tracked = Pick<Execution, "status" | "fundsStatus" | "phase" | "transactionSubmitted"> & Partial<Pick<Execution, "error">>;
+
+/** How the engine words an end the chain has proven (engine/executor.ts): the transaction was refused, or never landed and never can. */
+const PROVEN = /^(On-chain failure|Transaction expired before inclusion \(max attempts)/;
+
+/**
+ * A transfer that ended after something was signed, without a proof that the money stayed. The server says UNVERIFIED of every failed transfer
+ * that was ever signed, a refused one too; what is not proven stays in doubt, so that nobody sends twice.
+ */
+export const fateUnknown = (ex: Pick<Execution, "status" | "fundsStatus"> & Partial<Pick<Execution, "error">>): boolean =>
+  (ex.fundsStatus === "UNVERIFIED" || ex.fundsStatus === "IN_FLIGHT") && TERMINAL_STATUSES.includes(ex.status) && !PROVEN.test(ex.error ?? "");
 
 export function transferPhase(ex: Tracked): TransferPhase {
   switch (ex.status) {
@@ -196,7 +209,7 @@ export function transferPhase(ex: Tracked): TransferPhase {
       if (ex.fundsStatus === "NOT_SENT" || ex.transactionSubmitted === false) return "not_sent";
       // The chain confirmed the transfer even though the record ended otherwise: the money arrived.
       if (ex.fundsStatus === "TRANSFERRED") return "confirmed";
-      if (ex.fundsStatus === "UNVERIFIED" || ex.fundsStatus === "IN_FLIGHT") return "unknown";
+      if (fateUnknown(ex)) return "unknown";
       return "failed";
     case "signed":
       return "submitted";
@@ -224,6 +237,19 @@ export function transferOutcome(phases: readonly TransferPhase[], notQueued = 0)
   if (phases.every((p) => p === "confirmed")) return "confirmed";
   if (phases.includes("confirmed")) return "partial";
   return phases.includes("failed") ? "failed" : "not_sent";
+}
+
+const ENDS: Partial<Record<TransferOutcome, Mood>> = { confirmed: "glad", partial: "partial", not_sent: "sad", failed: "sad", unknown: "check" };
+
+/** What the mascot does over a send: how it ended, or the step the engine took last; it waits with a transfer that waits for gas, the vault, a node or a hold. */
+export function sendMood(
+  outcome: TransferOutcome,
+  transfers: readonly (Pick<Execution, "status" | "phase" | "updatedAt"> & Partial<Pick<Execution, "error">>)[],
+): Mood {
+  const end = ENDS[outcome];
+  if (end) return end;
+  const [latest] = transfers.filter(workMood).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  return (latest && workMood(latest)) ?? "wait";
 }
 
 /** A retry is offered only where nothing can have left the wallet. */

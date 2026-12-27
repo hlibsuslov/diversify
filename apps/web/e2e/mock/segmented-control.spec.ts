@@ -1,5 +1,4 @@
 import type { Locator } from "@playwright/test";
-import { openAccountMenu } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -52,15 +51,6 @@ test("segmented control on a phone: a row too long scrolls inside itself and bri
   await expect(last).toBeChecked();
   await expect(last).toBeInViewport({ ratio: 0.99 });
   await expect.poll(() => tileOffset(kinds)).toBeLessThan(1);
-});
-
-test("the account menu wears the same control on its own menu items", async ({ page }) => {
-  await page.goto("/portfolio");
-  const menu = await openAccountMenu(page);
-  const theme = menu.getByRole("group", { name: t("theme.title") });
-  await theme.getByRole("menuitemradio", { name: t("theme.dark") }).click();
-  await expect(theme.getByRole("menuitemradio", { name: t("theme.dark") })).toBeChecked();
-  await expect.poll(() => tileOffset(theme)).toBeLessThan(1);
 });
 
 test("a long row of choices does not push its dialog wider than the phone", async ({ page }) => {

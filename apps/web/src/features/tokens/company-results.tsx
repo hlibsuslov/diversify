@@ -4,7 +4,8 @@ import { ColumnsIcon } from "lucide-react";
 import type { AssetRepresentationGroup, StockProvider, Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FigureHeader } from "@/components/common/secret-header";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ChainBadge } from "@/components/common/chain-badge";
 import { TokenIcon } from "@/components/common/token-icon";
@@ -93,10 +94,9 @@ export function CompanyResults({
         <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-4xl">
           {compared && (
             <>
-              <DialogHeader>
-                <DialogTitle>{t("tokens.company.compareTitle", { name: compared.name ?? compared.underlying })}</DialogTitle>
-                <DialogDescription>{t("tokens.company.compareDesc")}</DialogDescription>
-              </DialogHeader>
+              <FigureHeader mood="check" live="once" small title={t("tokens.company.compareTitle", { name: compared.name ?? compared.underlying })}>
+                {t("tokens.company.compareDesc")}
+              </FigureHeader>
               <div className="overflow-x-auto">
                 <Table>
                   <TableHeader className="[&_th]:h-9 [&_th]:text-xs [&_th]:font-normal [&_th]:text-muted-foreground">

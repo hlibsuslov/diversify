@@ -40,6 +40,7 @@ export function HistoryCard({ settings }: { settings: Settings }) {
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
+        figure="guest"
         title={t("settings.history.confirmTitle")}
         description={t("settings.history.confirmDesc")}
         confirmLabel={t("settings.history.confirmLabel")}

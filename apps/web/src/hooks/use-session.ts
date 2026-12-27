@@ -52,7 +52,7 @@ export function useSessions() {
 export function useEndSessions({ silent = false } = {}) {
   const qc = useQueryClient();
   return useMutation({
-    meta: { silent },
+    meta: { silent, answers: "shrug" },
     mutationFn: ({ id, password }: { id: string | "others"; password?: string }) =>
       api.delete<AuthSession[]>(id === "others" ? "/auth/sessions" : `/auth/sessions/${id}`, password ? { password } : undefined),
     onSuccess: (list) => qc.setQueryData(SESSIONS_KEY, list),

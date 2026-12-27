@@ -1,9 +1,8 @@
 import { useMemo } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
+import { Bar, BarChart, XAxis, YAxis } from "recharts";
 import { ChartColumnIcon } from "lucide-react";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Surface } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
 import { useAnalytics } from "@/hooks/use-analytics";
 import { formatDay, formatDecimal, formatInt } from "@/lib/format";
@@ -28,24 +27,24 @@ export default function BuysChart() {
       ) : total === 0 || !daily ? (
         <WidgetEmpty icon={ChartColumnIcon} title={t("home.chart.empty")} description={t("home.chart.emptyDesc")} />
       ) : (
-        <Surface className="flex flex-col gap-4 p-5 md:p-6">
+        <div className="flex flex-col gap-4 px-4 pt-2 pb-1 @md:px-5">
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{formatInt(total)}</span>
             <span className="text-sm text-muted-foreground">{t.plural("home.chart.caption", total)}</span>
             <span className="text-sm text-muted-foreground @xl:ml-auto">{t("home.chart.perDay", { n: formatDecimal(total / daily.length, 1) })}</span>
           </p>
-          <ChartContainer config={config} className="aspect-auto h-40 w-full @xl:h-56" role="img" aria-label={t("home.chart.label", { total })}>
+          <ChartContainer config={config} className="aspect-auto h-36 w-full @xl:h-44" role="img" aria-label={t("home.chart.label", { total })}>
             <BarChart data={daily} margin={{ left: 0, right: 0, top: 4, bottom: 0 }}>
-              <CartesianGrid vertical={false} />
+              <YAxis width={28} allowDecimals={false} tickLine={false} axisLine={false} tickCount={4} />
               <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={36} tickFormatter={formatDay} />
               <ChartTooltip
                 cursor={{ fill: "var(--muted)" }}
                 content={<ChartTooltipContent labelFormatter={(_, p) => formatDay(String(p[0]?.payload?.day ?? ""))} />}
               />
-              <Bar dataKey="buys" fill="var(--color-buys)" radius={[3, 3, 0, 0]} maxBarSize={18} />
+              <Bar dataKey="buys" fill="var(--color-buys)" fillOpacity={0.75} activeBar={{ fillOpacity: 1 }} radius={[3, 3, 0, 0]} maxBarSize={18} />
             </BarChart>
           </ChartContainer>
-        </Surface>
+        </div>
       )}
     </Widget>
   );

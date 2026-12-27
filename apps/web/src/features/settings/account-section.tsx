@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
-import { KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "@/components/layout/account-status";
+import { KIND_LABEL, STREAM_LABEL } from "@/components/layout/account-status";
 import { browserName } from "@/features/auth/browser-name";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { SignInWalletsPanel } from "@/features/auth/sign-in-wallets-panel";
@@ -15,8 +15,8 @@ import { useStreamStatus } from "@/hooks/use-live-stream";
 import { useEndSessions, useLogout, useSession, useSessions } from "@/hooks/use-session";
 import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
 import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
+import { MASCOT_PACES, type MascotPace, setMascotPace, useMascotPace } from "@/lib/mascot-pace";
 import { useTheme, type Theme } from "@/lib/theme";
-import { cn } from "@/lib/utils";
 import { TerminalSection } from "./terminal-section";
 import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
 
@@ -78,10 +78,7 @@ function IdentitySection() {
           label={
             <>
               {t("settings.account.sync")}
-              <span className="inline-flex items-center gap-1.5 text-sm font-normal text-muted-foreground">
-                <span aria-hidden="true" className={cn("size-1.5 rounded-full", STREAM_DOT[stream])} />
-                {t(STREAM_LABEL[stream])}
-              </span>
+              <span className="text-sm font-normal text-muted-foreground">{t(STREAM_LABEL[stream])}</span>
             </>
           }
           help={t("settings.account.syncHelp")}
@@ -95,6 +92,7 @@ function AppearanceSection() {
   const t = useT();
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
+  const pace = useMascotPace();
   return (
     <SettingsSection id="appearance" title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
       <SettingsGroup>
@@ -113,6 +111,15 @@ function AppearanceSection() {
             {LOCALES.map((l) => (
               <SegmentedControlItem key={l} value={l} lang={l}>
                 {LOCALE_NAME[l]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </SettingsRow>
+        <SettingsRow label={t("mascot.title")} help={t("settings.account.mascotHelp")}>
+          <SegmentedControl aria-label={t("mascot.title")} value={pace} onValueChange={(v) => setMascotPace(v as MascotPace)} width="full" className="sm:w-fit">
+            {MASCOT_PACES.map((p) => (
+              <SegmentedControlItem key={p} value={p}>
+                {t(`mascot.${p}`)}
               </SegmentedControlItem>
             ))}
           </SegmentedControl>

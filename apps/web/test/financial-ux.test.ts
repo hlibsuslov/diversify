@@ -4,7 +4,7 @@ import { canRetry, transferOutcome, transferPhase } from "../src/features/wallet
 import { feeNeed } from "../src/features/strategies/network-fees.tsx";
 import { basketStatus, nextBuyShape, readinessGroups } from "../src/features/strategies/overview-model.ts";
 
-type Tracked = Pick<Execution, "status" | "fundsStatus" | "phase" | "transactionSubmitted">;
+type Tracked = Pick<Execution, "status" | "fundsStatus" | "phase" | "transactionSubmitted"> & Partial<Pick<Execution, "error">>;
 const ex = (status: Execution["status"], more: Partial<Tracked> = {}): Tracked => ({ status, fundsStatus: null, ...more });
 
 describe("transfer phases", () => {
@@ -21,6 +21,9 @@ describe("transfer phases", () => {
     expect(transferPhase(ex("failed", { fundsStatus: "NOT_SENT" }))).toBe("not_sent");
     expect(transferPhase(ex("failed", { transactionSubmitted: false }))).toBe("not_sent");
     expect(transferPhase(ex("failed", { fundsStatus: "UNVERIFIED" }))).toBe("unknown");
+    // The chain has proven it: refused, or never landed. Nothing is being checked any more.
+    expect(transferPhase(ex("failed", { fundsStatus: "UNVERIFIED", error: "On-chain failure (transfer): execution reverted" }))).toBe("failed");
+    expect(transferPhase(ex("failed", { fundsStatus: "UNVERIFIED", error: "Transaction expired before inclusion (max attempts reached)" }))).toBe("failed");
     expect(transferPhase(ex("failed", { fundsStatus: "IN_FLIGHT" }))).toBe("unknown");
     expect(transferPhase(ex("failed"))).toBe("failed");
     // The chain confirmed it even though the record ended otherwise: it arrived.

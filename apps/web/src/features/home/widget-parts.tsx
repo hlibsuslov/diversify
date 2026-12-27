@@ -9,7 +9,7 @@ import { formatPct } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
- * Frame every block shares: the title above, one quiet action on the right. The section is a size container, so
+ * Frame every block shares: the title inside, one quiet action on the right. The section is a size container, so
  * a block answers to the width it was given (left column, right column or full width), not to the screen.
  */
 export function Widget({
@@ -26,8 +26,14 @@ export function Widget({
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className="@container flex min-w-0 flex-col gap-4">
-      <SectionHead id={id} title={title} description={description} action={action} />
+    <section aria-labelledby={id} className="@container flex min-w-0 flex-col gap-1 rounded-3xl bg-card py-3 ring-1 ring-foreground/10">
+      <SectionHead
+        className="pl-4 pr-2 [&_h2]:wrap-anywhere @md:pl-5 @md:pr-3 [&_h2]:text-lg"
+        id={id}
+        title={title}
+        description={description}
+        action={action}
+      />
       {children}
     </section>
   );
@@ -36,7 +42,7 @@ export function Widget({
 /** The ghost link in a block's title row. */
 export function WidgetLink({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <Button asChild variant="ghost" size="lg">
+    <Button asChild variant="ghost" className="text-muted-foreground">
       <Link to={to}>
         {children} <ArrowRightIcon data-icon="inline-end" />
       </Link>
@@ -55,12 +61,12 @@ export function WidgetEmpty({
   description?: string;
   action?: ReactNode;
 }) {
-  return <Notice icon={Icon} title={title} detail={description} actions={action} />;
+  return <Notice icon={Icon} title={title} detail={description} className="px-4 @md:px-5" actions={action} />;
 }
 
 export function WidgetLoading({ label, rows = 3, className }: { label: string; rows?: number; className?: string }) {
   return (
-    <div className="flex flex-col gap-3" role="status" aria-label={label}>
+    <div className="flex flex-col gap-3 px-4" role="status" aria-label={label}>
       {Array.from({ length: rows }, (_, i) => (
         <Skeleton key={i} className={cn("h-16 rounded-3xl", className)} />
       ))}

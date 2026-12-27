@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ArrowRightIcon, ArrowUpRightIcon, WalletIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { useSession } from "@/hooks/use-session";
-import { useCreateSeed, useVault } from "@/hooks/use-vault";
+import { OPENED_MS, useCreateSeed, useVault } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";
 import { SeedFlow } from "@/features/wallets/security/seed-flow";
 import { QuietShell } from "./auth-layout";
@@ -41,6 +41,10 @@ function SetupFlow({ onDone, onLater }: { onDone: () => void; onLater: () => voi
   const withWallet = session.data?.authMode === "wallet";
   // Creating the vault is what finishes the password step, so the stepper follows the server rather than a button.
   const step = vault.data?.initialized ? "phrase" : "password";
+  const [flow, setFlow] = useState<PhraseFlow | null>(null);
+  const [password, setPassword] = useState({ typed: false, shown: false, opening: false });
+  const secret = step === "password" ? password : { typed: flow !== null, shown: false, opening: false };
+  const backedUp = step === "phrase" && !flow && vault.data?.seedBackedUp === true;
 
   // Each step is announced by moving focus to it, except the first one, where the password field keeps the autofocus.
   // Comparing with the step already shown (not a "first render" flag) also holds under StrictMode's doubled effects.
@@ -53,7 +57,7 @@ function SetupFlow({ onDone, onLater }: { onDone: () => void; onLater: () => voi
   }, [step]);
 
   return (
-    <QuietShell width="md">
+    <QuietShell width="md" setup cover={{ touched: true, ...secret, wrong: false, opened: backedUp }}>
       <SetupProgress step={step} withWallet={withWallet} />
       <div
         key={step}
@@ -63,20 +67,24 @@ function SetupFlow({ onDone, onLater }: { onDone: () => void; onLater: () => voi
         aria-label={t(step === "phrase" ? "auth.setup.stepPhrase" : "auth.setup.stepPassword")}
         className="flex flex-col gap-7 outline-none"
       >
-        {step === "password" ? <PasswordStep withWallet={withWallet} /> : <PhraseStep withWallet={withWallet} onDone={onDone} onLater={onLater} />}
+        {step === "password" ? (
+          <PasswordStep withWallet={withWallet} onSecret={setPassword} />
+        ) : (
+          <PhraseStep withWallet={withWallet} flow={flow} setFlow={setFlow} onDone={onDone} onLater={onLater} />
+        )}
       </div>
     </QuietShell>
   );
 }
 
-function PasswordStep({ withWallet }: { withWallet: boolean }) {
+function PasswordStep({ withWallet, onSecret }: { withWallet: boolean } & ComponentProps<typeof CreatePasswordForm>) {
   const t = useT();
   return (
     <>
       <SetupHeading step="password" withWallet={withWallet} title={t("auth.vault.createTitle")}>
         {t("auth.vault.createDesc")}
       </SetupHeading>
-      <CreatePasswordForm />
+      <CreatePasswordForm onSecret={onSecret} />
       <p className="text-center text-sm text-balance text-muted-foreground">
         {t("auth.setup.upgradeNote")}{" "}
         <a
@@ -94,14 +102,35 @@ function PasswordStep({ withWallet }: { withWallet: boolean }) {
   );
 }
 
-function PhraseStep({ withWallet, onDone, onLater }: { withWallet: boolean; onDone: () => void; onLater: () => void }) {
+type PhraseFlow = { mode: "create" | "import" | "backup"; phrase?: string };
+
+function PhraseStep({
+  withWallet,
+  flow,
+  setFlow,
+  onDone,
+  onLater,
+}: {
+  withWallet: boolean;
+  /** What is being done with the words; null at the choice. */
+  flow: PhraseFlow | null;
+  setFlow: (flow: PhraseFlow | null) => void;
+  onDone: () => void;
+  onLater: () => void;
+}) {
   const t = useT();
   const vault = useVault();
   const create = useCreateSeed();
-  const [flow, setFlow] = useState<{ mode: "create" | "import" | "backup"; phrase?: string } | null>(null);
   const v = vault.data;
 
-  if (flow) return <SeedFlow {...flow} inline onClose={() => setFlow(null)} onBackedUp={onDone} onLater={onDone} />;
+  if (flow) {
+    // The step says for a moment that the phrase is backed up, then the app opens.
+    const backedUp = () => {
+      setFlow(null);
+      setTimeout(onDone, OPENED_MS);
+    };
+    return <SeedFlow {...flow} inline onClose={() => setFlow(null)} onBackedUp={backedUp} onLater={onDone} />;
+  }
 
   // Left halfway (a reload, or Back from the words): the phrase exists on the server, its backup is what is missing.
   if (v?.hasSeed) {

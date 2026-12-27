@@ -9,6 +9,7 @@ import { CommandLine } from "@/components/common/command-line";
 import { formatCode, SETUP_CODE, typedCode } from "@/lib/code-entry";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { AuthLayout, Disclosure, QuietShell } from "./auth-layout";
+import { signInMood } from "./auth-mood";
 import { preferredWallet } from "./last-wallet";
 import { looksLikeSetupCode, setupCodeFromHash } from "./setup-code";
 import { SetupHeading, SetupProgress } from "./setup-steps";
@@ -94,6 +95,8 @@ function ReturningSignIn({ ended }: { ended: boolean }) {
   return (
     <AuthLayout
       width="sm"
+      mood={signInMood(ended ? "rest" : "hello", signIn.isPending, signIn.error?.reason)}
+      refused={signIn.error?.reason === "notOwner"}
       title={ended ? t("auth.signIn.endedTitle") : t("auth.signIn.title")}
       description={ended ? t("auth.signIn.endedDesc") : t("auth.signIn.desc")}
     >
@@ -114,12 +117,15 @@ function FirstSignIn() {
   const t = useT();
   const [code, setCode] = useState(() => typedCode(setupCodeFromHash(window.location.hash) ?? "", SETUP_CODE));
   const [step, setStep] = useState<"code" | "wallet">(code ? "wallet" : "code");
+  // It greets on the very first screen, and only once.
+  const [greets, setGreets] = useState(true);
   const [tried, setTried] = useState(false);
   const [going, setGoing] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const region = useRef<HTMLDivElement>(null);
   const signIn = useWalletSignIn();
-  const wrongCode = signIn.error?.reason === "wrongCode";
+  const failure = signIn.error?.reason;
+  const wrongCode = failure === "wrongCode";
   const looksOff = tried && !looksLikeSetupCode(code);
 
   // The link's code is taken once and removed from the address bar; the link may also be pasted into an open panel.
@@ -138,6 +144,7 @@ function FirstSignIn() {
 
   function show(next: "code" | "wallet") {
     setGoing(false);
+    setGreets(false);
     setStep(next);
     // After the new step is on the page: to its field, or to the step itself so it is announced.
     requestAnimationFrame(() => (next === "code" ? input : region).current?.focus({ preventScroll: true }));
@@ -151,7 +158,7 @@ function FirstSignIn() {
   }
 
   return (
-    <QuietShell width="md">
+    <QuietShell width="md" setup mood={signInMood(greets ? "hello" : "rest", signIn.isPending, failure)} refused={wrongCode || failure === "notOwner"}>
       <SetupProgress step={step} />
       <div key={step} ref={region} tabIndex={-1} className="flex flex-col gap-7 outline-none">
         {step === "code" ? (

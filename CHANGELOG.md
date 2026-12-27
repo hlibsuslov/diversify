@@ -9,6 +9,48 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **The mascot** in the panel, in place of the hlixli mark: the small blue octopus of the terminal, here in 3D. In the top bar it shows how
+  the engine is: working on a step, waiting, stopped, locked, out of reach, or a transfer between chains that needs you. While all is calm it passes the
+  time, and it reacts when you point at it or press it. It never stands at a question about money ([docs/design/mascot.md](docs/design/mascot.md)).
+- **It has a place on the pages**: it counts your portfolio, juggles your strategies, reads the activity, and in Settings it follows the mouse
+  and nods when something is saved. Windows where you name or type something have it, too.
+- **Its thoughts**, a tiny line under the name now and then: its own, or how a token of your baskets moved in 24 hours. Settings › Account calms it.
+- **It covers its eyes while you type the master password**, and peeks when you show it. It is told only that something is typed, never what.
+- **Films and stills of all 22 moods** for documents: `docs/media/mascot`.
+- **A three-page PDF** for people who have never heard of diversify: [docs/diversify-how-it-works.pdf](docs/diversify-how-it-works.pdf), printed by
+  `node apps/web/scripts/one-pager/build.mjs`.
+
+### Changed
+
+- **Deposit addresses on Home** are two calm lines each: gas as the swaps it pays for, with the balance and address in tooltips; a strategy on several
+  chains opens to its addresses.
+- **The first block of Home**: the total bought, a period you choose, its purchases as bars, and four figures without lines or small charts. Success rate, fee
+  per buy and deposits follow the period; strategies are always as they are now.
+- **Home**: all its blocks share one surface and spacing, so more of it fits a screen. A strategy's basket opens to its weights, the rest of what you hold unfolds in
+  place, and Customize Home adds a block with a press on its card.
+- **Attaching a free wallet** says what happens to new deposits and to the money already there, and offers a new strategy beside the existing ones.
+- **Find an asset** is one window of one size: categories on the left, a search over all of them by name, ticker or alias, one amount, and a table with the
+  network, the issuer, what a buy costs and whether the amount is enough. It filters by network, issuer, availability and cost, and sorts by name and cost over
+  the whole list. An opened asset lies over the list, which is as it was when you come back. `GET /api/assets/catalog` takes the same questions.
+- **The account menu** is one line of words that opens under the bar. The address, the theme and the language are in Settings › Account.
+- **Settings › Overview** is one sheet of lines by question, what needs you first, instead of cards.
+- Windows where something is named are one family: one field first, Enter saves, the error under its field.
+- The views of Activity are a switch, as in Strategies. The panel writes its name Diversify.
+- **Notifications**: one place for the icon in all of them, so the text lines up; a batch has the same verdict in its pop-up and in Activity; a transaction whose
+  fate is not known says so instead of "failed"; stopping the buys yourself no longer opens a pop-up over the banner that says the same.
+- **Empty pages** and pages that could not load say so in their middle, with the one thing to do.
+- The result of a send shows the step it is really at, and a conversion counts what failed.
+- "Cannot reach diversify" also appears when the connection never opened, not only when it was lost.
+
+### Fixed
+
+- A window opened from a menu lost the first letters you typed when the menu was slow to go.
+- Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
+- A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the
+  other way round, so nobody waits for the first or sends the second again.
+
 ## [0.3.1] - 2026-12-27
 
 The first stable release under the name diversify. It includes both release candidates, described below in the changelog.

@@ -1,23 +1,9 @@
 import { useRef, useState } from "react";
-import {
-  ActivityIcon,
-  ChartNoAxesColumnIncreasingIcon,
-  CoinsIcon,
-  FuelIcon,
-  LayersIcon,
-  ListIcon,
-  PlusIcon,
-  RotateCcwIcon,
-  SearchIcon,
-  SlidersHorizontalIcon,
-  TrendingUpIcon,
-  Undo2Icon,
-  WalletIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { PlusIcon, RotateCcwIcon, SearchIcon, SlidersHorizontalIcon, Undo2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { Input } from "@/components/ui/input";
 import { useT } from "@/lib/i18n";
@@ -37,22 +23,7 @@ import {
   type LayoutSession,
   type WidgetId,
 } from "./layout";
-
-const BLOCK_ICONS: Record<WidgetId, LucideIcon> = {
-  status: ActivityIcon,
-  deposits: WalletIcon,
-  holdings: CoinsIcon,
-  strategies: LayersIcon,
-  recent: ListIcon,
-  network: ActivityIcon,
-  gas: FuelIcon,
-  watchlist: ChartNoAxesColumnIncreasingIcon,
-  buysChart: ChartNoAxesColumnIncreasingIcon,
-  pots: LayersIcon,
-  nextBuys: ListIcon,
-  feeSpend: CoinsIcon,
-  movers: TrendingUpIcon,
-};
+import { WIDGETS } from "./widgets";
 
 /**
  * Arrange Home on a copy: move, resize, hide and add blocks, take steps back with Undo, and only Done saves. Closing
@@ -102,17 +73,22 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
       <Modal
         open
         onOpenChange={(open) => !open && requestClose()}
+        // Every change is one more thing it puts in its place.
+        figure={<Mascot mood="sign" live="once" take={session.past.length} className="size-14" />}
         title={t("home.customize.title")}
         description={t("home.customize.description")}
         size="xl"
+        contentClassName="sm:max-w-6xl sm:rounded-3xl"
+        headerClassName="border-0 max-sm:[&_[data-slot=dialog-description]]:text-xs"
         bodyClassName="p-0 [overflow-anchor:none] sm:basis-[min(72dvh,40rem)] md:overflow-hidden"
-        footerClassName="gap-1.5 bg-transparent px-3 py-2.5 max-sm:flex-row max-sm:justify-between sm:px-5"
+        footerClassName="border-0 gap-1.5 bg-transparent px-3 py-2.5 max-sm:flex-row max-sm:justify-between sm:px-5"
         footer={
           <>
             <div className="flex min-w-0 flex-1 flex-wrap gap-1 sm:mr-auto">
               <Button
                 variant="ghost"
-                className="max-sm:px-2!"
+                className="max-sm:w-11 max-sm:px-0!"
+                title={t("home.customize.reset")}
                 disabled={sameLayout(draft, DEFAULT_LAYOUT)}
                 onClick={() => {
                   change(DEFAULT_LAYOUT);
@@ -120,7 +96,7 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
                 }}
               >
                 <RotateCcwIcon data-icon="inline-start" />
-                {t("home.customize.reset")}
+                <span className="max-sm:sr-only">{t("home.customize.reset")}</span>
               </Button>
               <Button
                 variant="ghost"
@@ -143,7 +119,7 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
           </>
         }
       >
-        <div className="grid min-h-full items-start md:h-full md:grid-cols-[minmax(0,1fr)_minmax(15rem,29%)] md:grid-rows-[minmax(0,1fr)]">
+        <div className="grid min-h-full items-start md:h-full md:grid-cols-[minmax(0,1fr)_minmax(17rem,36%)] md:grid-rows-[minmax(0,1fr)]">
           <p role="status" className="sr-only">
             {note}
           </p>
@@ -151,13 +127,25 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
           <section
             data-customize-pane
             aria-labelledby="customize-shown"
-            className="@container flex min-w-0 flex-col gap-4 px-4 py-4 md:h-full md:overflow-y-auto md:px-5 md:[overflow-anchor:none]"
+            className="@container flex min-w-0 flex-col gap-3 bg-muted/50 p-4 md:h-full md:overflow-y-auto md:px-5 md:[overflow-anchor:none]"
           >
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
               <h3 id="customize-shown" className="text-base font-semibold">
                 {t("home.customize.shown")}
               </h3>
-              <p className="text-sm text-muted-foreground">{t("home.customize.howToMove")}</p>
+              <p className="hidden text-sm text-muted-foreground md:block">{t("home.customize.howToMove")}</p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto text-link md:hidden"
+                onClick={() => {
+                  library.current?.focus({ preventScroll: true });
+                  library.current?.scrollIntoView({ block: "start" });
+                }}
+              >
+                <PlusIcon data-icon="inline-start" />
+                {t("home.customize.available")}
+              </Button>
             </div>
             {draft.items.length === 0 ? (
               <p className="py-5 text-sm text-muted-foreground">{t("home.customize.noneShown")}</p>
@@ -168,11 +156,12 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
 
           <section
             ref={library}
+            tabIndex={-1}
             aria-labelledby="customize-available"
-            className="flex min-w-0 flex-col gap-3 border-t px-4 py-4 md:h-full md:overflow-y-auto md:border-t-0 md:border-l"
+            className="flex min-w-0 flex-col gap-3 p-4 outline-none md:h-full md:overflow-y-auto md:px-5"
           >
             <h3 id="customize-available" className="text-base font-semibold">
-              {t("home.customize.available")}
+              {t("home.customize.available")} <span className="ml-1 text-sm font-normal text-muted-foreground">{available.length}</span>
             </h3>
             <div className="relative">
               <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -183,31 +172,35 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
                 onChange={(e) => setQuery(e.currentTarget.value)}
                 placeholder={t("home.customize.search")}
                 aria-label={t("home.customize.search")}
-                className="pl-8"
+                className="border-0 bg-muted/60 pl-8 shadow-none"
               />
             </div>
             {available.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t(hidden.length ? "home.customize.noMatches" : "home.customize.allShown")}</p>
             ) : (
-              <ul className="divide-y divide-border">
+              <ul className="grid grid-cols-2 gap-2.5">
                 {available.map((id) => {
-                  const Icon = BLOCK_ICONS[id];
+                  const Icon = WIDGETS[id].icon;
                   return (
-                    <li key={id} data-avail={id} className="flex min-w-0 items-start gap-3 py-2.5">
-                      <Icon aria-hidden="true" className="mt-0.5 size-[18px] shrink-0 text-muted-foreground" />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold">{nameOf(id)}</p>
-                        <p className="text-xs text-muted-foreground">{descriptionOf(id)}</p>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
+                    <li key={id} data-avail={id} className="min-w-0">
+                      <button
+                        type="button"
                         aria-label={t("home.customize.add", { name: nameOf(id) })}
-                        title={t("home.customize.add", { name: nameOf(id) })}
+                        aria-describedby={`desc-${id}`}
                         onClick={() => add(id)}
+                        className="group flex h-full w-full flex-col items-start gap-1 rounded-2xl bg-muted/50 px-3 py-2.5 text-left transition-colors outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <PlusIcon />
-                      </Button>
+                        <span className="mb-1 flex w-full items-center justify-between">
+                          <Icon aria-hidden="true" className="size-5 text-link" />
+                          <span className="grid size-6 place-items-center rounded-full bg-card text-muted-foreground group-hover:bg-primary group-hover:text-primary-foreground">
+                            <PlusIcon aria-hidden="true" className="size-4" />
+                          </span>
+                        </span>
+                        <span className="font-semibold leading-snug wrap-anywhere">{nameOf(id)}</span>
+                        <span id={`desc-${id}`} className="text-xs leading-snug text-muted-foreground">
+                          {descriptionOf(id)}
+                        </span>
+                      </button>
                     </li>
                   );
                 })}
@@ -220,6 +213,7 @@ function CustomizeDialog({ session, onSession, onClose }: { session: LayoutSessi
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
+        figure="guest"
         title={t("home.customize.unsavedTitle")}
         description={t("home.customize.unsavedDesc")}
         cancelLabel={t("home.customize.keepEditing")}

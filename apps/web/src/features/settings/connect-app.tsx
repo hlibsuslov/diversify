@@ -194,7 +194,7 @@ function DoorSetup({ state, set, info, way, ways }: Props & { way: DoorWay; ways
           )}
           <p className="text-sm text-muted-foreground">{t("settings.guide.doorRestarts")}</p>
           <PasteBlock line={lines.start} label={t("settings.guide.startLabel")} />
-          {way !== "tunnel" && <Waiting>{t("settings.guide.doorWaiting", { address: lines.mcpUrl ?? "" })}</Waiting>}
+          {way !== "tunnel" && <Waiting mood="connect">{t("settings.guide.doorWaiting", { address: lines.mcpUrl ?? "" })}</Waiting>}
         </>
       ) : (
         <p className="text-sm text-muted-foreground">{t("settings.guide.needHost")}</p>

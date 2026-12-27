@@ -1,5 +1,43 @@
 # HANDOFF
 
+## 2026-12-27 21:16 — Dashboard and wallet details (Codex, feat/dashboard-details)
+
+- Based on feat/mascot at 066e247d, the version served on port 5199. All 13 Home widgets now share tighter spacing and headings. The strategy row opens the editor, while the basket opens a list of assets, networks and exact weights. Holdings expand in place. Customize Home has clickable library tiles, a mobile shortcut and refreshed previews.
+- Removed the divider above the Portfolio chart. Wallet assignment separates creating a strategy from choosing an eligible one and explains how existing funds differ from new deposits. EN and UK updated. No money, API or persistence changes.
+- Checked Chromium at 360 px and desktop widths in light and dark, including Ukrainian. Lint, recursive typecheck, all 1803 web unit tests and six code rules passed. Playwright mock and mobile reported 474/479 on the initial run during edits. All 55 focused cases passed on repeat including the five chain-lanes failures and new coverage. The Windows sandbox stalled during Playwright server teardown. The repository test run was interrupted by MCP failures. Eight unrelated MCP tests still fail on Windows (shell, paths, permissions and signals). The timed-out EVM scan passed on retry.
+- Merged into feat/mascot at 22:00 the same day, which went to main with it.
+
+## 2026-12-27 19:30 — `feat/mascot`: маскот вместо логотипа, новые уведомления, прятки с паролем (Claude Code)
+
+Схема базы и правила денег не менялись; у каталога активов появились новые необязательные параметры. Описание персонажа, мест и правил: `docs/design/mascot.md`.
+
+**Что сделано**
+- По решению владельца пиксельная форма осталась только терминалу (`packages/shared/src/mascot`), в панели, PDF и на вкладке маскот всегда 3D.
+  Внутри панели его рисует `components/common/mascot.tsx` по лентам кадров `src/assets/mascot` (делает `scripts/mascot/sheets.py`, полторы минуты).
+- Маскот живёт: `lively-mascot.tsx` (безделье, курсор, нажатие), `mascot-stage.ts` (`play()`: реакция на действие; её показывает фигура страницы, а если её не видно, шапка).
+  Запрос говорит, как на него ответить, через `meta.answers` (`mascot-answers.ts`, `use-answers.ts`).
+- Место на странице постоянное: `page-mascot.tsx`, сценарии в `portfolio-scene.ts`, `section-scene.ts`, `activity-scene.ts`. Настройки: `settings-figure.tsx`.
+- Мысли в шапке: `layout/thoughts.ts` (что и когда), `use-thoughts.ts`. Выключатель «живой / спокойный»: `lib/mascot-pace.ts`.
+- Заново сделаны меню аккаунта (`account-menu.tsx`), Overview настроек (`overview-sheet.tsx`) и окна с названиями (`window-form.tsx`).
+- Шапка: `features/live/engine-mood.ts` выбирает состояние, `engine-news.ts` помнит шаги и события. Уведомления: `notify.tsx`, `toast-model.ts`, `toast-mood.tsx`.
+- Итог каждой пачки показан в своём уведомлении (`batch:<id>`), старт — в отдельном (`run:<стратегия>`): успех в одной сети не затирает ошибку в другой.
+  Сервер ставит `UNVERIFIED` любому неудачному переводу, который был подписан; доказанный отказ отличает `fateUnknown` (`send-model.ts`) по тексту ошибки.
+- Пароль: `features/auth/mascot-cover.tsx` ходит по кадрам `public/mascot/cover.webp`. Лист и таблицу кадров делает `scripts/mascot/cover.py`, руками их не править.
+- 3D-анимации 22 эмоций: `scripts/mascot/films/<эмоция>.py`, сборка `cut.py` (около 3 минут), просмотр одной: `preview.py`.
+- Исправлена ошибка выпуска 0.3.1: переход на другую страницу перезапускал живое соединение и терял уведомление о конце покупки.
+- PDF о продукте: `apps/web/scripts/one-pager`. Картинка для GitHub: `apps/web/scripts/social-preview.mjs`, загружается в настройках репозитория вручную.
+
+- Первый блок главной: `home-status.tsx`, `purchase-bars.tsx`, расчёты в `home-stats-model.ts` (все периоды режутся из одной истории `useAnalytics("all", true)`).
+- «Deposit addresses» на главной: `deposit-addresses.tsx`, `address-entries.tsx`, `gas-line.tsx`; правила группировки, пороги газа и QR прежние.
+- Окно «Find an asset»: `asset-finder-*.tsx`, состояние в `asset-finder-state.ts`. Поиск, фильтры и сортировка идут на сервере по всему списку (`packages/shared/src/asset-find.ts`,
+  `engine/asset-catalog.ts`), старые запросы отвечают как раньше. Столбец назван «Est. cost», а не «fee»: это влияние на цену, комиссия площадки и сети вместе.
+  Сервер хранит посчитанные строки покупки, а не страницы: 1500 активов с очередью замеров считаются 0,95 с, повтор 5 мс; на Raspberry Pi не измерялось.
+
+**Осталось**
+- Решает владелец: переходить ли на настоящую 3D-модель (проба в локальной ветке `feat/mascot-model`), смягчить ли глаза в `sign`, какие из шести новых эмоций взять,
+  менять ли старый логотип на карточке портфеля в Telegram-боте.
+- 360×700 на украинском: кнопка «Продолжить» при выборе пароля на 25 px ниже края. 768 px на украинском: вкладки заходят под кнопку с глазом (было и раньше).
+
 ## 2026-12-27 01:45 — `docs/pictures`: все снимки панели переснимаются одной командой (Claude Code)
 
 **Что сделано**

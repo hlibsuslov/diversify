@@ -5,6 +5,7 @@ import {
   ArrowRightLeftIcon,
   ArrowUpFromLineIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CoinsIcon,
   HistoryIcon,
   LinkIcon,
@@ -362,24 +363,29 @@ export function WalletCard({
             </p>
           )}
           {before.length > 0 && <UsedBefore before={before} />}
-          {(role === "unassigned" || role === "free") && wallet.hasKey && (
-            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              {role === "free" ? <FreeNote walletId={wallet.id} /> : t("wallets.card.unusedNote")}
+        </div>
+        {(role === "unassigned" || role === "free") && wallet.hasKey && (
+          <div className="relative flex items-center gap-3 rounded-xl bg-muted/50 px-4 py-3 transition-colors has-[button]:pr-10 has-[button:hover]:bg-primary/10">
+            <LinkIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               {onAttach && (
-                <Button
-                  variant="link"
-                  size="sm"
-                  className="h-auto p-0 text-sm"
+                <button
+                  type="button"
+                  className="self-start text-left text-sm font-semibold text-link outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
                   onClick={() => onAttach(wallet)}
                   aria-label={t("wallets.card.attachAria", { label: wallet.label })}
+                  aria-describedby={`attach-note-${wallet.id}`}
                 >
-                  <LinkIcon data-icon="inline-start" />
                   {t("wallets.card.attach")}
-                </Button>
+                  <ChevronRightIcon aria-hidden="true" className="absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted-foreground" />
+                </button>
               )}
-            </p>
-          )}
-        </div>
+              <p id={`attach-note-${wallet.id}`} className="text-[13px] leading-snug text-muted-foreground">
+                {role === "free" ? <FreeNote walletId={wallet.id} /> : t("wallets.card.unusedNote")}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* The card's verbs as equal halves, the primary (Send) on the right. A watch-only card has none. */}
         {(canReceive || wallet.hasKey) && (

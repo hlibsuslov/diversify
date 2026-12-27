@@ -28,7 +28,7 @@ export function StatusStrategies({ strategies }: { strategies: Strategy[] }) {
   const t = useT();
   const next = useNext();
   return (
-    <section aria-labelledby="home-status-strategies" className="flex flex-col gap-2 border-t border-border/70 pt-4">
+    <section aria-labelledby="home-status-strategies" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
         <h3 id="home-status-strategies" className="text-sm text-muted-foreground">
           {t("nav.strategies")}

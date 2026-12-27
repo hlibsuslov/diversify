@@ -7,12 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { ErrorState } from "@/components/common/states";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
 import { useSettings, useTestRpc } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
-import { CheckLine, type CheckResult } from "./connection-test";
+import { CheckLine, type CheckResult, outcomeOf, testMood } from "./connection-test";
 import {
   addEntries,
   chainOf,
@@ -30,6 +31,26 @@ import type { ProviderText } from "./connections-text";
 import { HelpLink } from "@/features/help/help-link";
 
 const NO_URLS: string[] = [];
+
+type Tested = { target: string; result: CheckResult };
+
+/** Acts what the test of the endpoints in use, or of the list, came to. */
+function TestedMascot({
+  testing,
+  typed,
+  current,
+  list,
+  results,
+}: {
+  testing: boolean;
+  typed: boolean;
+  current: Tested[] | null;
+  list: RpcEntry[];
+  results: Record<string, CheckResult>;
+}) {
+  const outcomes = current?.map((c) => c.result) ?? list.map((entry) => results[entry.id]);
+  return <Mascot mood={testMood(testing, outcomeOf(outcomes, typed), typed)} live className="size-15" />;
+}
 
 /**
  * The RPC endpoints of one chain: the owner's own list, in the order they are tried, to reorder, remove, add to, test
@@ -64,7 +85,7 @@ export function RpcEditorDialog({
   const [error, setError] = useState<DraftError | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, CheckResult>>({});
-  const [current, setCurrent] = useState<{ target: string; result: CheckResult }[] | null>(null);
+  const [current, setCurrent] = useState<Tested[] | null>(null);
   const [testing, setTesting] = useState(false);
   const busy = useRef(false);
   const listRef = useRef<HTMLOListElement>(null);
@@ -190,6 +211,7 @@ export function RpcEditorDialog({
       open={open}
       onOpenChange={(o) => (o ? onOpenChange(true) : close())}
       size="md"
+      figure={<TestedMascot testing={testing} typed={typed} current={current} list={list} results={results} />}
       title={text.label}
       description={text.purpose}
       footer={

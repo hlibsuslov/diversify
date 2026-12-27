@@ -26,6 +26,7 @@ export function SplitEqually({ editor, className }: { editor: BasketEditor; clas
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
+        figure="guest"
         title={t("baskets.dialog.splitTitle")}
         description={t.plural("baskets.dialog.splitUnpins", pinned)}
         confirmLabel={t("baskets.dialog.splitEqually")}

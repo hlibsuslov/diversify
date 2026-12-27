@@ -59,7 +59,7 @@ function StatusWidget() {
     <HomeStatus overview={overview.data} />
   ) : (
     <div className="@container">
-      <Skeleton className="h-[32.625rem] rounded-3xl @3xl:h-[19.5rem]" role="status" aria-label={t("home.loadingSummary")} />
+      <Skeleton className="h-[30.5rem] rounded-3xl @3xl:h-[19rem]" role="status" aria-label={t("home.loadingSummary")} />
     </div>
   );
 }

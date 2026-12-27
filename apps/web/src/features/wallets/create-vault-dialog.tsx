@@ -1,14 +1,16 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { CheckIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { Modal } from "@/components/common/modal";
+import type { Figure } from "@/components/common/mascot-play";
+import { FORM_WINDOW, WindowForm, writingMood } from "@/components/common/window-form";
 import { hasWallet } from "@/features/auth/wallet-signin";
+import { says } from "@/features/live/toast-mood";
 import { useCreateVault, type VaultStep } from "@/hooks/use-vault-create";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -46,70 +48,77 @@ function Progress({ current }: { current: VaultStep }) {
 
 /** One transaction, signed by the owner's own wallet. Nothing is created until they confirm it. */
 export function CreateVaultDialog({ chain, onClose }: { chain: ChainKey | null; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open={chain !== null} onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className={FORM_WINDOW}>{chain && <VaultForm chain={chain} onBusy={setBusy} onClose={onClose} />}</DialogContent>
+    </Dialog>
+  );
+}
+
+/** What the mascot does while the wallet is created: it links the two, waits, writes and watches for the confirmation. */
+const STEP_MOOD: Record<VaultStep, Figure> = { connect: "connect", prepare: "wait", sign: "sign", confirm: "confirm" };
+
+function VaultForm({ chain, onBusy, onClose }: { chain: ChainKey; onBusy: (busy: boolean) => void; onClose: () => void }) {
   const t = useT();
   const create = useCreateVault();
-  const [label, setLabel] = useState(() => t("wallets.vault.defaultName"));
+  const defaultName = t("wallets.vault.defaultName");
+  const [label, setLabel] = useState(defaultName);
   const [step, setStep] = useState<VaultStep>("connect");
   const walletFound = hasWallet("evm");
   const busy = create.isPending;
 
-  function close() {
-    if (busy) return;
-    create.reset();
-    onClose();
-  }
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!chain || busy || !label.trim()) return;
+  async function submit() {
+    onBusy(true);
     try {
       const { confirmed } = await create.mutateAsync({ chain, label: label.trim(), onStep: setStep });
       toast.success(confirmed ? t("wallets.vault.ready") : t("wallets.vault.created"), {
         description: confirmed ? undefined : t("wallets.vault.stillConfirming"),
+        ...says(confirmed ? "glad" : "wait"),
       });
-      create.reset();
       onClose();
     } catch {
       // The message renders below the form.
+    } finally {
+      onBusy(false);
     }
   }
 
   return (
-    <Modal
-      open={chain !== null}
-      onOpenChange={(o) => !o && close()}
-      size="sm"
+    <WindowForm
+      mood={busy ? STEP_MOOD[step] : writingMood(label === defaultName ? "" : label)}
       title={t("wallets.vault.title")}
-      description={chain ? t("wallets.vault.desc", { chain: chainShortName(chain) }) : undefined}
-      footer={
-        <>
-          <Button type="button" variant="outline" size="lg" disabled={busy} onClick={close}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="submit" form="create-vault-form" size="lg" disabled={!walletFound || busy || !label.trim()}>
-            {busy && <Spinner data-icon="inline-start" />}
-            {busy ? t("wallets.vault.creating") : t("wallets.vault.connectCreate")}
-          </Button>
-        </>
-      }
+      description={t("wallets.vault.desc", { chain: chainShortName(chain) })}
+      error={create.error?.message}
+      submitLabel={busy ? t("wallets.vault.creating") : t("wallets.vault.connectCreate")}
+      ready={walletFound && Boolean(label.trim())}
+      pending={busy}
+      onSubmit={submit}
+      onCancel={onClose}
     >
-      <form id="create-vault-form" onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
-        {!walletFound && (
-          <Alert variant="warning" icon={<TriangleAlertIcon />}>
-            <AlertDescription>{t("auth.walletErrors.noEvm")}</AlertDescription>
-          </Alert>
-        )}
-        {busy ? (
-          <Progress current={step} />
-        ) : (
-          <Field>
-            <FieldLabel htmlFor="vault-label">{t("wallets.vault.name")}</FieldLabel>
-            <Input id="vault-label" value={label} maxLength={64} onChange={(e) => setLabel(e.target.value)} autoComplete="off" />
-            <FieldDescription>{t("wallets.vault.nameHelp")}</FieldDescription>
-          </Field>
-        )}
-        {create.isError && <FieldError role="alert">{create.error.message}</FieldError>}
-      </form>
-    </Modal>
+      {!walletFound && (
+        <Alert variant="warning" icon={<TriangleAlertIcon />}>
+          <AlertDescription>{t("auth.walletErrors.noEvm")}</AlertDescription>
+        </Alert>
+      )}
+      {busy ? (
+        <Progress current={step} />
+      ) : (
+        <Field>
+          <FieldLabel htmlFor="vault-label">{t("wallets.vault.name")}</FieldLabel>
+          <Input
+            id="vault-label"
+            size="xl"
+            value={label}
+            maxLength={64}
+            onChange={(e) => setLabel(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            autoComplete="off"
+            autoFocus
+          />
+          <FieldDescription>{t("wallets.vault.nameHelp")}</FieldDescription>
+        </Field>
+      )}
+    </WindowForm>
   );
 }

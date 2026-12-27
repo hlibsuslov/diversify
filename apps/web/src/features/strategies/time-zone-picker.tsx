@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronsUpDownIcon } from "lucide-react";
+import { Mascot } from "@/components/common/mascot";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -24,7 +25,10 @@ export function TimeZonePicker({ id, value, onChange }: { id: string; value: str
         <Command>
           <CommandInput placeholder={t("strategies.calendar.findZone")} aria-label={t("strategies.calendar.findZone")} />
           <CommandList>
-            <CommandEmpty>{t("strategies.calendar.noZone")}</CommandEmpty>
+            <CommandEmpty className="flex flex-col items-center gap-1">
+              <Mascot mood="look" live="once" className="size-14" />
+              {t("strategies.calendar.noZone")}
+            </CommandEmpty>
             <CommandGroup>
               {zones.map((zone) => (
                 <CommandItem

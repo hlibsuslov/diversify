@@ -3,7 +3,6 @@ import { TrendingUpIcon } from "lucide-react";
 import { CASH, marketFigures, NATIVE } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { Surface } from "@/components/common/section";
 import { MarketValue } from "@/components/common/market-value";
 import { ErrorState } from "@/components/common/states";
 import { TokenIcon } from "@/components/common/token-icon";
@@ -49,20 +48,20 @@ export function TopMovers() {
       ) : movers.length === 0 ? (
         <WidgetEmpty icon={TrendingUpIcon} title={t("home.movers.emptyTitle")} description={t("home.movers.emptyDesc")} />
       ) : (
-        <Surface className="overflow-hidden">
-          <ul className="grid grid-cols-1 divide-y divide-border/70 @2xl:grid-cols-2 @2xl:divide-y-0">
+        <div className="overflow-hidden">
+          <ul className="grid grid-cols-1 @2xl:grid-cols-2">
             {movers.map(({ ref, token }) => (
-              <li key={`${ref.chain}:${ref.address}`} className="flex items-center gap-3.5 px-5 py-3.5 sm:px-6">
+              <li key={`${ref.chain}:${ref.address}`} className="flex items-center gap-3 px-4 py-2.5 @md:px-5">
                 <span className="relative shrink-0">
                   <TokenIcon chain={ref.chain} asset={ref.address} symbol={token?.symbol} size="lg" />
                   <ChainIcon chain={ref.chain} size={14} className="absolute -right-1 -bottom-1 rounded-full bg-card ring-2 ring-card" />
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <p className="truncate text-base font-semibold">{token?.symbol}</p>
+                  <p className="truncate text-[15px] font-semibold">{token?.symbol}</p>
                   <p className="truncate text-sm text-muted-foreground">{token?.name}</p>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-                  <PriceChange pct={token ? marketFigures(token).change.value : null} className="text-base" />
+                  <PriceChange pct={token ? marketFigures(token).change.value : null} className="text-[15px] font-semibold" />
                   <p className="text-sm text-muted-foreground tabular-nums">
                     {token ? <MarketValue figure={marketFigures(token).price} chain={ref.chain} format={formatPriceUsd} /> : null}
                   </p>
@@ -70,7 +69,7 @@ export function TopMovers() {
               </li>
             ))}
           </ul>
-        </Surface>
+        </div>
       )}
     </Widget>
   );

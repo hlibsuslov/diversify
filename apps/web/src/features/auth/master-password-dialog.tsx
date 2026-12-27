@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { SecretHeader } from "@/components/common/secret-header";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApiError } from "@/lib/api";
@@ -12,6 +13,8 @@ interface Props {
   /** The button that does it. */
   action: string;
   destructive?: boolean;
+  /** It lets more money move: no mascot beside such a question. */
+  aboutMoney?: boolean;
   /** Does it with the password; a refusal is shown on the field. */
   onConfirm: (password: string) => Promise<unknown>;
   onClose: () => void;
@@ -26,7 +29,7 @@ export function MasterPasswordDialog({ open, ...props }: Props & { open: boolean
   );
 }
 
-function PasswordForm({ title, description, action, destructive = false, onConfirm, onClose }: Props) {
+function PasswordForm({ title, description, action, destructive = false, aboutMoney = false, onConfirm, onClose }: Props) {
   const t = useT();
   const [password, setPassword] = useState("");
   // The variables hold the password: not kept once the dialog is closed.
@@ -42,10 +45,16 @@ function PasswordForm({ title, description, action, destructive = false, onConfi
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
+      {aboutMoney ? (
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+      ) : (
+        <SecretHeader typed={password !== ""} error={confirm.error} title={title}>
+          {description}
+        </SecretHeader>
+      )}
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <PasswordField
           id="confirm-master-password"

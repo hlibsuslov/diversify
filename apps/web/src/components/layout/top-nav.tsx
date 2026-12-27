@@ -8,7 +8,7 @@ export function TopTabs({ className }: { className?: string }) {
   const { pathname } = useLocation();
   const t = useT();
   return (
-    <nav aria-label={t("nav.main")} className={cn("items-center gap-1", className)}>
+    <nav aria-label={t("nav.main")} className={cn("items-center lg:gap-1", className)}>
       {TABS.map((tab) => {
         const active = isTabActive(tab, pathname);
         return (
@@ -17,7 +17,7 @@ export function TopTabs({ className }: { className?: string }) {
             to={tab.to}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex h-10 items-center rounded-full px-3 text-[15px] font-medium whitespace-nowrap outline-none transition-colors focus-visible:bg-foreground/10 lg:px-4",
+              "inline-flex h-10 items-center rounded-full px-2 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:bg-foreground/10 lg:px-4 lg:text-[15px]",
               active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >

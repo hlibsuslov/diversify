@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, CircleAlertIcon, InfoIcon, LightbulbIcon } from "lucide-react";
 import { formatUsd } from "@/lib/format";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import { TabsContent } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
 import { classMix } from "@/features/baskets/class-mix";
+import { says } from "@/features/live/toast-mood";
 import { UnsavedChangesProvider, useUnsavedChanges } from "@/features/settings/leave-guard";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
@@ -404,10 +405,9 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       autosave.clear();
       setProposal(null);
       setRestored(false);
-      const isNew = !saved;
       setSaved(result);
-      toast.success(isNew ? t("strategies.dialog.created") : t("strategies.dialog.updated"), { description: result.name });
-      if (isNew) {
+      if (!saved) {
+        toast.success(t("strategies.dialog.created"), { description: result.name, ...says("glad") });
         setDraft(draftFromStrategy(result));
         setTouched(new Set());
         setAttempted(false);
@@ -415,6 +415,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         setTab("deposit");
         setSettingsSection("source");
       } else {
+        toast.success(t("strategies.dialog.updated"), { description: result.name });
         onClose();
       }
     } catch (err) {
@@ -588,7 +589,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
               draft={dirty || offer !== null}
             />
           ) : (
-            <NewStrategyHeader copy={Boolean(copy)} />
+            <NewStrategyHeader copy={Boolean(copy)} step={settingsSection} />
           )
         }
         footer={
@@ -695,26 +696,28 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         </TabsContent>
       </StrategyShell>
       {secondChain.dialog}
-      <ConfirmDialog
-        open={discarding}
-        onOpenChange={setDiscarding}
-        title={t("strategies.dialog.discardTitle")}
-        description={t("strategies.dialog.discardDesc")}
-        confirmLabel={t("strategies.dialog.discardConfirm")}
-        cancelLabel={t("strategies.dialog.keepEditing")}
-        variant="warning"
-        onConfirm={onClose}
-      />
-      <ConfirmDialog
-        open={discardingDraft}
-        onOpenChange={setDiscardingDraft}
-        title={t("drafts.discardTitle")}
-        description={t("drafts.discardDesc")}
-        confirmLabel={t("drafts.discard")}
-        cancelLabel={t("strategies.dialog.keepEditing")}
-        variant="warning"
-        onConfirm={discardDraft}
-      />
+      <DiscardQuestion about="changes" open={discarding} onOpenChange={setDiscarding} onConfirm={onClose} />
+      <DiscardQuestion about="draft" open={discardingDraft} onOpenChange={setDiscardingDraft} onConfirm={discardDraft} />
     </>
+  );
+}
+
+/** Before what was entered is given up: the changes of a saved strategy, or the draft of a new one. */
+function DiscardQuestion({
+  about,
+  ...props
+}: { about: "changes" | "draft" } & Pick<ComponentProps<typeof ConfirmDialog>, "open" | "onOpenChange" | "onConfirm">) {
+  const t = useT();
+  const draft = about === "draft";
+  return (
+    <ConfirmDialog
+      figure="shrug"
+      title={t(draft ? "drafts.discardTitle" : "strategies.dialog.discardTitle")}
+      description={t(draft ? "drafts.discardDesc" : "strategies.dialog.discardDesc")}
+      confirmLabel={t(draft ? "drafts.discard" : "strategies.dialog.discardConfirm")}
+      cancelLabel={t("strategies.dialog.keepEditing")}
+      variant="warning"
+      {...props}
+    />
   );
 }

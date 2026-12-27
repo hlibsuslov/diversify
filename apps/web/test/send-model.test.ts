@@ -1,4 +1,4 @@
-import { CHAIN_STABLES, NATIVE, type Balance, type Strategy, type WithdrawEstimate } from "@diversify/shared";
+import { CHAIN_STABLES, NATIVE, type Balance, type Execution, type Strategy, type WithdrawEstimate } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import {
   addressFromText,
@@ -14,6 +14,7 @@ import {
   remainingAfter,
   rowStatus,
   sendableOf,
+  sendMood,
   typed,
 } from "../src/features/wallets/send-model.ts";
 import { addressGroups } from "../src/lib/address-check.ts";
@@ -163,6 +164,30 @@ describe("the typed recipient's local check", () => {
   it("groups an address for comparing without changing a character", () => {
     expect(addressGroups(good)).toEqual(["0x", "5aAe", "b605", "3F3E", "94C9", "b9A0", "9f33", "6694", "35E7", "Ef1B", "eAed"]);
     expect(addressGroups(wsol).join("")).toBe(wsol);
+  });
+});
+
+describe("sendMood", () => {
+  const at = (status: Execution["status"], phase?: Execution["phase"], updatedAt = "2026-12-27T10:00:00Z") => ({ status, updatedAt, ...(phase && { phase }) });
+
+  it("is the step the engine took last", () => {
+    expect(sendMood("queued", [at("pending", "CREATED")])).toBe("look");
+    expect(sendMood("queued", [at("simulated"), at("quoted", "VALIDATING", "2026-12-27T10:00:05Z")])).toBe("check");
+    expect(sendMood("awaiting", [at("submitted", "CONFIRMING")])).toBe("confirm");
+  });
+
+  it("waits while nothing can be done: gas, the vault, a node, a hold", () => {
+    for (const phase of ["WAITING_FOR_GAS", "WAITING_FOR_VAULT", "WAITING_FOR_RPC", "HELD"] as const)
+      expect(sendMood("queued", [at("pending", phase)]), phase).toBe("wait");
+    expect(sendMood("queued", [at("held", "HELD")])).toBe("wait");
+    // Another transfer of the same send goes on.
+    expect(sendMood("queued", [at("pending", "WAITING_FOR_GAS"), at("signed", "SIGNED")])).toBe("send");
+  });
+
+  it("is how it ended, and examines what is not settled", () => {
+    expect(sendMood("confirmed", [at("confirmed")])).toBe("glad");
+    expect(sendMood("not_sent", [])).toBe("sad");
+    expect(sendMood("unknown", [at("failed")])).toBe("check");
   });
 });
 

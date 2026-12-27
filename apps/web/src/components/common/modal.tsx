@@ -21,6 +21,8 @@ interface ModalProps {
   title: ReactNode;
   description?: ReactNode;
   headerAside?: ReactNode;
+  /** The mascot on the left of the title. */
+  figure?: ReactNode;
   size?: keyof typeof SIZE;
   /** A fixed strip between the header and the scrolling body, such as tabs. */
   toolbar?: ReactNode;
@@ -47,6 +49,7 @@ export function Modal({
   title,
   description,
   headerAside,
+  figure,
   size = "lg",
   toolbar,
   footer,
@@ -85,7 +88,8 @@ export function Modal({
           target.focus();
         }}
       >
-        <DialogHeader className={cn("gap-1 border-b p-4 pr-14", headerClassName)}>
+        <DialogHeader className={cn("gap-1 border-b p-4 pr-14", figure && "relative pl-20", headerClassName)}>
+          {figure && <div className="absolute top-1/2 left-3 -translate-y-1/2">{figure}</div>}
           {headerAside ? (
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
               <DialogTitle className="text-base">{title}</DialogTitle>

@@ -4,7 +4,6 @@ import { marketFigures } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { Surface } from "@/components/common/section";
 import { TokenIcon } from "@/components/common/token-icon";
 import { MarketValue } from "@/components/common/market-value";
 import { dash, formatCompactUsd, formatPriceUsd, shortMiddle } from "@/lib/format";
@@ -16,7 +15,7 @@ import { PriceChange, Widget, WidgetEmpty, WidgetLoading } from "./widget-parts"
 
 function Figure({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="hidden w-28 shrink-0 text-right @xl:block">
+    <div className="hidden w-24 shrink-0 text-right @2xl:block">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-sm tabular-nums">{value}</p>
     </div>
@@ -28,7 +27,7 @@ function WatchRow({ lookup }: { lookup: TokenLookup }) {
   const { ref, token, pending } = lookup;
   const f = token ? marketFigures(token) : null;
   return (
-    <li className="flex items-center gap-3.5 px-5 py-3.5 sm:px-6">
+    <li className="flex items-center gap-3 px-4 py-2.5 @md:px-5">
       <span className="relative shrink-0">
         <TokenIcon chain={ref.chain} asset={ref.address} symbol={token?.symbol} size="lg" />
         <ChainIcon chain={ref.chain} size={14} className="absolute -right-1 -bottom-1 rounded-full bg-card ring-2 ring-card" />
@@ -36,7 +35,7 @@ function WatchRow({ lookup }: { lookup: TokenLookup }) {
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         {token ? (
           <>
-            <p className="truncate text-base font-semibold">{token.symbol}</p>
+            <p className="truncate text-[15px] font-semibold">{token.symbol}</p>
             <p className="truncate text-sm text-muted-foreground">{token.name}</p>
           </>
         ) : pending ? (
@@ -57,7 +56,7 @@ function WatchRow({ lookup }: { lookup: TokenLookup }) {
         {pending ? (
           <Skeleton className="h-5 w-16" />
         ) : (
-          <p className="text-base font-semibold tabular-nums">
+          <p className="text-[15px] font-semibold tabular-nums">
             {f ? <MarketValue figure={f.price} chain={ref.chain} format={formatPriceUsd} missing="text" /> : dash}
           </p>
         )}
@@ -88,7 +87,7 @@ export function Watchlist() {
         title={t("home.widget.watchlist.name")}
         action={
           tokens.length > 0 && (
-            <Button ref={opener} variant="ghost" size="lg" onClick={() => setEditing(true)}>
+            <Button ref={opener} variant="ghost" className="text-muted-foreground" onClick={() => setEditing(true)}>
               <ListPlusIcon data-icon="inline-start" />
               {t("home.watch.edit")}
             </Button>
@@ -122,13 +121,13 @@ export function Watchlist() {
             }
           />
         ) : (
-          <Surface className="overflow-hidden">
-            <ul className="divide-y divide-border/70">
+          <div className="overflow-hidden">
+            <ul>
               {lookups.map((l) => (
                 <WatchRow key={watchTokenKey(l.ref)} lookup={l} />
               ))}
             </ul>
-          </Surface>
+          </div>
         )}
       </Widget>
       {editing && <WatchlistEditor onOpenChange={onOpenChange} lookups={lookups} />}

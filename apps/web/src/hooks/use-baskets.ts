@@ -18,7 +18,7 @@ export function useBasketChanges(strategyId: string) {
 export function useSaveBasket() {
   const qc = useQueryClient();
   return useMutation({
-    meta: { silent: true },
+    meta: { silent: true, answers: "nod" },
     mutationFn: ({ id, input }: { id?: string | undefined; input: BasketInput }) =>
       id ? api.put<Basket>(`/baskets/${id}`, input) : api.post<Basket>("/baskets", input),
     // Strategies embed basket names and rotation state, so they refresh too. An edit can also cancel unsigned buys and return
@@ -36,6 +36,7 @@ export function useSaveBasket() {
 export function useDeleteBasket() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "shrug" },
     mutationFn: (id: string) => api.delete<void>(`/baskets/${id}`),
     onSuccess: () => refreshAfterRemoval(qc),
   });

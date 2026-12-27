@@ -4,11 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <title>hlixli · diversify</title>
+    <title>Diversify</title>
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 128x128 256x256" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
-    <link rel="preload" href="/brand-loop.webp" as="image" type="image/webp" fetchpriority="high" />
+    <link rel="preload" href="/mascot/loading.webp" as="image" type="image/webp" media="(prefers-reduced-motion: no-preference)" fetchpriority="high" />
     <script>
       // Apply the stored theme before first paint to avoid a flash. A value saved before the rename ("accrue-*") moves
       // to its "diversify-*" key once, as readStored in @diversify/shared does for the other settings.
@@ -32,14 +31,21 @@
   </head>
   <body>
     <style>
-      #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #f8f9fc; transition: opacity 350ms ease; }
+      #boot { position: fixed; inset: 0; z-index: 100; background: #f8fafd; transition: opacity 350ms ease; }
       #boot.hide { opacity: 0; pointer-events: none; }
-      #boot img { width: min(70vw, 320px); user-select: none; }
-      html.dark #boot { background: #0e1220; }
-      html.dark #boot img { filter: invert(1); }
+      /* Where the mascot of the sign-in and unlock screens stands (features/auth/auth-layout.tsx, QuietShell), in px: 1rem is 17px there. */
+      #boot img { display: block; width: 136px; height: 136px; margin: 80.75px auto 0; user-select: none; }
+      @media (min-width: 40rem) { #boot img { margin-top: calc(72.25px + clamp(17px, 15vh, 153px)); } }
+      @media (min-width: 48rem) { #boot img { margin-top: calc(80.75px + clamp(17px, 15vh, 153px)); } }
+      html.dark #boot { background: #070e1b; }
     </style>
-    <!-- Brand animation while the app starts; main.tsx fades it out. -->
-    <div id="boot" aria-hidden="true"><img src="/brand-loop.webp" alt="" draggable="false" /></div>
+    <!-- The mascot looks around while the app starts; main.tsx fades it out. -->
+    <div id="boot" aria-hidden="true">
+      <picture>
+        <source media="(prefers-reduced-motion: no-preference)" srcset="/mascot/loading.webp" />
+        <img src="/mascot/rest.webp" alt="" draggable="false" />
+      </picture>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

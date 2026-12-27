@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
-/** One-tap light/dark switch for the sign-in and vault screens (the app itself has the menu). */
+/** One-tap light/dark switch for the sign-in and vault screens (inside the app it is in Settings, Account). */
 export function ThemeToggle() {
   const { resolved, setTheme } = useTheme();
   const t = useT();

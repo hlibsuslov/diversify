@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { VaultStatus } from "@diversify/shared";
+import { appOpens } from "@/hooks/use-vault";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import { tNow } from "@/lib/i18n";
@@ -131,7 +132,7 @@ async function registerPasskey(name: string, password: string): Promise<Passkey[
   return ceremony(async () => {
     const cred = (await navigator.credentials.create({
       publicKey: {
-        rp: { id: o.rpId, name: "diversify" },
+        rp: { id: o.rpId, name: "Diversify" },
         user: { id: toBytes(o.userId), name: `diversify-vault@${o.rpId}`, displayName: "diversify vault" },
         challenge: toBytes(o.challenge),
         pubKeyCredParams: o.algs.map((alg) => ({ type: "public-key" as const, alg })),
@@ -174,7 +175,7 @@ export function usePasskeys(enabled = true) {
 export function useRegisterPasskey() {
   const qc = useQueryClient();
   return useMutation({
-    meta: { silent: true },
+    meta: { silent: true, answers: "nod" },
     gcTime: 0,
     mutationFn: (v: { name: string; password: string }) => registerPasskey(v.name, v.password),
     onSuccess: (list) => qc.setQueryData(passkeysKey, list),
@@ -184,6 +185,7 @@ export function useRegisterPasskey() {
 export function useRemovePasskey() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "shrug" },
     mutationFn: (id: string) => api.delete<Passkey[]>(`/vault/passkeys/${id}`),
     onSuccess: (list) => qc.setQueryData(passkeysKey, list),
   });
@@ -191,5 +193,5 @@ export function useRemovePasskey() {
 
 export function useUnlockWithPasskey() {
   const qc = useQueryClient();
-  return useMutation({ meta: { silent: true }, mutationFn: unlockWithPasskey, onSuccess: () => qc.invalidateQueries() });
+  return useMutation({ meta: { silent: true }, mutationFn: unlockWithPasskey, onSuccess: () => appOpens(qc) });
 }

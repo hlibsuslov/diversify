@@ -161,9 +161,14 @@ test("customize: the block library filters and adds on a 360px screen", async ({
   await page.goto("/");
   const dialog = await openCustomize(page);
   const search = dialog.getByRole("searchbox");
+  await dialog.getByRole("button", { name: t("home.customize.available"), exact: true }).click();
+  await expect(search).toBeInViewport();
+  const gas = dialog.locator('[data-avail="gas"]');
+  const watchlist = dialog.locator('[data-avail="watchlist"]');
+  expect((await gas.boundingBox())!.y).toBeCloseTo((await watchlist.boundingBox())!.y, 0);
   await search.fill(name("gas"));
   await expect(dialog.locator("[data-avail]")).toHaveCount(1);
-  await dialog.getByRole("button", { name: t("home.customize.add", { name: name("gas") }) }).click();
+  await gas.getByText(name("gas"), { exact: true }).click();
   await expect(dialog.locator('[data-tile="gas"]')).toBeVisible();
   await expect(dialog.locator('[data-avail="gas"]')).toHaveCount(0);
   expect(await dialog.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(360);

@@ -13,7 +13,10 @@ function lookup(table: object, key: string): unknown {
 
 describe("settings map", () => {
   it("names every page, description, group and section in English and Ukrainian", () => {
-    const keys = [...SETTINGS_GROUPS.map((g) => g.label), ...SETTINGS_PAGES.flatMap((p) => [p.label, p.description, ...p.sections.map((s) => s.label)])];
+    const keys = [
+      ...SETTINGS_GROUPS.map((g) => g.label),
+      ...SETTINGS_PAGES.flatMap((p) => [p.label, ...(p.description ? [p.description] : []), ...p.sections.map((s) => s.label)]),
+    ];
     for (const key of keys) {
       expect(typeof lookup(en, key), `${key} (en)`).toBe("string");
       expect(typeof lookup(uk, key), `${key} (uk)`).toBe("string");

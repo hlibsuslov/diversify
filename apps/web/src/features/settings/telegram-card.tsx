@@ -15,7 +15,7 @@ import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { handle, recipientOf, TELEGRAM_STATUS } from "./notifications-model";
 import { SettingsSection, SURFACE } from "./settings-section";
-import { AccountForm, BindStep } from "./telegram-bind";
+import { AccountForm, BindStep, Bound } from "./telegram-bind";
 import { TelegramReports } from "./telegram-reports";
 import { SetupForm } from "./telegram-setup";
 
@@ -77,6 +77,11 @@ function Channel({ status }: { status: TelegramStatus }) {
   };
   const bot = status.botUsername ? handle(status.botUsername) : t("settings.telegram.theBot");
   const bound = status.boundUserId !== null;
+  const waiting = !bound || status.bindExpiresAt !== null;
+  // Whose account it was while this page waited for the link: another one now means that the link was opened.
+  const watched = useRef<{ was: string | null }>(null);
+  if (waiting) watched.current = { was: status.boundUserId };
+  const arrived = !waiting && watched.current !== null && watched.current.was !== status.boundUserId;
 
   if (editing === "bot") return <SetupForm current={status} onDone={close} onCancel={close} />;
   return (
@@ -90,7 +95,8 @@ function Channel({ status }: { status: TelegramStatus }) {
           detail={serverText(status.lastError) ?? t("settings.telegram.notAccepted")}
         />
       )}
-      {editing === null && (!bound || status.bindExpiresAt !== null) && <BindStep status={status} />}
+      {editing === null && waiting && <BindStep status={status} />}
+      {editing === null && arrived && <Bound />}
       <dl className={cn(SURFACE, "divide-y divide-border/70")}>
         <ChannelRow
           label={t("settings.telegram.botRow")}
@@ -215,6 +221,7 @@ function RemoveButton({ status, bot }: { status: TelegramStatus; bot: string }) 
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
+        figure="guest"
         title={t("settings.telegram.disconnectTitle", { bot })}
         description={recipient ? t("settings.telegram.disconnectDesc", { recipient }) : t("settings.telegram.cancelSetupDesc")}
         confirmLabel={label}

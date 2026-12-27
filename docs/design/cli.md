@@ -104,15 +104,15 @@ needs the rows, the greeting makes room.
 
 ### The mascot
 
-A component of its own: `mascot(theme, act)` gives four lines of ten columns for any screen, marks included; `beside` puts words next to it,
+The character, shared with the panel and the documents: [mascot.md](mascot.md). Here it is a component of its own: `mascot(theme, act)` gives four lines of ten columns for any screen, marks included; `beside` puts words next to it,
 `director()` keeps what it does and since when. It has no name.
 
-- **Look** (`mascot-body.ts`). The brand's drawing redrawn for quarter blocks, 20×8 pixels, `#68C9F5` with a lighter crown and darker tentacles.
+- **Look** (`packages/shared/src/mascot/body.ts`). The brand's drawing redrawn for quarter blocks, 20×8 pixels, `#68C9F5` with a lighter crown and darker tentacles.
   A cell shows two colours at most, so the eyes lie across the border of two rows: that leaves a row of its own for mouth and cheeks. A test
   keeps every picture to two colours a cell and to block characters every terminal font has.
-- **Moods** (`mascot-clips.ts`). A mood is a pose and tracks, one for each part, by the ms since it began. The crown and the tentacles follow a lean
+- **Moods** (`clips.ts`). A mood is a pose and tracks, one for each part, by the ms since it began. The crown and the tentacles follow a lean
   a moment late, a push has a crouch before and after it, blinks come unevenly. The picture is a function of mood and time, nothing is random.
-- **From one mood to another** (`mascot.ts`): 160 ms by way of what lies between, behind closed eyes. A step of a buy may last 50 ms, so a gesture is
+- **From one mood to another** (`act.ts`): 160 ms by way of what lies between, behind closed eyes. A step of a buy may last 50 ms, so a gesture is
   held for 480 ms, then comes whatever goes on by then; the words beside it are never late. An end is shown at once.
 
 | When | Mood | What it does |

@@ -29,6 +29,8 @@ export const qk = {
   depositsAll: ["deposits"] as const,
   executions: (q: object) => ["executions", q] as const,
   executionsAll: ["executions"] as const,
+  convertGroupAll: ["convert", "group"] as const,
+  convertGroup: (groupId: string | null) => ["convert", "group", groupId] as const,
   // Under "executions" so every place that refreshes executions refreshes the grouped timeline and its traces too.
   activityFeed: (q: object) => ["executions", "feed", q] as const,
   activityFeedAll: ["executions", "feed"] as const,

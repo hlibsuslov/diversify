@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProviderSettingsUpdate, ProviderSettingsView, ProviderTestRequest, ProviderTestResult } from "@diversify/shared";
 import type { z } from "zod";
+import { turned } from "@/components/common/mascot-answers";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
@@ -19,6 +20,9 @@ export function useProviders() {
 // Silent: the dialogs show a failure next to the field, so no second, generic toast.
 const SECRET_SAFE = { gcTime: 0, meta: { silent: true } } as const;
 
+/** Whether it gives a value, or takes one away. */
+const sets = ({ keys = {}, rpc = {} }: ProviderUpdate) => Object.values(keys).some(Boolean) || Object.values(rpc).some((urls) => urls.length > 0);
+
 /**
  * Owner-only. The answer is the new view, so the banner about a restart comes with it. An RPC list is stored in the
  * data sources (settings.sources.rpc) and changes the chain's endpoint in use, so those are read again too.
@@ -26,7 +30,8 @@ const SECRET_SAFE = { gcTime: 0, meta: { silent: true } } as const;
 export function useSaveProviders() {
   const qc = useQueryClient();
   return useMutation({
-    ...SECRET_SAFE,
+    gcTime: 0,
+    meta: { silent: true, answers: (update: ProviderUpdate) => turned(sets(update)) },
     mutationFn: (update: ProviderUpdate) => api.put<ProviderView>("/providers", update),
     onSuccess: (view, update) => {
       qc.setQueryData(qk.providers, view);

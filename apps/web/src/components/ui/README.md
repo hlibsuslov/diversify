@@ -54,7 +54,6 @@ shadow that glides to the choice. Radio semantics, arrow keys, can't be cleared;
   44 px fields in a dialog (48 on touch).
 - `width`: `content` (the default) or `full`; `width="full" className="sm:w-fit"` fills the row on phones only.
 - A row too long for its container scrolls inside itself. Don't set heights, padding or colours on a segment.
-- Radio items of a menu wear the same look through `segmentedTrack`, `segment` and `SegmentedIndicator` (account menu).
 - Not for: page or dialog sections (`Tabs variant="line"`), filters with several values and wrapping chips (`ToggleGroup`).
 
 ## CodeInput

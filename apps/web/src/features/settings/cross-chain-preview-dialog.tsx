@@ -3,7 +3,8 @@ import type { BridgeSpeed, ChainKey, CrossChainPreview, RouteOption } from "@div
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { FigureHeader } from "@/components/common/secret-header";
+import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -43,10 +44,9 @@ export function CrossChainPreviewDialog() {
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t("settings.crossChain.preview.title")}</DialogTitle>
-          <DialogDescription>{t("settings.crossChain.preview.desc")}</DialogDescription>
-        </DialogHeader>
+        <FigureHeader mood="check" live={preview.isPending || "once"} small title={t("settings.crossChain.preview.title")}>
+          {t("settings.crossChain.preview.desc")}
+        </FigureHeader>
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <FieldGroup className="grid gap-4 sm:grid-cols-2">
             <Field>

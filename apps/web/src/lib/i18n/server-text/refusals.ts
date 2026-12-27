@@ -201,8 +201,8 @@ export const REFUSALS: ServerTextTable = [
   ],
   [
     "Unsupported backup header",
-    "Цей файл не схожий на резервну копію diversify або має новіший формат",
-    "This file is not a diversify backup, or its format is newer",
+    "Цей файл не схожий на резервну копію Diversify або має новіший формат",
+    "This file is not a Diversify backup, or its format is newer",
   ],
   [
     "Backup was sealed with weaker key stretching than this app accepts",

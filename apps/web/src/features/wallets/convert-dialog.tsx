@@ -10,6 +10,7 @@ import {
   type WalletResiduals,
 } from "@diversify/shared";
 import { Address } from "@/components/common/address";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { ConfirmAction, ConfirmActions } from "@/components/common/confirm-dialog";
 import { TokenIcon } from "@/components/common/token-icon";
@@ -18,13 +19,14 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
+import { toned } from "@/features/live/toast-mood";
 import { useConvertExecute, useConvertPreview, useConvertStatus, useWalletResiduals } from "@/hooks/use-convert";
 import { ApiError } from "@/lib/api";
 import { formatUsd, shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
-import { amountOf, freshReady, NO_FRESH_ADDRESS, recipientOf, type FreshAddress, type RecipientChoice } from "./convert-model";
+import { amountOf, convertMood, legInDoubt, freshReady, NO_FRESH_ADDRESS, recipientOf, type FreshAddress, type RecipientChoice } from "./convert-model";
 import { AmountField, PlanSummary, RecipientPicker } from "./convert-parts";
 
 interface Props {
@@ -263,14 +265,22 @@ function ConvertStatus({ wallet, groupId, plan, onClose }: { wallet: Wallet; gro
   const status = useConvertStatus(groupId);
   const data: ConvertResult | undefined = status.data;
   const target = plan?.target;
+  // Known before the first answer: the line stands from the first frame.
+  const { total, done } = data ?? { total: plan?.legs.length ?? 0, done: 0 };
+  const inDoubt = data?.legs.filter(legInDoubt).length ?? 0;
+  const failed = (data?.failed ?? 0) - inDoubt;
+  const progress = failed > 0 ? t("convert.progressFailed", { done, total, failed }) : t("convert.progress", { done, total });
   return (
     <div className="flex flex-col gap-5">
-      {data && data.total > 1 && (
-        <p className="text-sm font-medium" aria-live="polite">
-          {t("convert.progress", { done: data.done, total: data.total })}
-        </p>
+      {total > 0 && (
+        <div className="flex items-center gap-3">
+          <Mascot mood={data ? convertMood(data) : "wait"} live className="-my-1.5 -ml-1 size-12" />
+          <div className="text-sm font-medium" aria-live="polite">
+            {failed + inDoubt > 0 ? toned(failed === total ? "danger" : "warning", progress) : progress}
+            {inDoubt > 0 && <p className="font-normal text-muted-foreground">{t("wallets.transfer.outcome.unknownBody")}</p>}
+          </div>
+        </div>
       )}
-      {status.isPending && <Spinner />}
       <ul className="flex flex-col divide-y">
         {(data?.legs ?? []).map((leg) => (
           <StatusLeg key={leg.execution.id} wallet={wallet} leg={leg} targetSymbol={target?.symbol ?? null} targetDecimals={target?.decimals ?? null} />
@@ -296,6 +306,7 @@ function StatusLeg({
   targetDecimals: number | null;
 }) {
   const t = useT();
+  const inDoubt = legInDoubt(leg);
   const hash = leg.forward?.txHash ?? leg.execution.txHash;
   const received = leg.received !== null && targetDecimals !== null ? formatUnits(leg.received, targetDecimals, 6) : null;
   return (
@@ -306,17 +317,20 @@ function StatusLeg({
         {hash && <Address value={hash} chain={wallet.chain} kind="tx" />}
       </div>
       <p
-        className={cn("text-sm", leg.status === "failed" ? "text-danger" : leg.status === "done" ? "text-success" : "text-muted-foreground")}
+        className={cn(
+          "text-sm",
+          inDoubt ? "text-warning" : leg.status === "failed" ? "text-danger" : leg.status === "done" ? "text-success" : "text-muted-foreground",
+        )}
         aria-live="polite"
       >
-        {t(STATUS_KEY[leg.status])}
+        {t(inDoubt ? "wallets.transfer.outcome.unknownTitle" : STATUS_KEY[leg.status])}
         {leg.status === "done" && received && leg.action === "convert" ? ` · ${t("convert.received", { amount: received, symbol: targetSymbol ?? "" })}` : ""}
       </p>
       {leg.status === "failed" && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">{t("wallets.card.details")}</summary>
           <p className="mt-1 break-words [overflow-wrap:anywhere]">{serverText(leg.error) ?? t(`status.execution.${leg.execution.status}`)}</p>
-          <p className="mt-1">{t("convert.stays")}</p>
+          {!inDoubt && <p className="mt-1">{t("convert.stays")}</p>}
         </details>
       )}
     </li>

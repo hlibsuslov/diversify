@@ -1,5 +1,6 @@
 import { Suspense, useMemo } from "react";
-import { LayoutDashboardIcon } from "lucide-react";
+import { EmptyPage } from "@/components/common/states";
+import { cn } from "@/lib/utils";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,7 +15,6 @@ import { LaneProposalNotice } from "@/features/strategies/lane-proposal";
 import { HeldCallout } from "./held-callout";
 import { arrange, useHomeLayout, type WidgetId } from "./layout";
 import { SetupChecklist } from "./setup-checklist";
-import { WidgetEmpty } from "./widget-parts";
 import { WIDGETS } from "./widgets";
 
 function WidgetView({ id }: { id: WidgetId }) {
@@ -27,7 +27,7 @@ function WidgetView({ id }: { id: WidgetId }) {
   );
 }
 
-const STACK = "flex min-w-0 flex-col gap-8";
+const STACK = "flex min-w-0 flex-col gap-5";
 /** Tailwind's `xl`: from here Home shows compact blocks in two columns. */
 const TWO_COLUMNS = "(min-width: 80rem)";
 
@@ -45,9 +45,9 @@ export default function HomePage() {
   // two-column one.
   const blocks = useMemo(() => (twoColumns ? arrange(items) : items.map((item) => ({ kind: "full" as const, item }))), [items, twoColumns]);
   return (
-    <div className={PAGE.wide}>
+    <div className={cn(PAGE.wide, "gap-5 md:gap-5")}>
       <PageTitle>{t("nav.home")}</PageTitle>
-      <div className="flex flex-col empty:hidden">
+      <div className="flex flex-col rounded-3xl bg-card px-4 py-1 ring-1 ring-foreground/10 empty:hidden sm:px-5">
         {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
         <BooksNotice />
         <LaneStuckNotice />
@@ -55,12 +55,12 @@ export default function HomePage() {
         {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
       </div>
       <SetupChecklist />
-      {blocks.length === 0 && <WidgetEmpty icon={LayoutDashboardIcon} title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}
+      {blocks.length === 0 && <EmptyPage title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}
       {blocks.map((block) =>
         block.kind === "full" ? (
           <WidgetView key={block.item.id} id={block.item.id} />
         ) : (
-          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] gap-10">
+          <div key={`columns-${block.left[0]?.id ?? ""}`} className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5">
             <div className={STACK}>
               {block.left.map(({ id }) => (
                 <WidgetView key={id} id={id} />

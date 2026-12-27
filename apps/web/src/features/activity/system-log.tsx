@@ -1,11 +1,11 @@
 import { useId, useState } from "react";
-import { ChevronRightIcon, ScrollTextIcon, SearchXIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import type { EventEntry } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, EmptyState, ErrorPage } from "@/components/common/states";
 import { BooksLine } from "@/features/books/books-status";
 import { useEvents } from "@/hooks/use-events";
 import { formatDateTime } from "@/lib/format";
@@ -195,11 +195,10 @@ export function SystemLog() {
           ))}
         </div>
       ) : events.isError ? (
-        <ErrorState error={events.error} onRetry={() => void events.refetch()} />
+        <ErrorPage error={events.error} onRetry={() => void events.refetch()} />
       ) : rows.length === 0 ? (
         filtered ? (
           <EmptyState
-            icon={SearchXIcon}
             title={t("activity.log.emptyFiltered")}
             description={
               impossible === "debugLevel"
@@ -211,7 +210,7 @@ export function SystemLog() {
             action={resetActions}
           />
         ) : (
-          <EmptyState icon={ScrollTextIcon} title={t("activity.log.empty")} />
+          <EmptyPage mood="rest" title={t("activity.log.empty")} />
         )
       ) : (
         <>

@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { ReceiptIcon } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Surface } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
 import { useAnalytics } from "@/hooks/use-analytics";
 import { formatUsd } from "@/lib/format";
@@ -16,12 +15,12 @@ const monthKey = (monthsAgo: number): string => {
 
 function MonthBar({ label, value, max, muted }: { label: string; value: number; max: number; muted?: boolean }) {
   return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-sm">
-      <span className="truncate text-muted-foreground">{label}</span>
-      <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+    <div className="col-span-full grid grid-cols-subgrid items-center gap-x-3 gap-y-1 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="col-span-full row-start-2 h-1.5 overflow-hidden rounded-full bg-muted @sm:col-span-1 @sm:row-start-auto" aria-hidden="true">
         <span
           className={cn("block h-full rounded-full", muted ? "bg-muted-foreground/40" : "bg-primary")}
-          style={{ width: `${max > 0 ? Math.max(2, (value / max) * 100) : 0}%` }}
+          style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }}
         />
       </span>
       <span className="text-right font-medium tabular-nums">{formatUsd(value)}</span>
@@ -49,7 +48,7 @@ export function FeeSpend() {
       ) : analytics.isError || !months ? (
         <ErrorState error={analytics.error} onRetry={() => void analytics.refetch()} className="rounded-3xl" />
       ) : (
-        <Surface className="flex flex-col gap-6 p-5 md:p-6 @2xl:flex-row @2xl:items-center @2xl:gap-12">
+        <div className="flex flex-col gap-4 px-4 pt-2 pb-1 @md:px-5 @2xl:flex-row @2xl:items-center @2xl:gap-12">
           <div className="flex flex-col gap-2">
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
               <ReceiptIcon className="size-4" aria-hidden="true" />
@@ -62,11 +61,11 @@ export function FeeSpend() {
                 : t("home.fees.none")}
             </p>
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-3 border-t border-border/70 pt-5 @2xl:border-t-0 @2xl:pt-0">
+          <div className="grid min-w-0 flex-1 grid-cols-[1fr_auto] gap-3 @sm:grid-cols-[auto_minmax(0,1fr)_auto]">
             <MonthBar label={t("home.fees.thisMonth")} value={months.now.fees} max={Math.max(months.now.fees, months.last.fees)} />
             <MonthBar label={t("home.fees.lastMonth")} value={months.last.fees} max={Math.max(months.now.fees, months.last.fees)} muted />
           </div>
-        </Surface>
+        </div>
       )}
     </Widget>
   );

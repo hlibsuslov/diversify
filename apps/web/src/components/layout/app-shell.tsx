@@ -1,4 +1,4 @@
-import { Link, Outlet, useLocation } from "react-router";
+import { Outlet, useLocation } from "react-router";
 import { PageBoundary } from "@/components/common/page-boundary";
 import { useSettings } from "@/hooks/use-settings";
 import { LiveNotifications } from "@/features/live/live-notifications";
@@ -6,10 +6,10 @@ import { useLiveStream } from "@/hooks/use-live-stream";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
+import { EngineMascot } from "./engine-mascot";
 import { PrivacyToggle } from "./privacy-toggle";
 import { FRAME } from "./frame";
 import { KillBanner } from "./kill-switch";
-import { LogoMark } from "./logo";
 import { BottomTabs, TopTabs } from "./top-nav";
 
 export function AppShell() {
@@ -27,15 +27,14 @@ export function AppShell() {
       </a>
       {settings?.tradingMode === "live" && <div className="h-1 shrink-0 bg-destructive" aria-hidden="true" />}
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-md">
-        {/* Logo left, tabs truly centered, account actions right. On phones the tabs move to the bottom bar. */}
-        <div className={cn(FRAME, "grid h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]")}>
-          <Link
-            to="/"
-            aria-label={t("shell.homeLabel")}
-            className="-ml-2 flex items-center justify-self-start rounded-lg px-2 py-1.5 outline-none focus-visible:bg-foreground/10"
-          >
-            <LogoMark className="h-10" />
-          </Link>
+        {/* Mascot left, tabs truly centered (where there is room for it), account actions right. On phones the tabs move to the bottom bar. */}
+        <div
+          className={cn(
+            FRAME,
+            "grid h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 md:grid-cols-[auto_auto_auto] md:justify-between lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]",
+          )}
+        >
+          <EngineMascot />
           <TopTabs className="hidden md:flex" />
           <div className="flex items-center justify-end gap-1">
             <PrivacyToggle />

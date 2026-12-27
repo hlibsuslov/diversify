@@ -100,7 +100,7 @@ export function catalogText(c: AssetCatalogT, offset: number): string {
     return `- ${untrusted(r.ticker, 24)} (${untrusted(r.name, 60)}): ${about.join("; ")}. ${verdict}; ${extra.join("; ")}`;
   });
   return [
-    `${c.kind.toUpperCase()}${c.theme ? `, ${c.theme}` : ""}: ${c.rows.length ? `${offset + 1} to ${offset + c.rows.length} of ${c.total}` : `nothing here (${c.total} in all)`}, for a buy of ${usd(c.buyUsd)}. Read-only.`,
+    `${(c.kind ?? "every kind").toUpperCase()}${c.theme ? `, ${c.theme}` : ""}: ${c.rows.length ? `${offset + 1} to ${offset + c.rows.length} of ${c.total}` : `nothing here (${c.total} in all)`}, for a buy of ${usd(c.buyUsd)}. Read-only.`,
     ...(c.themes.length ? [`Themes: ${c.themes.map((t) => `${t.theme} ${t.count}`).join(", ")}.`] : []),
     ...(c.session ? [`US stock market now: ${c.session}.`] : []),
     ...lines,

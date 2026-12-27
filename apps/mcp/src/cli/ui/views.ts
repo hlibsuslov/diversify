@@ -5,7 +5,8 @@ import type { Who } from "../perform.ts";
 import { weightLines } from "../preview.ts";
 import type { Question } from "../perform.ts";
 import { bar, cut, pad, sparkline, width, wrap, type Theme } from "./text.ts";
-import { type Act, beside, mascot, type Mood, roomBeside } from "./mascot.ts";
+import type { Act, Mood } from "@diversify/shared/mascot";
+import { beside, mascot, roomBeside } from "./mascot.ts";
 import pkg from "../../../package.json" with { type: "json" };
 
 /** What the welcome box and the line under the prompt are drawn from; null is "not known", never zero. */

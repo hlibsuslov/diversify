@@ -1,7 +1,8 @@
 import { usd } from "../../format.ts";
 import { duration, isOver, received, STEPS, stepsDone, stepWord, summaryLine, waitText, type LiveItem, type LiveLeg } from "../live.ts";
 import type { Key, View } from "./screen.ts";
-import { type Act, beside, MASCOT, mascot, type Mood, roomBeside } from "./mascot.ts";
+import { type Act, type Mood, STEP_MOODS } from "@diversify/shared/mascot";
+import { beside, MASCOT, mascot, roomBeside } from "./mascot.ts";
 import { bar, box, cut, pad, shimmer, SPIN, width, wrap, type Theme } from "./text.ts";
 import { done, type Widget } from "./widgets.ts";
 
@@ -108,7 +109,7 @@ export function moodOf(s: Pick<Scene, "going" | "away" | "over" | "since">): Moo
   if (s.over) return s.over.state === "done" ? ((s.over.total ?? 0) > 1 ? "happy" : "glad") : s.over.state === "partial" ? "partial" : "sad";
   const busy = s.going.filter((i) => i.state === "going");
   if (busy.length === 0) return s.going.length > 0 ? "wait" : "rest";
-  const steps: Partial<Record<LiveLeg["status"], Mood>> = { pending: "look", quoted: "check", simulated: "sign", signed: "send", submitted: "confirm" };
+  const steps: Partial<Record<LiveLeg["status"], Mood>> = STEP_MOODS;
   const [leg] = busy
     .flatMap((i) => i.legs)
     .filter((l) => steps[l.status])

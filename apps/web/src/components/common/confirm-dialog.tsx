@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { Mascot } from "./mascot";
+import type { Figure } from "./mascot-play";
 
 const LOOK = {
   default: { icon: CircleCheckIcon, color: "text-primary", button: "" },
@@ -35,6 +37,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: ConfirmVariant;
   icon?: LucideIcon;
+  /** The mascot beside the title, moving while it asks. Never for a question about money or what may be spent (docs/design/mascot.md). */
+  figure?: Figure | undefined;
   pending?: boolean;
   /** Extra confirmation requirements (checkbox, typed phrase) disable the button until met. */
   disabled?: boolean;
@@ -54,6 +58,7 @@ export function ConfirmDialog({
   cancelLabel,
   variant = "default",
   icon: Icon = LOOK[variant].icon,
+  figure,
   pending,
   disabled,
   onConfirm,
@@ -100,7 +105,8 @@ export function ConfirmDialog({
           opener.current.focus();
         }}
       >
-        <AlertDialogHeader>
+        <AlertDialogHeader className={figure && "flex items-center gap-2"}>
+          {figure && <Mascot mood={figure} live className="-my-2.5 -ml-2 size-14" />}
           <AlertDialogTitle>
             <Icon aria-hidden="true" className={cn("mt-0.5 size-[20px] shrink-0", LOOK[variant].color)} />
             <span className="min-w-0 wrap-anywhere">{title}</span>

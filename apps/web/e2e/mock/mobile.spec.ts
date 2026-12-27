@@ -1,4 +1,4 @@
-import { chooseStrategySection, expectCurrentPage, goTo, mainNav, type PageName } from "../support/app.ts";
+import { chooseStrategySection, expectCurrentPage, goTo, mainNav, stillness, type PageName } from "../support/app.ts";
 import { basketRow, pickerOption, tokenPicker } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { SETTINGS_PAGES } from "../../src/features/settings/settings-map.ts";
@@ -58,7 +58,12 @@ test("phone: a token's liquidity opens inside a 360 px screen, from the finder's
 
   await page.getByRole("button", { name: t("baskets.finder.trigger") }).click();
   const finder = page.getByRole("dialog", { name: t("baskets.finder.title") });
-  await finder.getByRole("radio", { name: t("baskets.finder.kinds.commodity") }).click();
+  await finder.getByRole("button", { name: new RegExp(`^${t("baskets.finder.kind")}`) }).click();
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: t("baskets.finder.kinds.commodity") })
+    .click();
+  await page.keyboard.press("Escape");
   await finder.getByRole("button", { name: /^XAUt/ }).click();
   await finder.getByRole("button", { name: label("Deep · up to $10K+"), exact: true }).tap();
   await insideScreen(label("Deep · up to $10K+"));
@@ -307,6 +312,8 @@ test("phone: the transfers list, a stopped transfer's details and its settle dia
   expect(await overflow(), "the transfers list scrolls sideways").toBeLessThanOrEqual(0);
 
   await stuck.locator("> div > button").click();
+  await expect(stuck.getByRole("region")).toBeVisible();
+  await stillness(stuck);
   await stuck.getByRole("button", { name: t("activity.transfers.resolve.action") }).click();
   const dialog = page.getByRole("dialog", { name: t("activity.transfers.resolve.title") });
   await dialog.getByRole("radio", { name: t("activity.transfers.resolve.arrived", { chain: "Solana" }) }).click();

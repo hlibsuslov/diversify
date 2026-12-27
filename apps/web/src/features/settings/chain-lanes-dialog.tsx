@@ -3,7 +3,8 @@ import { StableCoin, type ChainKey, type LanePreview, type LaneScenario } from "
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { FigureHeader } from "@/components/common/secret-header";
+import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
@@ -54,10 +55,9 @@ export function ChainLanesDialog() {
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t("settings.crossChain.lanes.title")}</DialogTitle>
-          <DialogDescription>{t("settings.crossChain.lanes.desc")}</DialogDescription>
-        </DialogHeader>
+        <FigureHeader mood="check" live={preview.isPending || "once"} small title={t("settings.crossChain.lanes.title")}>
+          {t("settings.crossChain.lanes.desc")}
+        </FigureHeader>
         <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
           <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="mb-2 text-sm font-medium">{t("settings.crossChain.lanes.weights")}</legend>

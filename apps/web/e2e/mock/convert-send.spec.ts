@@ -64,11 +64,44 @@ test("convert and send: balances are chosen one by one, reviewed with their cost
 
   await test.step("confirming follows each input until it is done", async () => {
     await dialog.getByRole("button", { name: t("convert.confirm") }).click();
-    await expect(dialog.getByText(t("convert.status.done"))).toBeVisible();
+    await expect(dialog.getByText(t("convert.progress", { done: 0, total: 1 }))).toBeVisible();
+    await expect(dialog.getByRole("listitem").getByText(t("convert.status.done"))).toBeVisible();
+    await expect(dialog.getByText(t("convert.progress", { done: 1, total: 1 }))).toBeVisible();
     await expect(dialog).toContainText(t("wallets.withdraw.noFundsMoved"));
     await dialog.getByRole("button", { name: t("common.done") }).click();
     await expect(dialog).toBeHidden();
   });
+});
+
+test("convert and send: a failure is told by the window while it is open, by a pop-up after", async ({ page }) => {
+  const dialog = await openConvert(page);
+  await tick(dialog, "USDC").click();
+  await pickTarget(page, dialog, "UNI");
+  await recipient(dialog, /^Cold storage \(Ledger\)/).click();
+  await dialog.getByRole("button", { name: t("convert.preview") }).click();
+  await dialog.getByRole("button", { name: t("convert.confirm") }).click();
+  await expect(dialog.getByRole("list").getByText(t("convert.status.done"))).toBeVisible();
+
+  /** The server says that the conversion's swap failed, for the `attempts`-th time. */
+  const fail = (attempts: number) =>
+    page.evaluate(async (attempts) => {
+      const { items } = (await (await fetch("/api/executions?limit=500")).json()) as { items: { kind: string; groupId?: string | null }[] };
+      const swap = items.find((e) => e.kind === "manual_buy" && e.groupId);
+      const execution = { ...swap, attempts, status: "failed", dvfCode: "DVF-BUY-001" };
+      (window as unknown as { __mockEmit: (event: object) => void }).__mockEmit({ type: "execution", execution });
+    }, attempts);
+  const mark = page.locator("header [data-mascot]");
+  const failed = page.locator("[data-sonner-toast]").filter({ has: page.locator('[data-mascot="sad"]') });
+  await fail(8);
+  await page.waitForTimeout(1_000);
+  await expect(failed).toHaveCount(0);
+  await expect(mark).not.toHaveAttribute("data-mascot", "sad");
+
+  await dialog.getByRole("button", { name: t("common.done") }).click();
+  await expect(dialog).toBeHidden();
+  await fail(9);
+  await expect(failed).toBeVisible();
+  await expect(mark).toHaveAttribute("data-mascot", "sad");
 });
 
 test("convert and send: an input that fails its checks blocks the plan until the owner leaves it out", async ({ page }) => {
@@ -92,7 +125,7 @@ test("convert and send: an input that fails its checks blocks the plan until the
   await expect(legs).toContainText("LINK");
   await expect(legs.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: t("convert.confirm") }).click();
-  await expect(dialog.getByText(t("convert.status.done"))).toBeVisible();
+  await expect(dialog.getByRole("listitem").getByText(t("convert.status.done"))).toBeVisible();
 });
 
 test("convert and send: a new address needs the master password and a name, and is flagged in the review", async ({ page }) => {
@@ -110,7 +143,7 @@ test("convert and send: a new address needs the master password and a name, and 
   await preview.click();
   await expect(dialog).toContainText(t("convert.newAddress"));
   await dialog.getByRole("button", { name: t("convert.confirm") }).click();
-  await expect(dialog.getByText(t("convert.status.done"))).toBeVisible();
+  await expect(dialog.getByRole("listitem").getByText(t("convert.status.done"))).toBeVisible();
 });
 
 test("closing a strategy can turn its pot into one asset and send it on", async ({ page }) => {

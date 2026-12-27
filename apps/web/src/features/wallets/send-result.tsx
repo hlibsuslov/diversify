@@ -1,11 +1,13 @@
 import { Link } from "react-router";
-import { ArrowUpRightIcon, LoaderCircleIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { CHAINS, explorerUrl, formatUnits, type Execution, type Wallet } from "@diversify/shared";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { FinancialStatus, type FinancialState } from "@/components/common/financial-status";
+import { Mascot } from "@/components/common/mascot";
 import { TokenIcon } from "@/components/common/token-icon";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
+import { toned } from "@/features/live/toast-mood";
 import { useExecutionAction } from "@/hooks/use-activity";
 import { useTrackedWithdrawals } from "@/hooks/use-wallets";
 import { formatFeeUsd, shortMiddle } from "@/lib/format";
@@ -13,7 +15,7 @@ import { useT, type MessageKey } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { Notice } from "@/components/common/notice";
 import type { Destination } from "./send-recipient";
-import { canRetry, feeText, transferOutcome, transferPhase, type Planned, type TransferOutcome, type TransferPhase } from "./send-model";
+import { canRetry, feeText, sendMood, transferOutcome, transferPhase, type Planned, type TransferOutcome, type TransferPhase } from "./send-model";
 
 export interface Sent extends Planned {
   queued: Execution;
@@ -94,6 +96,10 @@ export function SendResult({
         : outcome === "failed" || outcome === "not_sent"
           ? "danger"
           : "info";
+  const headline = t(outcome === "confirmed" && !live ? "wallets.transfer.outcome.simulatedTitle" : text.title, {
+    done,
+    total: Math.max(planned, sent.length),
+  });
   const fees = current.filter((e) => e.feeNative !== null);
   const feeNative = fees.length === current.length && fees.length > 0 ? fees.reduce((n, e) => n + BigInt(e.feeNative ?? "0"), 0n) : null;
   const feeUsd = current.every((e) => e.feeUsd !== null) ? current.reduce((n, e) => n + (e.feeUsd ?? 0), 0) : null;
@@ -104,12 +110,12 @@ export function SendResult({
       <div aria-live="polite">
         <Notice
           tone={tone}
-          icon={tone === "info" ? LoaderCircleIcon : undefined}
-          title={t(outcome === "confirmed" && !live ? "wallets.transfer.outcome.simulatedTitle" : text.title, { done, total: Math.max(planned, sent.length) })}
+          figure={<Mascot mood={sendMood(outcome, current)} live className="-my-1.5 -ml-1 size-12" />}
+          title={tone === "warning" || tone === "danger" ? toned(tone, headline) : headline}
           detail={outcome === "confirmed" && !live ? t("wallets.withdraw.noFundsMoved") : t(text.body)}
         />
         {single && (
-          <p className="pl-8 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere">
+          <p className="pl-14 text-2xl font-semibold tracking-tight tabular-nums wrap-anywhere">
             {formatUnits(BigInt(current[0]?.amountIn ?? single.amount), single.decimals, 6)} <span className="text-muted-foreground">{single.symbol}</span>
           </p>
         )}

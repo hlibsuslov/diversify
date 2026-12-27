@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { ActivityIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ChainKey, type BridgeOp, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, EmptyState, ErrorPage } from "@/components/common/states";
 import { PAGE as PAGE_COLUMN } from "@/components/layout/frame";
-import { PageHead, PageTitle, SubNav } from "@/components/layout/sub-nav";
+import { PageTitle, SubNav } from "@/components/layout/sub-nav";
+import { says } from "@/features/live/toast-mood";
 import { LaneProposalDialog } from "@/features/strategies/lane-proposal";
 import { useExecutionAction, type ExecutionAction } from "@/hooks/use-activity";
 import { useBridgeOps } from "@/hooks/use-bridges";
@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
 import { dayName, groupByDay, type Lookups } from "./activity-model";
 import { BatchDetails, EntryDetails } from "./activity-details";
 import { ActivityFilters, ANY, TYPES } from "./activity-filters";
+import { ActivityMascot } from "./activity-mascot";
+import type { ActivityView } from "./activity-scene";
 import { ActivityRow } from "./activity-row";
 import { BatchRow } from "./batch-row";
 import { MoveRow } from "./move-row";
@@ -40,10 +42,10 @@ const ACTION_COPY: Record<ExecutionAction, { label: MessageKey; title: MessageKe
   release: { label: "activity.release", title: "activity.releaseTitle", done: "activity.releaseDone" },
 };
 
-type View = "feed" | "transfers" | "log";
+const viewOf = (params: URLSearchParams): ActivityView => (params.get("log") === "1" ? "log" : params.get("transfers") === "1" ? "transfers" : "feed");
 
 /** The search string for one of the views, keeping the filters so going back to Operations finds them. */
-function viewHref(params: URLSearchParams, view: View): string {
+function viewHref(params: URLSearchParams, view: ActivityView): string {
   const next = new URLSearchParams(params);
   next.delete("log");
   next.delete("transfers");
@@ -51,6 +53,34 @@ function viewHref(params: URLSearchParams, view: View): string {
   if (view === "transfers") next.set("transfers", "1");
   const qs = next.toString();
   return qs ? `/activity?${qs}` : "/activity";
+}
+
+/** The switch between the three views, with the mascot at its left, in the column of the feed's icons. */
+function ActivityHead({ params, view, feed }: { params: URLSearchParams; view: ActivityView; feed: ReturnType<typeof useActivityFeed> }) {
+  const t = useT();
+  const transfers = useBridgeOps();
+  const settings = useSettings();
+  // The tab appears with the first transfer or once bridging is allowed; a link that opens it keeps it.
+  const hasTransfers = view === "transfers" || (transfers.data?.length ?? 0) > 0 || Boolean(settings.data?.crossChain.enabled);
+  const tab = (to: ActivityView, label: string) => ({ to: viewHref(params, to), label, active: view === to });
+  return (
+    <div className="flex items-center gap-3">
+      <ActivityMascot
+        view={view}
+        items={feed.isPending ? undefined : feed.items}
+        filter={["type", "chain", "strategy"].flatMap((key) => params.get(key) ?? []).join()}
+      />
+      <SubNav
+        className="max-sm:w-full"
+        label={t("activity.view")}
+        items={[
+          tab("feed", t("activity.viewFeed")),
+          ...(hasTransfers ? [tab("transfers", t("activity.viewTransfers"))] : []),
+          tab("log", t("activity.systemLog")),
+        ]}
+      />
+    </div>
+  );
 }
 
 /**
@@ -61,8 +91,9 @@ function viewHref(params: URLSearchParams, view: View): string {
 export default function ActivityPage() {
   const t = useT();
   const [params, setParams] = useSearchParams();
-  const showLog = params.get("log") === "1";
-  const showTransfers = !showLog && params.get("transfers") === "1";
+  const view = viewOf(params);
+  const showLog = view === "log";
+  const showTransfers = view === "transfers";
   const type = TYPES.find((ty) => ty.value === params.get("type"))?.value ?? "all";
   const chainParam = ChainKey.safeParse(params.get("chain"));
   const chain = chainParam.success ? chainParam.data : undefined;
@@ -78,10 +109,6 @@ export default function ActivityPage() {
   const lookups = useLookups();
   const strategies = useStrategies();
   const act = useExecutionAction();
-  const transfers = useBridgeOps();
-  const settings = useSettings();
-  // The tab appears with the first transfer or once bridging is allowed; a link that opens it keeps it.
-  const hasTransfers = showTransfers || (transfers.data?.length ?? 0) > 0 || Boolean(settings.data?.crossChain.enabled);
   const filtered = type !== "all" || Boolean(chain) || Boolean(strategyId);
   // `?open=<id>`: a link from a notification or from a related entry opens that very row.
   const wanted = params.get("open");
@@ -143,18 +170,7 @@ export default function ActivityPage() {
       <PageTitle>{t("nav.activity")}</PageTitle>
       <div className={cn(PAGE_COLUMN.feed, showLog && "gap-2 md:gap-3")}>
         <div className="flex flex-col gap-4">
-          <PageHead
-            nav={
-              <SubNav
-                label={t("activity.view")}
-                items={[
-                  { to: viewHref(params, "feed"), label: t("activity.viewFeed"), active: !showLog && !showTransfers },
-                  ...(hasTransfers ? [{ to: viewHref(params, "transfers"), label: t("activity.viewTransfers"), active: showTransfers }] : []),
-                  { to: viewHref(params, "log"), label: t("activity.systemLog"), active: showLog },
-                ]}
-              />
-            }
-          />
+          <ActivityHead params={params} view={view} feed={feed} />
           {showTransfers && <TransferFilters strategyId={strategyId} onStrategyChange={(id) => setParam("strategy", id)} />}
           {!showLog && !showTransfers && (
             <ActivityFilters
@@ -181,20 +197,9 @@ export default function ActivityPage() {
         ) : feed.isPending ? (
           <FeedSkeleton />
         ) : feed.error ? (
-          <ErrorState error={feed.error} onRetry={feed.refetch} />
+          <ErrorPage error={feed.error} onRetry={feed.refetch} />
         ) : feed.items.length === 0 ? (
-          <EmptyState
-            icon={ActivityIcon}
-            title={filtered ? t("activity.nothingMatches") : t("activity.noActivity")}
-            description={filtered ? t("activity.tryOther") : t("activity.noActivityDesc")}
-            action={
-              filtered ? (
-                <Button variant="outline" onClick={clearFilters}>
-                  {t("tokens.page.clearFilters")}
-                </Button>
-              ) : undefined
-            }
-          />
+          <NothingHere onClear={filtered ? clearFilters : undefined} />
         ) : (
           <div className="flex flex-col gap-6" aria-busy={feed.isFetching}>
             <Feed
@@ -233,7 +238,7 @@ export default function ActivityPage() {
           onConfirm={async () => {
             if (!pending) return;
             await act.mutateAsync({ id: pending.ex.id, action: pending.action });
-            toast.success(t(ACTION_COPY[pending.action].done));
+            toast.success(t(ACTION_COPY[pending.action].done), pending.action === "cancel" ? undefined : says("resume"));
           }}
         />
       </div>
@@ -298,6 +303,23 @@ function Feed({
         );
       })}
     </div>
+  );
+}
+
+/** An empty feed; with `onClear`, empty because of the filters. */
+function NothingHere({ onClear }: { onClear: (() => void) | undefined }) {
+  const t = useT();
+  if (!onClear) return <EmptyPage title={t("activity.noActivity")} description={t("activity.noActivityDesc")} />;
+  return (
+    <EmptyState
+      title={t("activity.nothingMatches")}
+      description={t("activity.tryOther")}
+      action={
+        <Button variant="outline" onClick={onClear}>
+          {t("tokens.page.clearFilters")}
+        </Button>
+      }
+    />
   );
 }
 

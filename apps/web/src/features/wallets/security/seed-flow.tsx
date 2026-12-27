@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CheckCircle2Icon, EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Mascot } from "@/components/common/mascot";
+import { SecretHeader } from "@/components/common/secret-header";
+import { DialogFooter } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -46,14 +48,13 @@ interface SeedFlowProps {
   onLater?: () => void;
 }
 
-/** Title and one line of context: a dialog header in a dialog, a plain heading on the page. */
-function Heading({ inline, title, children }: { inline: boolean; title: string; children: ReactNode }) {
+/** Title and one line of context: a dialog header in a dialog, a plain heading on the page. `secret`: there is something not to look at. */
+function Heading({ inline, secret, error, title, children }: { inline: boolean; secret: boolean; error: Error | null; title: string; children: ReactNode }) {
   if (!inline) {
     return (
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{children}</DialogDescription>
-      </DialogHeader>
+      <SecretHeader typed={secret} error={error} small title={title}>
+        {children}
+      </SecretHeader>
     );
   }
   return (
@@ -114,7 +115,7 @@ export function SeedFlow({ mode, phrase, onClose, inline = false, onBackedUp, on
   const pending = create.isPending || revealSeed.isPending;
   return (
     <>
-      <Heading inline={inline} title={t(TITLES[mode])}>
+      <Heading inline={inline} secret={words.length + password.length + typed.length > 0} error={revealSeed.error} title={t(TITLES[mode])}>
         {step === "start" && mode === "create" && t("wallets.security.seed.introCreate")}
         {step === "start" && mode === "import" && t("wallets.security.seed.introImport")}
         {step === "start" && (mode === "backup" || mode === "reveal") && t("wallets.security.seed.introBackup")}
@@ -214,7 +215,7 @@ export function SeedFlow({ mode, phrase, onClose, inline = false, onBackedUp, on
 
       {step === "done" && (
         <div className="flex flex-col gap-4">
-          <Alert variant="success" icon={<CheckCircle2Icon />}>
+          <Alert variant="success" figure={<Mascot mood="glad" live className="-my-2 -ml-2 size-18" />}>
             <AlertTitle>{t("wallets.security.seed.backedUp")}</AlertTitle>
             <AlertDescription>{t("wallets.security.seed.backedUpDesc")}</AlertDescription>
           </Alert>

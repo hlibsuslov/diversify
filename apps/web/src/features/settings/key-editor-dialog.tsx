@@ -5,10 +5,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
 import { useT } from "@/lib/i18n";
-import { CheckLine, type CheckResult } from "./connection-test";
+import { CheckLine, type CheckResult, testMood } from "./connection-test";
 import { MAX_KEY, parseDraft, saveBody, type DraftError } from "./connections-model";
 import type { ProviderText } from "./connections-text";
 import { HelpLink } from "@/features/help/help-link";
@@ -115,6 +116,7 @@ export function KeyEditorDialog({
       open={open}
       onOpenChange={(o) => (o ? onOpenChange(true) : close())}
       size="md"
+      figure={<Mascot mood={testMood(testing, result, typed)} live className="size-15" />}
       title={title}
       description={text.purpose}
       footer={

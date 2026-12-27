@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { PlusIcon, RepeatIcon, TriangleAlertIcon } from "lucide-react";
+import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { Strategy, Wallet } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { PrimaryAction } from "@/components/common/primary-action";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, ErrorPage } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useHistoryNames } from "@/hooks/use-lookups";
 import { useSettings } from "@/hooks/use-settings";
@@ -21,6 +21,7 @@ import { copyName } from "@/lib/copy-name";
 import { formatPct, formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { saysStarted, says } from "@/features/live/toast-mood";
 import { WithdrawDialog } from "@/features/wallets/withdraw-dialog";
 import { ArchivedStrategies } from "./archived-strategies";
 import { DeleteStrategyDialog } from "./delete-strategy-dialog";
@@ -111,7 +112,10 @@ export default function StrategyListPage() {
   const toggleStrategy = (strategy: Strategy, enabled: boolean) =>
     toggle.mutate(
       { id: strategy.id, enabled },
-      { onSuccess: () => toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name })) },
+      {
+        onSuccess: () =>
+          toast.success(t(enabled ? "strategies.list.started" : "strategies.list.pausedToast", { name: strategy.name }), enabled ? says("resume") : undefined),
+      },
     );
   const walletLabel = (id: string) => wallets.data?.find((w) => w.id === id)?.label ?? t("strategies.list.unknownWallet");
   /** A closed strategy's address may be another's now. */
@@ -162,7 +166,7 @@ export default function StrategyListPage() {
           ))}
         </div>
       ) : error ? (
-        <ErrorState
+        <ErrorPage
           error={error}
           onRetry={() => {
             void strategies.refetch();
@@ -171,8 +175,7 @@ export default function StrategyListPage() {
           }}
         />
       ) : noWallets ? (
-        <EmptyState
-          icon={RepeatIcon}
+        <EmptyPage
           title={t("strategies.list.addWalletFirst")}
           description={t("strategies.list.needsWallet")}
           action={
@@ -182,8 +185,7 @@ export default function StrategyListPage() {
           }
         />
       ) : list.length === 0 ? (
-        <EmptyState
-          icon={RepeatIcon}
+        <EmptyPage
           title={t("home.brief.none")}
           description={t("strategies.list.emptyDesc")}
           action={
@@ -239,7 +241,7 @@ export default function StrategyListPage() {
         onConfirm={async () => {
           if (!spending) return;
           await runNow.mutateAsync(spending.id);
-          toast.success(t("strategies.list.batchStarted"), { description: t("strategies.list.followInActivity") });
+          saysStarted(spending.id, t("strategies.list.batchStarted"));
         }}
       />
     </div>

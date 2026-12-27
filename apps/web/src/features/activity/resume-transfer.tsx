@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import type { BridgeOp } from "@diversify/shared";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import { says } from "@/features/live/toast-mood";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useResumeTransfer } from "@/hooks/use-bridges";
 import { useT } from "@/lib/i18n";
@@ -55,7 +56,7 @@ function ResumeTransfer({ op }: { op: BridgeOp }) {
         confirmLabel={t("activity.transfers.resume.action")}
         onConfirm={async () => {
           await resume.mutateAsync(op);
-          toast.success(t("activity.transfers.resume.done"));
+          toast.success(t("activity.transfers.resume.done"), says("resume"));
         }}
       />
     </>

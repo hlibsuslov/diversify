@@ -48,7 +48,7 @@ export function useConvertExecute() {
 /** How an operation is going, per input, until every one has settled. */
 export function useConvertStatus(groupId: string | null) {
   return useQuery({
-    queryKey: ["convert", "group", groupId],
+    queryKey: qk.convertGroup(groupId),
     queryFn: () => api.get<ConvertResult>(`/convert/${encodeURIComponent(groupId ?? "")}`),
     enabled: groupId !== null,
     refetchInterval: (query) => {

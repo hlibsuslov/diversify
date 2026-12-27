@@ -7,7 +7,6 @@ import { cn } from "cn";
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 
 /**
- * The look of a segmented control, apart from its behaviour, so a menu can wear it on its own radio items (account menu).
  * The track scrolls sideways when its segments do not fit; the keyboard's place is a tint (a thin underline on the chosen one), not a frame.
  */
 const segmentedTrack = cva(
@@ -22,7 +21,7 @@ const segmentedTrack = cva(
 const segment = cva(
   [
     "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none select-none",
-    "hover:text-foreground aria-checked:text-foreground decoration-foreground/50 underline-offset-4 focus-visible:text-foreground aria-checked:focus-visible:underline not-aria-checked:focus-visible:bg-foreground/8",
+    "hover:text-foreground aria-checked:text-foreground aria-[current=page]:text-foreground decoration-foreground/50 underline-offset-4 focus-visible:text-foreground aria-checked:focus-visible:underline not-aria-checked:focus-visible:bg-foreground/8",
     "disabled:pointer-events-none disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50",
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   ],
@@ -44,7 +43,7 @@ const segment = cva(
 type SegmentLook = VariantProps<typeof segment>;
 
 /**
- * The tile behind the chosen segment. It measures the checked item of its parent and glides there when the choice changes;
+ * The tile behind the chosen segment. It measures the checked item, or the current link, of its parent and glides there when the choice changes;
  * a resize, a new label or the first paint moves it at once. Put it first in the track.
  */
 function SegmentedIndicator() {
@@ -55,7 +54,7 @@ function SegmentedIndicator() {
     const tile = ref.current;
     const track = tile?.parentElement;
     if (!tile || !track) return;
-    const item = track.querySelector<HTMLElement>(':scope > [aria-checked="true"]');
+    const item = track.querySelector<HTMLElement>(':scope > :is([aria-checked="true"], [aria-current="page"])');
     // Hidden (a closed panel) or nothing chosen: no tile, and the next one appears in place instead of flying in.
     if (!item || item.offsetWidth === 0) {
       tile.style.opacity = "0";
@@ -139,4 +138,4 @@ function SegmentedControlItem({ className, ...props }: React.ComponentProps<type
   return <ToggleGroupPrimitive.Item data-slot="segmented-control-item" className={cn(segment(useContext(LookContext)), className)} {...props} />;
 }
 
-export { SegmentedControl, SegmentedControlItem, SegmentedIndicator, segment, segmentedTrack };
+export { segment, SegmentedControl, SegmentedControlItem, SegmentedIndicator, segmentedTrack };

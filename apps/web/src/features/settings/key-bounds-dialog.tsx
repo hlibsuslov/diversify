@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { widensBounds, withBounds } from "@diversify/shared";
 import { toast } from "sonner";
+import { QUIET_FOOTER } from "@/components/common/window-form";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { useSetKeyBounds } from "@/hooks/use-api-keys";
 import { useT } from "@/lib/i18n";
 import type { ApiKey } from "@/lib/types";
-import { QUIET_FOOTER } from "./bounds-block";
 import { KeyBoundsFields } from "./key-bounds-fields";
 import { type BoundsErrors, changeOf, draftOf, missingFor } from "./key-bounds-model";
 
@@ -72,6 +72,7 @@ function BoundsForm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }
         </DialogFooter>
       </form>
       <MasterPasswordDialog
+        aboutMoney
         open={confirming}
         title={t("settings.keys.widenTitle", { name: apiKey.name })}
         description={t("settings.keys.widenDesc")}

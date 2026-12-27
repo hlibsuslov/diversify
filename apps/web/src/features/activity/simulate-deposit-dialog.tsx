@@ -4,12 +4,15 @@ import { toast } from "sonner";
 import { NATIVE, parseUnits } from "@diversify/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { FigureHeader } from "@/components/common/secret-header";
+import { writingMood } from "@/components/common/window-form";
+import { Dialog, DialogContent, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { TokenPicker } from "@/components/common/token-picker";
+import { says } from "@/features/live/toast-mood";
 import { useSettings } from "@/hooks/use-settings";
 import { useSimulateDeposit } from "@/hooks/use-activity";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -61,7 +64,7 @@ export function SimulateDepositDialog() {
     }
     try {
       await simulate.mutateAsync({ walletId: wallet.id, asset, amount: base.toString() });
-      toast.success(t("activity.sim.created"), { description: t("activity.sim.createdDesc") });
+      toast.success(t("activity.sim.created"), { description: t("activity.sim.createdDesc"), ...says("resume") });
       setOpen(false);
       setAmount("");
     } catch (err) {
@@ -81,10 +84,9 @@ export function SimulateDepositDialog() {
         <Button variant="outline">{t("activity.sim.trigger")}</Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("activity.sim.title")}</DialogTitle>
-          <DialogDescription>{t("activity.sim.desc")}</DialogDescription>
-        </DialogHeader>
+        <FigureHeader mood={writingMood(amount)} title={t("activity.sim.title")}>
+          {t("activity.sim.desc")}
+        </FigureHeader>
         <Alert variant={settings.data?.tradingMode === "live" ? "danger" : "info"}>
           <AlertTitle className="text-sm font-semibold">{t("activity.sim.alertTitle")}</AlertTitle>
           <AlertDescription>{settings.data?.tradingMode === "live" ? t("activity.sim.alertLive") : t("activity.sim.alertPaper")}</AlertDescription>

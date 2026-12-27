@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { PlusIcon, ShoppingBasketIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ChainKey, type Basket } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { play } from "@/components/common/mascot-stage";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionAction } from "@/features/strategies/strategies-section";
 import { PrimaryAction } from "@/components/common/primary-action";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, EmptyState, ErrorPage } from "@/components/common/states";
 import { useBaskets, useDeleteBasket } from "@/hooks/use-baskets";
 import { useErasesHistory } from "@/hooks/use-settings";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -77,6 +78,10 @@ export default function BasketsPage() {
   );
 
   const total = baskets.data?.length ?? 0;
+  const showChain = (next: ChainKey | undefined) => {
+    setChain(next);
+    play("look");
+  };
   const duplicate = (of: Basket) => {
     const taken = (baskets.data ?? []).map((x) => x.name);
     setTarget({ copy: { of, name: copyName(of.name, taken, (n) => ` ${n === 1 ? t("common.copySuffix") : t("common.copySuffixN", { n })}`, 60) } });
@@ -93,7 +98,7 @@ export default function BasketsPage() {
       )}
       <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0">
         {total > 0 && (
-          <Select value={chain ?? ANY} onValueChange={(v) => setChain(v === ANY ? undefined : (v as ChainKey))}>
+          <Select value={chain ?? ANY} onValueChange={(v) => showChain(v === ANY ? undefined : (v as ChainKey))}>
             <SelectTrigger size="lg" className="sm:w-48" aria-label={t("baskets.page.chain")}>
               <SelectValue />
             </SelectTrigger>
@@ -123,10 +128,9 @@ export default function BasketsPage() {
           ))}
         </div>
       ) : baskets.isError ? (
-        <ErrorState error={baskets.error} onRetry={() => void baskets.refetch()} />
+        <ErrorPage error={baskets.error} onRetry={() => void baskets.refetch()} />
       ) : total === 0 ? (
-        <EmptyState
-          icon={ShoppingBasketIcon}
+        <EmptyPage
           title={t("baskets.page.emptyTitle")}
           description={t("baskets.page.emptyDesc")}
           action={
@@ -138,11 +142,10 @@ export default function BasketsPage() {
         />
       ) : shown.length === 0 ? (
         <EmptyState
-          icon={ShoppingBasketIcon}
           title={t("baskets.page.noneOnChain")}
           description={t("baskets.page.noneOnChainDesc")}
           action={
-            <Button variant="outline" onClick={() => setChain(undefined)}>
+            <Button variant="outline" onClick={() => showChain(undefined)}>
               {t("baskets.page.showAll")}
             </Button>
           }
@@ -161,6 +164,7 @@ export default function BasketsPage() {
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
+        figure="guest"
         title={t("baskets.page.deleteTitle", { name: deleting?.name ?? "" })}
         description={
           users.length > 0

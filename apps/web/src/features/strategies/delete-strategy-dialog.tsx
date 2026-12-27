@@ -12,6 +12,9 @@ import { ChoiceCards } from "./strategy-ui";
 
 type FundsChoice = "sweep" | "keep";
 
+/** The mascot asks about a draft, which never had money. Closing any other strategy is about its money: no mascot there. */
+const askedBy = (strategy: Strategy | null) => (strategy?.lifecycle === "draft" ? "guest" : undefined);
+
 interface Props {
   strategy: Strategy | null;
   /**
@@ -73,6 +76,7 @@ export function DeleteStrategyDialog({ strategy, wallet, onClose, onSweep }: Pro
     <ConfirmDialog
       open={strategy !== null}
       onOpenChange={(o) => !o && onClose()}
+      figure={askedBy(strategy)}
       title={t(draft ? "strategies.list.deleteTitle" : "strategies.close.title", { name: strategy?.name ?? "" })}
       description={t(draft ? "strategies.list.deleteDraftDesc" : "strategies.close.desc")}
       confirmLabel={t(draft ? "strategies.list.deleteConfirm" : "strategies.close.confirm")}

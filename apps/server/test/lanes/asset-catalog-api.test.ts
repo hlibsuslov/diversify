@@ -156,9 +156,115 @@ describe("GET /api/assets/catalog", () => {
     expect(turns).toBeGreaterThanOrEqual(20);
   });
 
+  it("finds by ticker first, then by name, alias or the words of another language, in one kind or in all", async () => {
+    seed("bsc", addr(1), "GOOGLon", "GOOGL");
+    seed("bsc", addr(2), "GSon", "GS");
+    seed("bsc", addr(3), "SLVon", "SLV");
+    seed("bsc", addr(4), "TQQQon", "TQQQ");
+    seed("bsc", XAUM, "XAUm");
+    const found = async (query: string) => (await catalog(query)).rows.map((r) => r.ticker);
+    expect(await found("q=gs")).toEqual(["GS"]);
+    expect(await found("q=google")).toEqual(["GOOGL"]);
+    expect(await found("q=silver")).toEqual(["SLV"]);
+    expect(await found("q=%D0%B7%D0%BE%D0%BB%D0%BE%D1%82%D0%BE&underlyings=gold")).toEqual(["XAUm"]);
+    expect(await found("kind=stock&q=silver")).toEqual([]);
+    // Every kind: a metal's fund once, a leveraged fund only when asked for by name.
+    expect((await found("")).sort()).toEqual(["GOOGL", "GS", "SLV", "XAUm"]);
+    expect(await found("q=tqqq")).toEqual(["TQQQ"]);
+    // A pasted address is the token itself.
+    expect(await found(`q=${addr(2).toUpperCase().replace("0X", "0x")}`)).toEqual(["GS"]);
+    expect(await catalog("q=gs")).toMatchObject({ kind: null, themes: [], total: 1 });
+  });
+
+  it("keeps to networks and issuers: each asset's best is then the best of them, and the choices stay those of the whole list", async () => {
+    seed("bsc", addr(1), "SPYon", "SPY");
+    seed("bsc", addr(2), "SPYx", "SPY", { provider: "xstocks" });
+    seed("ethereum", addr(3), "SPYx", "SPY", { provider: "xstocks" });
+    seed("bsc", addr(4), "TLTon", "TLT");
+    measure("bsc", addr(1), 0.6);
+    measure("bsc", addr(2), 0.2);
+    const whole = await catalog("kind=etf");
+    expect(whole.rows.find((r) => r.ticker === "SPY")).toMatchObject({ options: 3, best: { issuer: "xstocks" } });
+    expect(whole.chains).toEqual([
+      { chain: "bsc", count: 2 },
+      { chain: "ethereum", count: 1 },
+    ]);
+    const ondo = await catalog("kind=etf&issuers=ondo&chains=bsc,solana");
+    expect(ondo.rows.find((r) => r.ticker === "SPY")).toMatchObject({ options: 1, best: { chain: "bsc", issuer: "ondo" } });
+    expect([ondo.total, ondo.issuers]).toEqual([2, whole.issuers]);
+    expect((await catalog("kind=etf&chains=ethereum")).rows).toMatchObject([{ ticker: "SPY", options: 1, candidate: { chain: "ethereum" } }]);
+  });
+
+  it("sorts and cuts by cost over the whole list, not the page; an unknown cost is last and within no limit", async () => {
+    for (let i = 1; i <= 6; i++) seed("bsc", addr(i), `T${i}on`, `T${i}`);
+    for (const [i, cost] of [0.5, 0.2, 0.9, 0.1, 0.3].entries()) measure("bsc", addr(i + 1), cost);
+    const tickers = async (query: string) => (await catalog(`kind=stock&${query}`)).rows.map((r) => r.ticker);
+    expect(await tickers("sort=cost&limit=2")).toEqual(["T4", "T2"]);
+    expect(await tickers("sort=cost&limit=2&offset=2")).toEqual(["T5", "T1"]);
+    expect(await tickers("sort=cost&desc=true")).toEqual(["T3", "T1", "T5", "T2", "T4", "T6"]);
+    expect(await tickers("sort=name&desc=1&limit=2")).toEqual(["T6", "T5"]);
+    expect(await catalog("kind=stock&buyable=true&limit=2")).toMatchObject({ total: 5 });
+    const costs = (await catalog("kind=stock&sort=cost")).rows.map((r) => r.candidate?.costPct ?? null);
+    expect((await catalog(`kind=stock&maxCostPct=${costs[2]}`)).total).toBe(3);
+    // Reading the whole list asks for no measurement either.
+    expect(app.liquidity.pending()).toBe(0);
+  });
+
+  it("ranks an asset once for one buy: every order, filter and search about costs shares it, asked for at once too", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    for (let i = 1; i <= 4; i++) {
+      seed("bsc", addr(i), `T${i}on`, `T${i}`);
+      measure("bsc", addr(i), i / 10);
+    }
+    const read = vi.spyOn(app.store, "getKv");
+    const ranked = async (...queries: string[]) => {
+      read.mockClear();
+      await Promise.all(queries.map((q) => catalog(`kind=stock&${q}`)));
+      return read.mock.calls.filter(([key]) => key.startsWith("tradability:bsc:")).length;
+    };
+    const once = await ranked("limit=1");
+    expect(await ranked("sort=cost&limit=1", "sort=cost&desc=1&limit=1", "buyable=1&limit=1", "maxCostPct=1&limit=1", "q=t2&sort=cost")).toBe(3 * once);
+    // Half a minute later only what is shown is ranked again; the order may be two minutes old.
+    vi.setSystemTime(Date.now() + 31_000);
+    expect(await ranked("sort=cost&limit=1")).toBe(once);
+    vi.setSystemTime(Date.now() + 121_000);
+    expect(await ranked("sort=cost&limit=1")).toBe(4 * once);
+    vi.useRealTimers();
+  });
+
+  it("a row shown is at most half a minute old, however old the order it stands in", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    seed("bsc", addr(1), "NVDAon", "NVDA");
+    measure("bsc", addr(1), 0.1);
+    expect((await catalog("kind=stock&sort=cost")).rows[0]?.best).not.toBeNull();
+    seed("bsc", addr(1), "NVDAon", "NVDA", { halted: true });
+    vi.setSystemTime(Date.now() + 31_000);
+    expect((await catalog("kind=stock&sort=cost")).rows[0]).toMatchObject({ best: null, why: { code: "halted" } });
+    vi.useRealTimers();
+  });
+
+  it("reads the queue of measurements once for a page, not for every token on it", async () => {
+    for (let i = 0; i < 20; i++) seed("bsc", addr(100 + i), `T${i}on`, `T${i}`);
+    const alone = [vi.spyOn(app.liquidity, "position"), vi.spyOn(app.liquidity, "waitOf")];
+    const glance = vi.spyOn(app.liquidity, "glance");
+    const prepare = vi.spyOn(app.store.db, "prepare");
+    await catalog("kind=stock&limit=20");
+    expect(glance).toHaveBeenCalledTimes(1);
+    expect(alone[0]).toHaveBeenCalledTimes(20);
+    expect(prepare.mock.calls.filter(([sql]) => sql.includes("liquidity_due WHERE cooldown_until"))).toHaveLength(1);
+  });
+
+  it("a theme without a kind finds what is listed under two", async () => {
+    seed("bsc", addr(3), "SLVon", "SLV");
+    const inKind = (await catalog("kind=etf&theme=commodities")).total;
+    expect((await catalog("theme=commodities")).total).toBe(inKind);
+    expect(inKind).toBeGreaterThan(0);
+  });
+
   it("refuses a query it can't answer", async () => {
     await catalog("kind=bond", 400);
     await catalog("kind=etf&limit=500", 400);
-    await catalog("theme=gold", 400);
+    await catalog("chains=moon", 400);
+    await catalog("sort=mood", 400);
   });
 });

@@ -47,6 +47,7 @@ export function ApiKeysCard() {
       <ConfirmDialog
         open={revoking !== null}
         onOpenChange={(o) => !o && setRevoking(null)}
+        figure="guest"
         title={t("settings.keys.revokeTitle", { name: revoking?.name ?? "" })}
         description={t("settings.keys.revokeDesc")}
         confirmLabel={t("settings.keys.revokeConfirm")}

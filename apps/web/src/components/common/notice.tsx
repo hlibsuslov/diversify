@@ -4,6 +4,7 @@ import { AlertDescription, AlertTitle, InlineAlert } from "@/components/ui/alert
 export function Notice({
   tone = "info",
   icon: Icon,
+  figure,
   title,
   detail,
   actions,
@@ -11,13 +12,14 @@ export function Notice({
 }: Omit<ComponentProps<"div">, "title"> & {
   tone?: "info" | "warning" | "danger" | "success";
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
+  figure?: ReactNode;
   title: ReactNode;
   detail?: ReactNode;
   actions?: ReactNode;
   contentRole?: ComponentProps<"div">["role"];
 }) {
   return (
-    <InlineAlert variant={tone} data-slot="notice" data-tone={tone} icon={Icon && <Icon />} actions={actions} {...props}>
+    <InlineAlert variant={tone} data-slot="notice" data-tone={tone} icon={Icon && <Icon />} figure={figure} actions={actions} {...props}>
       <AlertTitle>{title}</AlertTitle>
       {detail && <AlertDescription>{detail}</AlertDescription>}
     </InlineAlert>

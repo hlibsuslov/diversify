@@ -64,14 +64,14 @@ test("integrations: three keys — each with its own access and limits, the last
     .getByRole("navigation", { name: t("settings.nav.label") })
     .getByRole("link", { name: t("settings.shell.pages.overview") })
     .click();
-  const card = page.locator("[data-settings-content]").getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.integrations")}`) });
-  // One badge per access level with its count; the menu beside it says how many keys there are.
-  for (const scope of ["scopeRead", "scopeControl", "scopeAdmin"] as const) await expect(card).toContainText(`${t(`settings.keys.${scope}`)}×1`);
+  const access = page.locator("[data-settings-content]").getByRole("region", { name: t("settings.shell.ask.access") });
+  // Each access level with its count; the menu beside it says how many keys there are.
+  for (const scope of ["scopeRead", "scopeControl", "scopeAdmin"] as const) await expect(access).toContainText(`${t(`settings.keys.${scope}`)} ×1`);
   await expect(
     page.getByRole("navigation", { name: t("settings.nav.label") }).getByRole("link", { name: t("settings.shell.pages.integrations") }),
   ).toContainText("3");
-  await expect(card).toContainText(t("settings.keys.colLastUsed"));
-  await expect(card).not.toContainText(/online|connected/i);
+  await expect(access).toContainText(t("settings.keys.colLastUsed"));
+  await expect(access).not.toContainText(/online|connected/i);
 });
 
 test("integrations: no keys — the list says so, and the next step is a key", async ({ page }) => {

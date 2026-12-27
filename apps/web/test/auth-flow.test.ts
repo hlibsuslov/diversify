@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { signInMood } from "../src/features/auth/auth-mood.ts";
 import { browserName } from "../src/features/auth/browser-name.ts";
 import { looksLikeSetupCode, setupCodeFromHash } from "../src/features/auth/setup-code.ts";
 import { isPhone, walletAppLinks } from "../src/features/auth/wallet-app-links.ts";
@@ -43,4 +44,15 @@ describe("browser name", () => {
     ["curl/8.1", null, null, false],
     [null, null, null, false],
   ])("%s", (ua, browser, system, phone) => expect(browserName(ua)).toEqual({ browser, system, phone }));
+});
+
+describe("the mascot before the app opens", () => {
+  it("waits with the owner for the wallet, and is at rest after any answer that opens nothing", () => {
+    expect(signInMood("hello", false, undefined)).toBe("hello");
+    expect(signInMood("hello", true, "generic")).toBe("wait");
+    expect(signInMood("hello", false, "pending")).toBe("wait");
+    expect(signInMood("hello", false, "rejected")).toBe("rest");
+    expect(signInMood("hello", false, "notOwner")).toBe("rest");
+    expect(signInMood("hello", false, "generic")).toBe("rest");
+  });
 });

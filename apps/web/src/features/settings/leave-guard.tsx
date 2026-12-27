@@ -95,6 +95,7 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
       <ConfirmDialog
         open={target !== null}
         onOpenChange={(open) => !open && setTarget(null)}
+        figure="shrug"
         title={t("settings.save.leaveTitle")}
         description={t("settings.save.leaveDesc")}
         confirmLabel={t("settings.save.leaveConfirm")}

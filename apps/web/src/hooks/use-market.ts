@@ -50,6 +50,7 @@ export function usePricingPolicyPreview(policy: PricingPolicy, enabled: boolean)
 export function useApplyPricingPolicy() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "nod" },
     mutationFn: (policy: PricingPolicy) => api.post<PricingPolicyApplyResult>("/strategies/pricing-policy", { policy, dryRun: false }),
     onSettled: () =>
       Promise.all([

@@ -4,38 +4,36 @@ import type { MessageKey } from "@/lib/i18n";
 
 export const KIND_LABEL = { evm: "account.evm", solana: "account.solana", local: "account.local" } as const satisfies Record<string, MessageKey>;
 
-/** What the dot on the account button says. A stop outranks the mode; settings not loaded yet are unknown, never paper. */
-export type AccountState = "stopped" | "live" | "paper" | "unknown";
+/** How things stand, in the one word that opens the account menu. Settings not loaded yet are unknown, never paper. */
+export type AccountState = "stopped" | "lost" | "live" | "paper" | "unknown";
 
-export function accountState(settings: Pick<Settings, "killSwitch" | "tradingMode"> | undefined): AccountState {
-  if (!settings) return "unknown";
-  if (settings.killSwitch) return "stopped";
-  return settings.tradingMode === "live" ? "live" : "paper";
+/** A stop outranks all; without a connection the mode is only what was last heard. */
+export function accountState(settings: Pick<Settings, "killSwitch" | "tradingMode"> | undefined, lost: boolean): AccountState {
+  if (settings?.killSwitch) return "stopped";
+  if (lost) return "lost";
+  return settings?.tradingMode ?? "unknown";
 }
 
+/** The word in the bar. */
+export const ACCOUNT_STATE_WORD: Record<AccountState, MessageKey> = {
+  stopped: "account.stoppedTag",
+  lost: "account.liveOff",
+  live: "mode.liveTag",
+  paper: "mode.paperTag",
+  unknown: "settings.nav.account",
+};
+
+/** The same said in full, for its name. */
 export const ACCOUNT_STATE_LABEL: Record<AccountState, MessageKey> = {
   stopped: "account.state.stopped",
+  lost: "account.state.lost",
   live: "account.state.live",
   paper: "account.state.paper",
   unknown: "account.state.unknown",
-};
-
-/** Dot colour per state; unknown has none, so it can't pass for a good state. */
-export const ACCOUNT_STATE_DOT: Record<AccountState, string | null> = {
-  stopped: "bg-danger",
-  live: "bg-warning",
-  paper: "bg-muted-foreground/50",
-  unknown: null,
 };
 
 export const STREAM_LABEL: Record<StreamStatus, MessageKey> = {
   open: "account.liveOn",
   connecting: "account.liveConnecting",
   closed: "account.liveOff",
-};
-
-export const STREAM_DOT: Record<StreamStatus, string> = {
-  open: "bg-success",
-  connecting: "animate-pulse bg-warning",
-  closed: "bg-danger",
 };
