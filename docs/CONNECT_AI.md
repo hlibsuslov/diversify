@@ -5,6 +5,25 @@ diversify runs on your server. The AI runs on your laptop, or on its maker's com
 **The easiest way is the guide in the panel:** *Settings › Agents & API keys › Connect your AI*. It writes every line below with your own names, shows when the
 AI asks for access and says when it is connected. По-русски: [CONNECT_AI.ru.md](CONNECT_AI.ru.md).
 
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="media/framed/connect-ask-dark.png">
+        <img alt="The guide in the panel: an AI on another computer asks for access, and its code is typed in" src="media/framed/connect-ask.png">
+      </picture>
+      <p align="center"><sub>1. It asks, you type its code</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="media/framed/connect-done-dark.png">
+        <img alt="The guide in the panel: every step done, Claude Code is connected" src="media/framed/connect-done.png">
+      </picture>
+      <p align="center"><sub>2. Connected</sub></p>
+    </td>
+  </tr>
+</table>
+
 | Where the AI runs | Go to |
 |---|---|
 | On another computer: Claude Code, Codex, Cursor, VS Code, Gemini, Claude Desktop | [A. Over SSH](#a-another-computer-over-ssh), or [B. By your https address](#b-another-computer-by-your-https-address) |
