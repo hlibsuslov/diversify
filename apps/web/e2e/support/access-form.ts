@@ -28,6 +28,13 @@ export async function expectStillWindow(dialog: Locator, locale: Locale): Promis
     seen.push(`${height}/${top}`);
   }
   expect(new Set(seen).size, `height/switch per level: ${seen.join(", ")}`).toBe(1);
-  // The four names stand in one row, none scrolled out of it.
-  expect(await group.evaluate((g) => g.scrollWidth - g.clientWidth)).toBeLessThanOrEqual(0);
+  // The four names stand in one row, none scrolled out of it. The names are measured, not the track: its gliding tile can
+  // reach past the end for a frame while it moves.
+  const rows = await group.getByRole("radio").evaluateAll((all) => all.map((r) => (r as HTMLElement).offsetTop));
+  expect(new Set(rows).size).toBe(1);
+  const past = await group
+    .getByRole("radio")
+    .last()
+    .evaluate((r: HTMLElement) => r.offsetLeft + r.offsetWidth - (r.parentElement?.clientWidth ?? 0));
+  expect(past).toBeLessThanOrEqual(0);
 }
