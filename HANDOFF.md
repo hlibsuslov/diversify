@@ -5,7 +5,7 @@
 - Based on feat/mascot at 588eace9. The saved strategy window groups balance and schedule, estimated split and delivery, token readiness, transfers and recent buys. The split marks deferred assets using the readiness response. Basket history includes catch-up details. The simplified StrategySummary no longer needs its complexity exception.
 - Deposits uses labeled switches for stablecoins, with the native coin still a separate opt-in. Defaults, draft ordering, persistence, money rules and server behavior are unchanged.
 - Verified on Chromium at 360, 1440 and 1708 px, EN and UK, light and dark. Lint, recursive typecheck, 1806 web tests, six code rules, 79 focused mock/mobile scenarios and three owner scenarios on an isolated paper simulator passed.
-- Preview at http://127.0.0.1:5211/strategies?edit=s_mix in the home-design worktree. Next step is integration into the panel branch. The separate mascot checkout on 5199 remains untouched.
+- Rebased onto main after #145, with the changelog and the two README pictures of this window. Goes to main as its own PR.
 
 ## 2026-12-27 21:16 — Dashboard and wallet details (Codex, feat/dashboard-details)
 
