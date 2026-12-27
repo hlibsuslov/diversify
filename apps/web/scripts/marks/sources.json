@@ -1,0 +1,56 @@
+{
+  "note": "Logos of tokenized shares and funds, as their issuers publish them, scaled to 96 px. They are trademarks of their owners, shown only to name the asset in the README's pictures, and are not covered by this repository's license.",
+  "fetchedAt": "2026-12-27",
+  "marks": {
+    "SPYx": {
+      "file": "SPYx.png",
+      "logo": "https://xstocks-metadata.backed.fi/logos/tokens/SPYx.png",
+      "list": "https://api.xstocks.fi/api/v1/token"
+    },
+    "NVDAx": {
+      "file": "NVDAx.png",
+      "logo": "https://xstocks-metadata.backed.fi/logos/tokens/NVDAx.png",
+      "list": "https://api.xstocks.fi/api/v1/token"
+    },
+    "QQQx": {
+      "file": "QQQx.png",
+      "logo": "https://xstocks-metadata.backed.fi/logos/tokens/QQQx.png",
+      "list": "https://api.xstocks.fi/api/v1/token"
+    },
+    "AAPLx": {
+      "file": "AAPLx.png",
+      "logo": "https://xstocks-metadata.backed.fi/logos/tokens/AAPLx.png",
+      "list": "https://api.xstocks.fi/api/v1/token"
+    },
+    "MSFTx": {
+      "file": "MSFTx.png",
+      "logo": "https://xstocks-metadata.backed.fi/logos/tokens/MSFTx.png",
+      "list": "https://api.xstocks.fi/api/v1/token"
+    },
+    "GOOGLx": {
+      "file": "GOOGLx.png",
+      "logo": "https://xstocks-metadata.backed.fi/logos/tokens/GOOGLx.png",
+      "list": "https://api.xstocks.fi/api/v1/token"
+    },
+    "TSLAon": {
+      "file": "TSLAon.png",
+      "logo": "https://cdn.ondo.finance/tokens/logos/tslaon_160x160.png",
+      "list": "https://raw.githubusercontent.com/ondoprotocol/ondo-global-markets-token-list/main/tokenlist.json"
+    },
+    "SPYon": {
+      "file": "SPYon.png",
+      "logo": "https://cdn.ondo.finance/tokens/logos/spyon_160x160.png",
+      "list": "https://raw.githubusercontent.com/ondoprotocol/ondo-global-markets-token-list/main/tokenlist.json"
+    },
+    "NVDAon": {
+      "file": "NVDAon.png",
+      "logo": "https://cdn.ondo.finance/tokens/logos/nvdaon_160x160.png",
+      "list": "https://raw.githubusercontent.com/ondoprotocol/ondo-global-markets-token-list/main/tokenlist.json"
+    },
+    "AAPLon": {
+      "file": "AAPLon.png",
+      "logo": "https://cdn.ondo.finance/tokens/logos/aaplon_160x160.png",
+      "list": "https://raw.githubusercontent.com/ondoprotocol/ondo-global-markets-token-list/main/tokenlist.json"
+    }
+  }
+}

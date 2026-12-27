@@ -5,6 +5,25 @@ diversify работает на вашем сервере. ИИ работает
 **Проще всего по инструкции в панели:** *Settings › Agents & API keys* (по-украински «Агенти та API-ключі»). Она сама подставляет ваши имена в каждую строку, показывает, когда ИИ попросил доступ,
 и сообщает, когда он подключился. English: [CONNECT_AI.md](CONNECT_AI.md).
 
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="media/framed/connect-ask-dark.png">
+        <img alt="Инструкция в панели: ИИ на другом компьютере просит доступ, его код вводят здесь" src="media/framed/connect-ask.png">
+      </picture>
+      <p align="center"><sub>1. ИИ просит доступ, вы вводите его код</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="media/framed/connect-done-dark.png">
+        <img alt="Инструкция в панели: все шаги пройдены, Claude Code подключён" src="media/framed/connect-done.png">
+      </picture>
+      <p align="center"><sub>2. Подключено</sub></p>
+    </td>
+  </tr>
+</table>
+
 | Где работает ИИ | Куда идти |
 |---|---|
 | На другом компьютере: Claude Code, Codex, Cursor, VS Code, Gemini, Claude Desktop | [A. По SSH](#a-другой-компьютер-по-ssh) или [B. По https-адресу](#b-другой-компьютер-по-https-адресу) |

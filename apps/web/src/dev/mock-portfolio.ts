@@ -20,6 +20,7 @@ import {
   utcDayOf,
 } from "@diversify/shared";
 import { NOW, T } from "./mock-data";
+import { SHOWCASE_PLANS } from "./mock-showcase";
 
 const DAY = 86_400_000;
 const HISTORY_DAYS = 130;
@@ -40,6 +41,7 @@ const PLANS: Plan[] = [
   { strategyId: "s_sol", mode: "live", from: 41, everyDays: 4, usd: 20, basketIds: ["b_sol"] },
   { strategyId: "s_lanes", mode: "live", from: 26, everyDays: 5, usd: 25, basketIds: ["b_lanes"] },
   { strategyId: "s_mix", mode: "paper", from: 33, everyDays: 1, usd: 10, basketIds: ["b_mix"] },
+  ...SHOWCASE_PLANS,
 ];
 
 /** The same walk for a token on every load: seeded by its address. */
@@ -92,7 +94,7 @@ function input(strategies: readonly Strategy[], baskets: readonly Basket[], toke
   }
   // A coin bought by hand, half of it turned back into dollars later.
   const link = find("ethereum", T.link);
-  if (mode === "live" && link && strategies.length > 0) {
+  if (mode === "live" && link && trades.length > 0) {
     const common = { strategyId: null, walletId: "w_eth2", chain: "ethereum" as const, feeUsd: 0.14 };
     const quantity = 60 / priceAgo(link, 75);
     trades.push({ ...common, at: at(75), address: link.address, quantity, usd: 60, sold: null });
