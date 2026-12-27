@@ -1,18 +1,19 @@
 import { useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { CopyButton } from "@/components/common/copy-button";
-import { ExpandableDetails } from "@/components/common/expandable-details";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { useCreateApiKey } from "@/hooks/use-api-keys";
 import { useT } from "@/lib/i18n";
 import type { ApiKeyCreated, ApiKeyScope } from "@/lib/types";
+import { BoundsBlock, QUIET_FOOTER, toInvalidField, useBoundRows } from "./bounds-block";
 import { needsConfirmation } from "./integrations-model";
 import { KeyBoundsFields } from "./key-bounds-fields";
-import { type BoundsErrors, changeOf, NO_BOUNDS_DRAFT } from "./key-bounds-model";
+import { type BoundsErrors, chosenBounds, NO_BOUNDS_DRAFT, summaryOf } from "./key-bounds-model";
 import { SCOPES } from "./scope-badge";
 import { ScopeField, ScopeRights } from "./scope-field";
 
@@ -33,6 +34,7 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [bounds, setBounds] = useState(NO_BOUNDS_DRAFT);
   const [errors, setErrors] = useState<BoundsErrors>({});
+  const rows = useBoundRows(summaryOf(bounds, scope, false));
   const scopeLabel = (s: ApiKeyScope) => t(SCOPES.find((x) => x.value === s)?.label ?? "settings.keys.scopeRead");
 
   function reset() {
@@ -43,16 +45,18 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   }
 
   async function createKey(password?: string) {
-    const key = await create.mutateAsync({ name: name.trim(), scope, bounds: changeOf(bounds).change, ...(password ? { password } : {}) });
+    const key = await create.mutateAsync({ name: name.trim(), scope, bounds: chosenBounds(bounds, scope).change, ...(password ? { password } : {}) });
     setCreated(key);
     reset();
     onOpenChange(false);
   }
 
-  function submit(e: FormEvent) {
+  function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const found = changeOf(bounds).errors;
-    setErrors(found);
+    const found = chosenBounds(bounds, scope).errors;
+    const form = e.currentTarget;
+    flushSync(() => setErrors(found));
+    if (Object.keys(found).length > 0) toInvalidField(form);
     if (!name.trim() || create.isPending || Object.keys(found).length > 0) return;
     if (needsConfirmation(scope)) setConfirming(scope);
     else void createKey().catch(() => undefined);
@@ -73,13 +77,13 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           onOpenChange(next);
         }}
       >
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t("settings.shell.newKey.title")}</DialogTitle>
             <DialogDescription>{t("settings.shell.newKey.desc")}</DialogDescription>
           </DialogHeader>
-          <form onSubmit={submit} className="flex min-w-0 flex-col gap-5" noValidate>
-            <Field>
+          <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
+            <Field className="gap-1.5">
               <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
               <Input
                 id="key-name"
@@ -93,14 +97,14 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               <FieldDescription>{t("settings.keys.nameHelp")}</FieldDescription>
             </Field>
             <ScopeField id="key-scope" scope={scope} onChange={setScope} />
-            <ExpandableDetails summary={t("settings.keys.boundsOptional")}>
-              <KeyBoundsFields id="new-key" scope={scope} value={bounds} errors={errors} onChange={(patch) => setBounds((b) => ({ ...b, ...patch }))} />
-            </ExpandableDetails>
-            <DialogFooter>
-              <Button type="button" variant="ghost" size="lg" onClick={() => onOpenChange(false)}>
+            <BoundsBlock title={t("settings.keys.boundsOptional")} rows={rows}>
+              <KeyBoundsFields id="new-key" reserve scope={scope} value={bounds} errors={errors} onChange={(patch) => setBounds((b) => ({ ...b, ...patch }))} />
+            </BoundsBlock>
+            <DialogFooter className={QUIET_FOOTER}>
+              <Button type="button" variant="ghost" size="xl" onClick={() => onOpenChange(false)}>
                 {t("common.cancel")}
               </Button>
-              <Button type="submit" size="lg" loading={create.isPending && confirming === null} disabled={!name.trim()}>
+              <Button type="submit" size="xl" loading={create.isPending && confirming === null} disabled={!name.trim()}>
                 {t("settings.keys.create")}
               </Button>
             </DialogFooter>

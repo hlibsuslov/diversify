@@ -2185,8 +2185,17 @@ export function buildEvents(): EventEntry[] {
 
 export function buildApiKeys(): ApiKey[] {
   return [
-    { id: "k_1", name: "Claude desktop (MCP)", scope: "read", createdAt: iso(14 * DAY), lastUsedAt: iso(3 * HOUR), bounds: NO_KEY_BOUNDS, remote: false },
-    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null, bounds: NO_KEY_BOUNDS, remote: false },
+    {
+      id: "k_1",
+      name: "Claude desktop (MCP)",
+      scope: "read",
+      createdAt: iso(14 * DAY),
+      lastUsedAt: iso(3 * HOUR),
+      bounds: NO_KEY_BOUNDS,
+      remote: false,
+      agentSeenAt: null,
+    },
+    { id: "k_2", name: "Ops script", scope: "control", createdAt: iso(40 * DAY), lastUsedAt: null, bounds: NO_KEY_BOUNDS, remote: false, agentSeenAt: null },
     // Made for an app on the internet: such a key has an end and limits of its own.
     {
       id: "k_3",
@@ -2196,6 +2205,7 @@ export function buildApiKeys(): ApiKey[] {
       lastUsedAt: iso(26 * HOUR),
       bounds: { strategies: null, dailyBuyUsd: 50, dailySendUsd: null, expiresAt: iso(-28 * DAY) },
       remote: true,
+      agentSeenAt: null,
     },
   ];
 }
@@ -2262,7 +2272,7 @@ export function buildSettings(): Settings {
   };
 }
 
-export function buildAnalytics(range: Analytics["range"], strategies: Strategy[], baskets: Basket[]): Analytics {
+export function buildAnalytics(range: Analytics["range"], strategies: Strategy[], baskets: Basket[], tokens: readonly Token[]): Analytics {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : 120;
   const r = rng(days);
   const daily = Array.from({ length: days }, (_, i) => {
@@ -2292,14 +2302,14 @@ export function buildAnalytics(range: Analytics["range"], strategies: Strategy[]
       ][i] ?? [];
     const holdings = (basket?.items ?? []).map((it, k) => {
       const actual = Math.max(100, it.weightBps + (drift[k] ?? 0) * 100);
-      const meta = CURATED.find((c) => c.address.toLowerCase() === it.token.toLowerCase());
+      const meta = tokens.find((c) => c.address.toLowerCase() === it.token.toLowerCase());
       const decimals = meta?.decimals ?? 18;
       const investedUsd = Math.round(((inv * actual) / 10_000) * 100) / 100;
       return {
         token: it.token,
         symbol: meta?.symbol ?? null,
         decimals,
-        acquired: (BigInt(Math.round((investedUsd / (meta?.price ?? 1)) * 1e6)) * 10n ** BigInt(Math.max(0, decimals - 6))).toString(),
+        acquired: (BigInt(Math.round((investedUsd / (meta?.market?.priceUsd ?? 1)) * 1e6)) * 10n ** BigInt(Math.max(0, decimals - 6))).toString(),
         investedUsd,
         valueUsd: Math.round(investedUsd * (1 + pnlPct / 100) * 100) / 100,
         weightBps: actual,

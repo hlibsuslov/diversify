@@ -168,6 +168,13 @@ jobs:
             on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
             on { print }
           ' CHANGELOG.md > notes.md
+          # GitHub takes at most 125,000 characters, its own list of pull requests included. A longer entry gives its introduction (all before the
+          # first '### ') and a link to the rest.
+          if [ "$(wc -c < notes.md)" -gt 60000 ] && ! head -n 5 notes.md | grep -q '^### '; then
+            awk '/^### / { exit } { print }' notes.md > intro.md
+            printf 'Every change in detail: [CHANGELOG.md](CHANGELOG.md).\n' >> intro.md
+            mv intro.md notes.md
+          fi
           # Links to files in the repository must work on the release page too: point them at the tagged tree.
           sed -E -i "s#\]\(([^):#]+)\)#](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/\1)#g" notes.md
           if ! grep -q '[^[:space:]]' notes.md; then

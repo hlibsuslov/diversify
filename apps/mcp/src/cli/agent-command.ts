@@ -1,13 +1,13 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { ApiKeyScope, MCP_CLIENT_NAMES, MCP_CLIENTS, MCP_ENTRY_NAME, mcpAllowRule, shellWord, type McpClientId, Whoami } from "@diversify/shared";
-import { createClient } from "../client.ts";
+import { createClient, parseBaseUrl } from "../client.ts";
 import { safeText } from "../format.ts";
 import { agentGuide, SKILL_MARK } from "./agent-guide.ts";
 import { accessOf } from "./connect.ts";
 import { resolveCredentials } from "./credentials.ts";
 import { EXIT, usageError } from "./exit.ts";
-import { keyFor, launchOf, register } from "./mcp-command.ts";
+import { atUrl, keyFor, launchOf, register } from "./mcp-command.ts";
 import type { CliIo } from "./run.ts";
 
 /** `diversify agent setup`: everything an AI agent needs to work here, in one command and one approval (docs/design/agent-access.md). */
@@ -22,6 +22,7 @@ export const AGENT_HELP = `agent: give an AI agent all it needs, in one command
 
   --access <level>    the access to ask for: read, control, admin or full (full). The owner decides
   --profile <name>    the name the key is saved under; the client's when left out
+  --url <url>         the engine's address, when it runs somewhere else; as for connect. The entry keeps it
   --name <entry>      what the client calls the server (diversify)
   --scope <scope>     Claude Code's: user (every project, the default), local (this folder) or project
   --skill-dir <dir>   where skills are kept (~/.claude/skills); --no-skill writes none
@@ -34,10 +35,11 @@ interface Setup {
   name: string;
   scope: string | undefined;
   access: ApiKeyScope | null;
+  url: string | null;
   skillDir: string | null;
 }
 
-const TAKES = ["--access", "--name", "--scope", "--skill-dir"];
+const TAKES = ["--access", "--url", "--name", "--scope", "--skill-dir"];
 
 function wordsOf(words: readonly string[]): { plain: string[]; values: Partial<Record<string, string>> } {
   const values: Partial<Record<string, string>> = {};
@@ -67,6 +69,7 @@ function setupOf(words: readonly string[], env: CliIo["env"]): Setup {
     name,
     scope: claude ? (scope ?? "user") : undefined,
     access: access === undefined ? null : accessOf(access),
+    url: values["--url"] === undefined ? null : parseBaseUrl(values["--url"], "--url"),
     skillDir: values["--no-skill"] ? null : dir ? resolve(dir) : usual,
   };
 }
@@ -111,15 +114,16 @@ async function printBlockers(io: CliIo, profile: string): Promise<void> {
   for (const b of who.blockers) io.err(`In the way: ${safeText(`${b.message} ${b.nextAction}`, 400)}\n`);
 }
 
-export async function agentCommand(words: readonly string[], io: CliIo): Promise<number> {
+export async function agentCommand(words: readonly string[], shell: CliIo): Promise<number> {
   if (words.length === 0 || words.includes("--help") || words.includes("-h")) {
-    io.out(AGENT_HELP);
+    shell.out(AGENT_HELP);
     return EXIT.ok;
   }
-  const o = setupOf(words, io.env);
+  const o = setupOf(words, shell.env);
+  const io = atUrl(shell, o.url);
   const profile = io.env.DIVERSIFY_PROFILE ?? o.client;
   await keyFor(io, profile, o.client, o.access);
-  await register(io, o, launchOf(io.env, profile), true);
+  await register(io, o, launchOf(io.env, profile, o.url), true);
   if (o.skillDir !== null) writeSkill(io, o.skillDir);
   printRule(io, o);
   await printBlockers(io, profile);

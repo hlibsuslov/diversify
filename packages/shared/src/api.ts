@@ -133,6 +133,21 @@ export const DeviceLoginRequest = z.object({
   scope: ApiKeyScope.optional(),
 });
 export type DeviceLoginRequest = z.infer<typeof DeviceLoginRequest>;
+/** Who waits for the owner's yes now, without the codes: the owner reads the code on the machine that asks, or a stranger's request would pass for theirs. */
+export const DeviceWaiting = z.object({ waiting: z.array(DeviceLoginRequest) });
+export type DeviceWaiting = z.infer<typeof DeviceWaiting>;
+/** What the setup guide writes its commands from (ADR 0030). */
+export const ConnectInfo = z.object({
+  /** What starts the `diversify` command on the engine's machine, from a shell there. */
+  launch: z.object({ command: z.string(), args: z.array(z.string()) }),
+  /** The names from DIVERSIFY_ALLOWED_HOSTS: what the engine answers to beside loopback. */
+  hosts: z.array(z.string()),
+  /** Those names are served over https (DIVERSIFY_COOKIE_SECURE). */
+  https: z.boolean(),
+  /** The path of the `diversify` command as a package for another computer; null when this build has none. */
+  clientPackage: z.string().nullable(),
+});
+export type ConnectInfo = z.infer<typeof ConnectInfo>;
 /**
  * `key`: what the owner gives a terminal that asked for a key, whatever it asked for. `password` (the master password) is required for a
  * session once a vault exists, and for a `full` key: a stolen session must not make itself another one, or a right that outlives it.
@@ -2071,6 +2086,8 @@ export const ApiKey = z.object({
   scope: ApiKeyScope,
   createdAt: Iso,
   lastUsedAt: Iso.nullable(),
+  /** When an AI client's MCP server last called with it, since the engine started. By its User-Agent: a sign of progress, not a proof. */
+  agentSeenAt: Iso.nullable().default(null),
   /** What narrows this one key beside its scope (ADR 0020). A server older than them has none. */
   bounds: KeyBounds.default(NO_KEY_BOUNDS),
   /** Made for use from the internet: the public door takes only these (ADR 0023). Set when the key is made, for good. */

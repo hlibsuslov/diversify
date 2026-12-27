@@ -5,7 +5,7 @@ import { TokenStack } from "@/components/common/token-stack";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { StrategyCardLarge } from "./strategy-card-large";
-import { activeBasketOf } from "./basket-mix";
+import { activeBasketOf, tokenChain } from "./basket-mix";
 import { CardControls, OPEN_LINK, type CardActions } from "./strategy-card-parts";
 import { PotGlance, StrategyRules } from "./strategy-glance";
 import { StockPolicyLine } from "./stock-policy-line";
@@ -47,6 +47,7 @@ export function StrategyCard({ variant = "compact", wallet, sharedWith = 0, ...p
 function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Props, "variant" | "wallet" | "sharedWith">) {
   const t = useT();
   const active = activeBasketOf(s, baskets);
+  const tokens = active?.items.map((i) => i.token).filter((token) => token !== CASH) ?? [];
   const buys =
     s.allocation.mode === "basket"
       ? (basketName(baskets, s.allocation.basketId) ?? t("strategies.card.deletedBasket"))
@@ -78,7 +79,7 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
         </div>
 
         <div className="flex items-center gap-3 rounded-lg bg-muted/50 px-3 py-2.5">
-          <TokenStack chain={s.chain} tokens={active?.items.map((i) => i.token).filter((t) => t !== CASH) ?? []} />
+          <TokenStack chain={s.chain} tokens={tokens} chains={tokens.map((token) => tokenChain(s, active, token))} />
           <span className="truncate text-sm font-medium">{buys}</span>
         </div>
 

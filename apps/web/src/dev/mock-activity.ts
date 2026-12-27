@@ -29,6 +29,7 @@ import {
 } from "@diversify/shared";
 import { hex, iso, T } from "./mock-data";
 import { AAPLX, mockMoveView, MOVE_ID, moveScene, SPCXB } from "./mock-move";
+import { showcaseBatches } from "./mock-showcase";
 
 const SOL_USDT_ASSET = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 const BSC_USDT_ASSET = "0x55d398326f99059ff775485246999027b3197955";
@@ -96,6 +97,17 @@ interface LegSpec {
   notBeforeInMin?: number;
 }
 
+export interface BatchSpec {
+  id: string;
+  strategyId: string;
+  minsAgo: number;
+  sources: SourceSpec[];
+  legs: LegSpec[];
+  gasTopUp?: { usd: number };
+  /** A lane's batch: bought on its chain, by that lane's wallet. */
+  lane?: ChainKey;
+}
+
 /** Minutes since a clock time of the move scene's day. */
 const minsSince = (clock: string) =>
   Math.max(1, (Date.now() - Date.parse(`${new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)}T${clock}Z`)) / MIN);
@@ -138,16 +150,7 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
     };
   }
 
-  function addBatch(opts: {
-    id: string;
-    strategyId: string;
-    minsAgo: number;
-    sources: SourceSpec[];
-    legs: LegSpec[];
-    gasTopUp?: { usd: number };
-    /** A lane's batch: bought on its chain, by that lane's wallet. */
-    lane?: ChainKey;
-  }) {
+  function addBatch(opts: BatchSpec) {
     // With ?mock=strategies-N some demo strategies don't exist; their history is simply left out.
     const s = strategyOf(opts.strategyId);
     if (!s) return;
@@ -463,6 +466,8 @@ export function createActivityMock({ db, info, errors = false, flags = new Set()
       { out: T.vx, usd: 8, status: "pending" },
     ],
   });
+
+  if (flags.has("showcase")) for (const spec of showcaseBatches()) addBatch(spec);
 
   // Withdrawals outside any batch: one to a saved destination (its own mark in the feed), one to an address nobody named.
   function addWithdraw(opts: { walletId: string; to: string; asset: string; usd: number; minsAgo: number }) {

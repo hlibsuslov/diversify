@@ -17,6 +17,7 @@ import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from
 import { limitKey, TooManyPasswordsError } from "./password-gate.ts";
 import { clearSessionCookie, configures, HttpError, setSessionCookie } from "./request.ts";
 import { assertKeyReach } from "./key-reach.ts";
+import { panelDir } from "./client-package.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
 import { registerApiKeyRoutes } from "./routes-api-keys.ts";
 import { registerIconRoutes } from "./routes-icons.ts";
@@ -198,6 +199,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     if (path === null) return reply.code(400).send({ error: "bad_request", message: "Malformed path" });
     if (!path.startsWith("/api/")) return;
     req.principal = authenticate(app, req, reply);
+    if (req.principal?.keyId) app.auth.noteAgent(req.principal.keyId, req.headers["user-agent"]);
     if (PUBLIC.has(path)) return;
     if (!req.principal) return reply.code(401).send({ error: "unauthorized", message: "Sign in required" });
     if (req.principal.kind === "apikey" && !apiKeyAllowed(req.principal.scope, req.method, path)) {
@@ -302,7 +304,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerWatchlistRoutes(api, app);
   registerPortfolioRoutes(api, app);
 
-  await servePanel(server, app.config.webDir ?? join(import.meta.dirname, "../../../web/dist"));
+  await servePanel(server, panelDir(app.config));
   return server;
 }
 
@@ -318,10 +320,11 @@ async function servePanel(server: FastifyInstance, webDir: string): Promise<void
     // A file under /assets/ has its content's hash in its name; index.html and the icons are asked about every time.
     setHeaders: (reply, path) => {
       if (resolve(path).startsWith(assets)) reply.header("cache-control", "public, max-age=31536000, immutable");
+      if (path.endsWith(".tgz")) reply.header("content-type", "application/gzip");
     },
   });
   server.setNotFoundHandler((req, reply) => {
-    if (/^\/(api|assets)\//.test(req.url) || req.method !== "GET") return reply.code(404).send({ error: "not_found", message: "Not found" });
+    if (/^\/(api|assets|cli)\//.test(req.url) || req.method !== "GET") return reply.code(404).send({ error: "not_found", message: "Not found" });
     return reply.sendFile("index.html");
   });
 }

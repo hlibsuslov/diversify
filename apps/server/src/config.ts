@@ -53,6 +53,8 @@ const Env = z.object({
   DIVERSIFY_PUBLIC_MCP_HOST: z.string().optional(),
   DIVERSIFY_DATA_DIR: z.string().default("./data"),
   DIVERSIFY_WEB_DIR: z.string().optional(),
+  // The name of the engine's container, as bin/diversify takes it: the setup guide writes `docker exec` with it (ADR 0030).
+  DIVERSIFY_CONTAINER: z.string().optional(),
   DIVERSIFY_ALLOW_LIVE: bool.default(false),
   DIVERSIFY_AUTH: z.enum(["wallet", "none"]).default("wallet"),
   DIVERSIFY_ADMIN_ADDRESSES: list.default([]),
@@ -99,6 +101,8 @@ export interface Config extends Record<KeyField, string | undefined> {
   port: number;
   dataDir: string;
   webDir: string | null;
+  /** The engine's container; null: not named (ADR 0030). */
+  container: string | null;
   allowLive: boolean;
   authMode: "wallet" | "none";
   adminAddresses: string[];
@@ -189,6 +193,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicMcpHost,
     dataDir: resolve(e.DIVERSIFY_DATA_DIR),
     webDir: e.DIVERSIFY_WEB_DIR ? resolve(e.DIVERSIFY_WEB_DIR) : null,
+    container: e.DIVERSIFY_CONTAINER?.trim() || null,
     allowLive: e.DIVERSIFY_ALLOW_LIVE,
     authMode: e.DIVERSIFY_AUTH,
     adminAddresses: e.DIVERSIFY_ADMIN_ADDRESSES,

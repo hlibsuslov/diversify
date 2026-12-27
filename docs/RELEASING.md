@@ -78,7 +78,7 @@ A breaking change is written under **Changed** or **Removed** in the changelog a
    records SLSA provenance (`mode=max`). The image digest is signed with cosign keyless: the signing identity is this
    workflow, proven by GitHub's OIDC token, and the signature is in the public Sigstore log. An SBOM (SPDX, made by
    Syft) is attached to the image as a signed attestation.
-4. **release**: creates the GitHub Release `vX.Y.Z` with the changelog section, the image reference and verification
+4. **release**: creates the GitHub Release `vX.Y.Z` with the changelog section (of a very long one the introduction and a link), the image reference and verification
    commands, GitHub's generated list of pull requests (categories in `.github/release.yml`) and the SBOM as an asset.
    A tag with a `-` in it (`0.2.0-rc.1`) is marked as a pre-release.
 

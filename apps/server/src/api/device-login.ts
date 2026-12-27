@@ -39,6 +39,15 @@ type Taken =
   /** `key` for a terminal that asked for one, else it gets a session. */
   | { status: "approved"; by: Principal; name: string; key: GrantedKey | null };
 
+/** What the owner is told of a terminal: nothing of its code. */
+const asked = (p: Pending): DeviceLoginRequest => ({
+  name: p.name,
+  ip: p.ip,
+  startedAt: new Date(p.startedAt).toISOString(),
+  grant: p.grant,
+  ...(p.scope && { scope: p.scope }),
+});
+
 const letters = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
 
 /**
@@ -110,7 +119,16 @@ export class DeviceLogins {
   request(userCode: string): DeviceLoginRequest | null {
     const p = this.find(userCode);
     if (!p || p.by !== null) return null;
-    return { name: p.name, ip: p.ip, startedAt: new Date(p.startedAt).toISOString(), grant: p.grant, ...(p.scope && { scope: p.scope }) };
+    return asked(p);
+  }
+
+  /** The terminals that wait for an answer, newest first, without their codes. An invitation is answered already. */
+  waiting(): DeviceLoginRequest[] {
+    this.forgetExpired();
+    return [...this.pending.values()]
+      .filter((p) => p.userCode !== null && p.by === null)
+      .reverse()
+      .map(asked);
   }
 
   /** False when there is nothing (any more) to confirm, or when it asked for the other kind of access. */

@@ -94,67 +94,212 @@ the swap*, a spent daily cap) pauses the strategy. The pot buys again by itself;
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/strategies-dark.png">
-        <img alt="Strategies list: each strategy's basket, pot, schedule and next buy" src="docs/media/framed/strategies.png">
+        <img alt="Strategies list: each strategy's basket, deposits, schedule and pot" src="docs/media/framed/strategies.png">
       </picture>
-      <p align="center"><sub><b>Strategies</b>: pot, schedule and next buy per strategy</sub></p>
+      <p align="center"><sub><b>Strategies</b>: basket, schedule and pot of each</sub></p>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/strategy-dark.png">
-        <img alt="Strategy overview dialog: pot progress, fee check, next batch and last buys" src="docs/media/framed/strategy.png">
+        <img alt="Strategy window: the pot on Solana, BNB Chain and Ethereum, the assets and the last buys" src="docs/media/framed/strategy.png">
       </picture>
-      <p align="center"><sub><b>Strategy</b>: pot, fee check, next batch and last buys</sub></p>
+      <p align="center"><sub><b>Strategy</b>: one pot across three chains</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/baskets-dark.png">
-        <img alt="Baskets page: baskets grouped by sector with target weights per token" src="docs/media/framed/baskets.png">
+        <img alt="Baskets page: crypto, stocks, funds and gold with their weights and chains" src="docs/media/framed/baskets.png">
       </picture>
-      <p align="center"><sub><b>Baskets</b>: tokens and stocks with target weights</sub></p>
+      <p align="center"><sub><b>Baskets</b>: crypto, stocks, funds and gold with weights</sub></p>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/tokens-dark.png">
-        <img alt="Tokens page: catalog with price, 24h change, liquidity, volume and pair age" src="docs/media/framed/tokens.png">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/basket-editor-dark.png">
+        <img alt="Basket editor: weights, the chain each asset is bought on and what one buy costs" src="docs/media/framed/basket-editor.png">
       </picture>
-      <p align="center"><sub><b>Tokens</b>: catalog with liquidity, volume and pair age</sub></p>
+      <p align="center"><sub><b>Basket editor</b>: weights, chain and cost of a buy</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/activity-dark.png">
-        <img alt="Activity feed with one deposit expanded into its batch, buys and deliveries" src="docs/media/framed/activity.png">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/portfolio-dark.png">
+        <img alt="Portfolio page: what the bought assets are worth against the money put in" src="docs/media/framed/portfolio.png">
       </picture>
-      <p align="center"><sub><b>Activity</b>: a deposit traced to buys and deliveries</sub></p>
+      <p align="center"><sub><b>Portfolio</b>: worth against money put in</sub></p>
     </td>
     <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/wallets-dark.png">
-        <img alt="Wallets page: receive QR code, saved send destinations and wallet list" src="docs/media/framed/wallets.png">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/activity-dark.png">
+        <img alt="Activity page: buys by day with their assets, chain, strategy and amount" src="docs/media/framed/activity.png">
       </picture>
-      <p align="center"><sub><b>Wallets</b>: deposit addresses, destinations, gas</sub></p>
+      <p align="center"><sub><b>Activity</b>: every buy, day by day</sub></p>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Setting up a strategy, tokens and one buy</b></summary>
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/strategy-wizard-dark.png">
+        <img alt="New strategy window at the step When to buy: daily at a set time" src="docs/media/framed/strategy-wizard.png">
+      </picture>
+      <p align="center"><sub><b>New strategy</b>: six steps, here the schedule</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/deposit-dark.png">
+        <img alt="Deposit tab of a strategy: an address with a QR code for each chain" src="docs/media/framed/deposit.png">
+      </picture>
+      <p align="center"><sub><b>Deposit</b>: the strategy's address on each chain</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/asset-picker-dark.png">
+        <img alt="Add tokens window: assets on all chains with their liquidity" src="docs/media/framed/asset-picker.png">
+      </picture>
+      <p align="center"><sub><b>Add tokens</b>: assets of all chains with liquidity</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/tokens-dark.png">
+        <img alt="Tokens page: price, 24h change, liquidity, volume and pair age" src="docs/media/framed/tokens.png">
+      </picture>
+      <p align="center"><sub><b>Tokens</b>: the catalog with live prices and liquidity</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/token-dark.png">
+        <img alt="Token window: availability and the cost of one buy from $10 to $10K" src="docs/media/framed/token.png">
+      </picture>
+      <p align="center"><sub><b>Token</b>: what a buy costs from $10 to $10K</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/batch-dark.png">
+        <img alt="Activity page with one buy open: the assets received and each step" src="docs/media/framed/batch.png">
+      </picture>
+      <p align="center"><sub><b>One buy</b>: assets received and every step</sub></p>
+    </td>
+  </tr>
+</table>
+
+</details>
+
+<details>
+<summary><b>Wallets and settings</b></summary>
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/wallets-dark.png">
+        <img alt="Wallets page: receive with a QR code, saved destinations and the wallet hierarchy" src="docs/media/framed/wallets.png">
+      </picture>
+      <p align="center"><sub><b>Wallets</b>: receive, send, wallets by chain</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/settings-overview-dark.png">
+        <img alt="Settings overview: trading mode, limits, cross-chain moves and access at a glance" src="docs/media/framed/settings-overview.png">
+      </picture>
+      <p align="center"><sub><b>Settings</b>: everything at a glance</sub></p>
     </td>
   </tr>
   <tr>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/settings-dark.png">
-        <img alt="Trading settings: paper or live mode, spending limits and gas reserve" src="docs/media/framed/settings.png">
+        <img alt="Trading settings: paper or live mode, emergency stop and spending limits" src="docs/media/framed/settings.png">
       </picture>
-      <p align="center"><sub><b>Settings › Mode &amp; limits</b>: trading mode, limits and gas reserve</sub></p>
+      <p align="center"><sub><b>Mode &amp; limits</b>: paper or live, limits, emergency stop</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/connections-dark.png">
+        <img alt="Networks and keys: RPC endpoints of each chain and optional service keys" src="docs/media/framed/connections.png">
+      </picture>
+      <p align="center"><sub><b>Networks &amp; keys</b>: RPC endpoints and service keys</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/telegram-dark.png">
+        <img alt="Notifications: the connected Telegram bot and what it reports" src="docs/media/framed/telegram.png">
+      </picture>
+      <p align="center"><sub><b>Telegram</b>: what the bot reports</sub></p>
+    </td>
+  </tr>
+</table>
+
+</details>
+
+<details>
+<summary><b>AI agents</b></summary>
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/connect-ask-dark.png">
+        <img alt="Connect your AI: an AI on another computer asks for access and waits for its code" src="docs/media/framed/connect-ask.png">
+      </picture>
+      <p align="center"><sub><b>Connect your AI</b>: it asks, you approve</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/connect-done-dark.png">
+        <img alt="Connect your AI: every step done, Claude Code is connected" src="docs/media/framed/connect-done.png">
+      </picture>
+      <p align="center"><sub><b>Connected</b>: the AI made its first call</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/connect-ssh-dark.png">
+        <img alt="Connect your AI over SSH: the command that asks for access and the code to type" src="docs/media/framed/connect-ssh.png">
+      </picture>
+      <p align="center"><sub><b>Over SSH</b>: nothing to install there</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/connect-chatgpt-dark.png">
+        <img alt="Connect your AI: ChatGPT gets an address and a one-time code" src="docs/media/framed/connect-chatgpt.png">
+      </picture>
+      <p align="center"><sub><b>ChatGPT or Claude app</b>: an address and a one-time code</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/access-key-dark.png">
+        <img alt="Connect ChatGPT window: access level, limits and the master password" src="docs/media/framed/access-key.png">
+      </picture>
+      <p align="center"><sub><b>Access</b>: what the AI may do, and its limits</sub></p>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/framed/integrations-dark.png">
-        <img alt="Agents and API keys: the keys, their shared limits and connecting an AI client" src="docs/media/framed/integrations.png">
+        <img alt="Agents and API keys: each key's access, its own limits and last use" src="docs/media/framed/integrations.png">
       </picture>
-      <p align="center"><sub><b>Agents &amp; API keys</b>: keys, their limits and AI clients</sub></p>
+      <p align="center"><sub><b>Agents &amp; API keys</b>: access and limits of each key</sub></p>
     </td>
   </tr>
 </table>
+
+</details>
 
 ## Quick start
 
@@ -229,6 +374,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_ADMIN_ADDRESSES` | empty | Owner wallets. Otherwise the first sign-in with the setup code becomes the owner. |
 | `DIVERSIFY_HOST` / `DIVERSIFY_PORT` | `127.0.0.1` / `8787` | Listen address. |
 | `DIVERSIFY_ALLOWED_HOSTS` | empty | Extra host names the panel answers to, comma-separated (a Tailscale or LAN name). Loopback and `DIVERSIFY_HOST` always work; any other name gets `421`. |
+| `DIVERSIFY_CONTAINER` | `diversify` in a container | The engine's container, named in the `docker exec` lines of the panel's setup guide. `docker-compose.yml` sets it. |
 | `DIVERSIFY_DATA_DIR` | `./data` | SQLite database location. |
 | `DIVERSIFY_WEB_DIR` | the built `apps/web/dist` | Where the panel's files are served from. |
 | `DIVERSIFY_MASTER_PASSWORD_FILE` | unset | Auto-unlock after restart. Without it the engine waits for you to unlock. |
@@ -294,6 +440,11 @@ deployed `DiversifyVaultFactory`. The contracts are unaudited and for testnets o
 
 ## Terminal
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/cli-dark.gif">
+  <img alt="The diversify command line on test data: the portfolio, turning a strategy on, a 60 USDC deposit buying LINK, TSLAx and XAUt step by step, and the setup for Codex" src="docs/media/cli.gif">
+</picture>
+
 `diversify` is the engine from a terminal: every MCP tool as a command, and after signing in everything the owner can do in the
 panel. It is part of this repository and runs inside the engine's container, or with Node 24 and `pnpm install`, no build:
 
@@ -344,15 +495,18 @@ daily limits under the shared ones and to an end date: in *Settings → Agents &
 --scope admin --strategies '[]' --daily-buy-usd 50`. The agent reads its bounds with `get_permissions`
 ([ADR 0020](docs/adr/0020-bounds-of-one-key.md)).
 
+**Connect one:** *Settings → Agents & API keys* asks where the AI runs, writes the lines to paste with your own address, and tells you when it is connected. It
+works from another computer too: diversify on the server, the AI on your laptop. The same steps as text:
+[docs/CONNECT_AI.md](docs/CONNECT_AI.md) ([на русском](docs/CONNECT_AI.ru.md)).
+
+On the server itself:
+
 ```bash
 # Shows a code. Approve it in the panel, and Claude Code has a key, the tools and the skill. Also claude-desktop, cursor, vscode, codex, gemini
 diversify agent setup claude-code
 
 # Only a key, for a script or an agent with a shell: the same code and approval
 diversify connect
-
-# The client is on another machine: run this here, paste what it prints there. SSH carries it, nothing new listens
-diversify mcp config claude-code --profile laptop --via-ssh me@server
 
 # Several agents or clients at once: one MCP server over HTTP, each with its own key
 diversify mcp serve --http      # http://127.0.0.1:8788/mcp; with Docker: docker compose --profile mcp up -d
@@ -440,4 +594,4 @@ The experimental non-custodial vault contracts (unaudited) live in
 
 Code: [MIT](LICENSE). The hlixli name, logo and animation are © their owner and are not covered by the MIT license.
 
-README images are built by `scripts/frame-screenshots.py` from the mock-UI captures in `docs/media/screens`.
+The terminal recording is made by `node scripts/cli-demo/record.mjs` from test data. README images are taken from the mock panel by `node apps/web/scripts/capture-screens.mjs`.

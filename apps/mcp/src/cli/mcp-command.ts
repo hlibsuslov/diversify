@@ -14,6 +14,7 @@ import {
   type McpClientId,
   type McpLaunch,
 } from "@diversify/shared";
+import { parseBaseUrl } from "../client.ts";
 import { parseMode } from "../options.ts";
 import { configDir } from "./config-files.ts";
 import { accessOf, clientHere, ensureKey, patienceHere } from "./connect.ts";
@@ -32,6 +33,7 @@ export const MCP_HELP = `mcp: connect an AI client (${MCP_CLIENTS.join(", ")})
   --access <level>      the access to ask for then: read, control, admin or full (full)
   --name <entry>        what the client calls the server (diversify)
   --scope <scope>       with add claude-code: local (this folder, the default), user (every project) or project
+  --url <url>           with add and config: the engine's address, as for connect. The entry keeps it
   --via-ssh <me@host>   with config: for a client on another machine, which starts the server here over SSH. Nothing new listens
 
 The key stays in a file only you can read (~/.config/diversify), never in the client's settings.
@@ -50,6 +52,7 @@ interface Entry {
   scope: string | undefined;
 }
 interface Options extends Entry {
+  url: string | null;
   access: ApiKeyScope | null;
   destination: string | undefined;
 }
@@ -58,6 +61,8 @@ const VALUES: Record<string, { on: string; of: (value: string) => boolean; is: s
   "--name": { on: "add config", of: (v) => MCP_ENTRY_NAME.test(v), is: "1 to 40 letters, digits, dashes or underscores" },
   "--scope": { on: "add", of: (v) => SCOPES.includes(v), is: SCOPES.join(", ") },
   "--access": { on: "add config", of: (v) => ApiKeyScope.safeParse(v).success, is: ApiKeyScope.options.join(", ") },
+  // Checked by parseBaseUrl, which says what is wrong without repeating it.
+  "--url": { on: "add config", of: () => true, is: "" },
   "--via-ssh": { on: "config", of: (v) => SSH_DESTINATION.test(v), is: "user@host, or a name from ~/.ssh/config" },
 };
 
@@ -80,22 +85,36 @@ function optionsOf(action: string, words: readonly string[]): Options {
   if (!client || plain.length > 1) throw usageError(`mcp ${action} takes one client: ${MCP_CLIENTS.join(", ")}.`);
   if (values["--scope"] && client !== "claude-code") throw usageError("--scope is Claude Code's.");
   const access = values["--access"] === undefined ? null : accessOf(values["--access"]);
-  return { client, name: values["--name"] ?? "diversify", scope: values["--scope"], access, destination: values["--via-ssh"] };
+  const url = values["--url"] === undefined ? null : parseBaseUrl(values["--url"], "--url");
+  return { client, name: values["--name"] ?? "diversify", scope: values["--scope"], url, access, destination: values["--via-ssh"] };
 }
+
+/** The command line's own --url stands for DIVERSIFY_URL, as in connect. */
+export const atUrl = (io: CliIo, url: string | null): CliIo => (url === null ? io : { ...io, env: { ...io.env, DIVERSIFY_URL: url } });
 
 /**
  * What starts this program again, wherever the client is and whatever its PATH: the launcher for Docker (bin/diversify says so), else this very
  * Node and file. Sign-ins kept in an unusual folder are found there too.
+ * `url`: the engine named by --url. The profile remembers it, and the entry says it too, so that a DIVERSIFY_URL the client happens to start
+ * with does not send it elsewhere.
  */
-export function launchOf(env: Record<string, string | undefined>, profile: string): McpLaunch {
+export function launchOf(env: Record<string, string | undefined>, profile: string, url: string | null = null): McpLaunch {
   const serve = ["mcp", "serve", "--profile", profile];
-  if (env.DIVERSIFY_LAUNCHER?.startsWith("/")) return { command: env.DIVERSIFY_LAUNCHER, args: serve };
+  const vars: Record<string, string> = url === null ? {} : { DIVERSIFY_URL: url };
+  if (env.DIVERSIFY_LAUNCHER?.startsWith("/")) return { command: env.DIVERSIFY_LAUNCHER, args: serve, ...(url !== null && { env: vars }) };
   const dir = resolve(configDir(env));
+  if (dir !== configDir({ APPDATA: env.APPDATA })) vars.DIVERSIFY_CONFIG_DIR = dir;
   return {
     command: process.execPath,
-    args: [fileURLToPath(new URL("../cli.ts", import.meta.url)), ...serve],
-    ...(dir !== configDir({ APPDATA: env.APPDATA }) && { env: { DIVERSIFY_CONFIG_DIR: dir } }),
+    args: [ownScript(), ...serve],
+    ...(Object.keys(vars).length > 0 && { env: vars }),
   };
+}
+
+/** The script that is `diversify`: cli.ts here, and in the package served to other computers the one file this is all bundled into. */
+function ownScript(): string {
+  const here = fileURLToPath(import.meta.url);
+  return here.endsWith(".ts") ? resolve(here, "../../cli.ts") : here;
 }
 
 /** A client starts with the key saved under the profile. */
@@ -158,10 +177,11 @@ export async function mcpCommand(words: readonly string[], io: CliIo): Promise<n
     return EXIT.ok;
   }
   const o = optionsOf(action, rest);
-  const profile = io.env.DIVERSIFY_PROFILE ?? o.client;
-  await keyFor(io, profile, o.client, o.access);
-  const launch = launchOf(io.env, profile);
-  if (action === "add") return register(io, o, launch);
+  const at = atUrl(io, o.url);
+  const profile = at.env.DIVERSIFY_PROFILE ?? o.client;
+  await keyFor(at, profile, o.client, o.access);
+  const launch = launchOf(at.env, profile, o.url);
+  if (action === "add") return register(at, o, launch);
   if (o.destination === undefined) {
     print(io, o, launch);
     return EXIT.ok;

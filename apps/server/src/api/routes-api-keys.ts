@@ -29,6 +29,7 @@ export function registerApiKeyRoutes(r: ZodApi, app: App): void {
     scope,
     createdAt,
     lastUsedAt,
+    agentSeenAt: app.auth.agentSeenAt(id),
     bounds: shown(bounds),
     remote,
   });
@@ -96,7 +97,7 @@ export function registerApiKeyRoutes(r: ZodApi, app: App): void {
     if (remote && app.auth.mode === "none") throw noSignIn();
     grantBounds(app, grant, bounds);
     await confirmGrant(app, req, grant, password, remote ? "create an API key for the internet" : "create a full API key");
-    return issueKey(app, { ...grant, name, bounds: grantBounds(app, grant, bounds) }, by(req));
+    return { ...issueKey(app, { ...grant, name, bounds: grantBounds(app, grant, bounds) }, by(req)), agentSeenAt: null };
   });
 
   r.patch("/api/api-keys/:id", { schema: { params: IdParam, body: ApiKeyBoundsChange, response: { 200: ApiKey } } }, async (req) => {

@@ -76,7 +76,13 @@ export function ChainIcon({ chain, size = 16, className }: { chain: ChainKey; si
     );
   }
   return (
-    <span className={cn("inline-flex shrink-0", testnet && "opacity-70", className)} style={{ width: size, height: size }} aria-hidden="true">
+    <span
+      data-slot="chain-icon"
+      data-chain={chain}
+      className={cn("inline-flex shrink-0", testnet && "opacity-70", className)}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
       <Icon size={size} variant="branded" />
     </span>
   );

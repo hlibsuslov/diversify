@@ -6,7 +6,9 @@
  * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
  * buying: a buy is due when a token's check starts; no-answer: no venue answers a check; budget: the day's checks are used up;
- * errors: the same failures on several buys and chains)
+ * errors: the same failures on several buys and chains;
+ * no-https: the setup guide knows no https address;
+ * showcase: the account of the README's pictures, with the icons asked for over the network as in the real panel, see mock-showcase.ts)
  */
 import {
   AvailabilityCheckRequest,
@@ -114,6 +116,8 @@ import {
   NO_KEY_BOUNDS,
   widensBounds,
   withBounds,
+  MCP_CLIENTS,
+  profileFor,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -127,6 +131,7 @@ import { applyMoveScene, moveScene } from "./mock-move";
 import { createActivityMock } from "./mock-activity";
 import { applyBasketScenario } from "./mock-baskets";
 import { buildMockAssetHistory, buildMockPortfolio } from "./mock-portfolio";
+import { applyShowcase, SHOWCASE_PRIMARY, showcaseAnalytics, showcaseGas } from "./mock-showcase";
 
 type Json = Record<string, any>;
 
@@ -143,6 +148,8 @@ class MockHttpError extends Error {
 
 const flags = new Set((new URLSearchParams(window.location.search).get("mock") ?? "").split(",").filter(Boolean));
 const empty = flags.has("empty");
+const showcase = flags.has("showcase");
+if (showcase) for (const flag of ["nodes-ok", "tg-active"]) flags.add(flag);
 
 const db = {
   session: {
@@ -194,6 +201,7 @@ function syncRpcHosts() {
   }
 }
 applyBasketScenario(flags, db);
+if (showcase) applyShowcase(db);
 if (flags.has("live")) db.settings.tradingMode = "live";
 const scene = moveScene(flags);
 if (scene && !empty) applyMoveScene(db, scene);
@@ -422,11 +430,40 @@ let mockSessions: AuthSession[] = [
 /** A terminal waits to sign in with the first code, an agent for a key with the second. */
 const MOCK_TERMINAL = "BCDFGHJK";
 const MOCK_AGENT = "KLMNPQRS";
+/** Who waits for a key in the mock: the line the guide shows is "pasted" by itself once the panel has looked twice. */
+let asking: { name: string; startedAt: string } | null = null;
+let looks = 0;
+/** The AI "calls" a little after its key is made. */
+const CALLS_MS = 6000;
+function callsLater(key: { agentSeenAt: string | null }) {
+  setTimeout(() => (key.agentSeenAt = new Date().toISOString()), CALLS_MS);
+}
+function askedFor(): string {
+  const q = new URLSearchParams(window.location.search);
+  const client = MCP_CLIENTS.find((c) => c === q.get("client")) ?? "claude-code";
+  const here = q.get("where") === "server";
+  // As the CLI: `agent setup` (the https line) names the client, `connect` the profile.
+  if (!here && !flags.has("no-https") && q.get("via") !== "ssh") return `${client}@laptop`;
+  return `${profileFor(client, here ? "" : (q.get("machine") ?? "laptop"))}@laptop`;
+}
+route("GET", "/auth/device/waiting", () => {
+  // ?mock=no-wallet: a panel without wallet sign-in (DIVERSIFY_AUTH=none), which may not see who asks.
+  if (flags.has("no-wallet")) throw new MockHttpError(403, "forbidden", "Sign in with a wallet to manage sign-in wallets");
+  if (!asking && ++looks >= 2) asking = { name: askedFor(), startedAt: new Date(Date.now() - 1000).toISOString() };
+  return { waiting: asking ? [{ ...asking, ip: "192.168.1.20", grant: "key", scope: "full" }] : [] };
+});
+/** ?mock=no-https: a panel that knows no https address, so SSH is the only way. */
+route("GET", "/auth/device/connect-info", () => ({
+  launch: { command: "docker", args: ["exec", "-i", showcase ? "diversify" : "diversify-on-demand", "node", "apps/mcp/src/cli.ts"] },
+  hosts: flags.has("no-https") ? ["127.0.0.1"] : ["diversify.example.ts.net"],
+  https: !flags.has("no-https"),
+  clientPackage: "/cli/diversify.tgz",
+}));
 const typedCode = (code: unknown) => String(code).replace(/[\s-]/g, "").toUpperCase();
 route("POST", "/auth/device/lookup", ({ body }) => {
   const code = typedCode(body.userCode);
   const about = { ip: "192.168.1.20", startedAt: new Date(Date.now() - 60_000).toISOString() };
-  if (code === MOCK_AGENT) return { name: "claude-code@laptop", ...about, grant: "key", scope: "full" };
+  if (code === MOCK_AGENT) return { name: "claude-code@laptop", ...about, ...asking, grant: "key", scope: "full" };
   if (code !== MOCK_TERMINAL) throw new MockHttpError(404, "unknown_code", "That code is wrong or has expired: run the command in the terminal again");
   return { name: "owner@laptop", ...about, grant: "session" };
 });
@@ -436,15 +473,22 @@ route("POST", "/auth/device/approve", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   if (body.key) {
     const { name, scope, bounds } = body.key;
-    db.apiKeys.unshift({
+    const made = {
       id: seed.newId("k"),
       name,
       scope,
       createdAt: hoursFromNow(0),
       lastUsedAt: null,
+      agentSeenAt: null,
       bounds: withBounds(NO_KEY_BOUNDS, bounds ?? {}),
       remote: false,
-    });
+    };
+    asking = null;
+    looks = 0;
+    // ?mock=not-collected: the terminal stopped before it came for its key.
+    if (flags.has("not-collected")) return { ok: true };
+    db.apiKeys.unshift(made);
+    callsLater(made);
     return { ok: true };
   }
   mockSessions = [
@@ -467,17 +511,22 @@ route("POST", "/auth/device/invite", ({ body }) => {
   if (!MOCK_DOOR) throw new MockHttpError(409, "no_public_door", "Hosted apps can't reach this engine yet");
   requireMasterPassword(body.password);
   const { name, scope, bounds } = body.key;
+  // Before the key, as on the server: the panel reads from the code's end when it was asked for.
+  const expiresAt = hoursFromNow(1 / 6);
   // The app comes for its key at once: here nobody pastes the code.
-  db.apiKeys.unshift({
+  const made = {
     id: seed.newId("k"),
     name,
     scope,
     createdAt: hoursFromNow(0),
     lastUsedAt: null,
+    agentSeenAt: null,
     bounds: withBounds(NO_KEY_BOUNDS, bounds),
     remote: true,
-  });
-  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt: hoursFromNow(1 / 6) };
+  };
+  db.apiKeys.unshift(made);
+  callsLater(made);
+  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt };
 });
 route("GET", "/auth/sessions", () => mockSessions);
 /** As the server: one that signed in after this browser takes the master password. */
@@ -2102,10 +2151,13 @@ route("DELETE", "/baskets/:id", ({ params }) => {
 });
 
 // The owner's primary wallet per chain: suggested, set by the owner (see server routes-primary.ts).
-const primaryWallets: { chain: string; kind: "wallet"; walletId: string; address: string; label: string; setAt: string }[] = [];
+const primaryWallets: { chain: string; kind: "wallet"; walletId: string; address: string; label: string; setAt: string }[] = showcase
+  ? [...SHOWCASE_PRIMARY]
+  : [];
 
 // Transfers an agent asked for between the owner's wallets (one waits, as an MCP agent would leave it).
 const transferRequests: TransferRequest[] = (() => {
+  if (showcase) return [];
   const keyed = db.wallets.filter((w) => w.hasKey);
   const from = keyed.find((w) => keyed.some((o) => o.id !== w.id && o.chain === w.chain));
   const to = from && keyed.find((o) => o.id !== from.id && o.chain === from.chain);
@@ -2773,7 +2825,8 @@ route("POST", "/trade/execute", ({ body }) => {
 
 // Analytics, events, keys
 route("GET", "/analytics", ({ query: q }) => {
-  const analytics = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets);
+  const seeded = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets, db.tokens);
+  const analytics = showcase ? showcaseAnalytics(seeded) : seeded;
   // Nothing was ever bought on an empty account: zero days, no rate, like the server.
   const data = empty
     ? {
@@ -2817,10 +2870,12 @@ route("POST", "/api-keys", ({ body }) => {
     scope: body.scope,
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
+    agentSeenAt: null,
     bounds,
     remote: body.remote ?? false,
   };
   db.apiKeys.unshift(key);
+  if (key.remote) callsLater(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
 });
 route("PATCH", "/api-keys/:id", ({ params, body }) => {
@@ -3016,7 +3071,7 @@ const makePhrase = (n: number) => Array.from({ length: n }, (_, i) => WORDS[(i *
 route("GET", "/wallets/:id/gas", ({ params }) => {
   const w = find(db.wallets, params.id, "Wallet");
   if (!w.hasKey) throw new MockHttpError(400, "watch_only", "Watch-only wallets have no gas status.");
-  const gas = seed.buildGas(w.id);
+  const gas = showcase ? showcaseGas(w) : seed.buildGas(w.id);
   // ?mock=lowgas: every wallet is short of its chain's coin, to see the fee warnings (0.004 SOL on Solana).
   // ?mock=small: the BNB Chain lane has no BNB at all; with `gas` it has enough.
   if (flags.has("small") && !flags.has("gas") && w.id === "w_lane_bsc") return { ...gas, native: "0", runway: 0, low: true };
@@ -3240,7 +3295,8 @@ function mockIcon(chain: ChainKey, asset: string): string {
 }
 
 export function installMock() {
-  setTokenIconResolver(mockIcon);
+  // The pictures show real marks: the icons are asked for as in the real panel, and scripts/capture-screens.mjs answers.
+  if (!showcase) setTokenIconResolver(mockIcon);
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.origin);

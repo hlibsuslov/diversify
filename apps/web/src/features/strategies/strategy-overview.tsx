@@ -1,6 +1,6 @@
 import { useEffect, useRef, type Ref } from "react";
 import { ArrowLeftIcon, ArrowRightIcon, CircleCheckIcon, CircleDollarSignIcon, InfoIcon, WalletIcon } from "lucide-react";
-import { CASH, itemChain, type Basket, type Strategy } from "@diversify/shared";
+import { CASH, type Basket, type Strategy } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,7 +22,7 @@ import { useRich, useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { BasketHistory } from "./basket-history";
-import { activeBasketOf, BasketMix } from "./basket-mix";
+import { activeBasketOf, BasketMix, tokenChain } from "./basket-mix";
 import { onTargetText, speedWord } from "./holdings-table";
 import { deliveryTargets } from "./lane-model";
 import { LaneMap } from "./lane-map";
@@ -108,11 +108,7 @@ function StrategySummary({ strategy, baskets }: { strategy: Strategy; baskets: B
   const ready = readiness.data ? readiness.data.assets.filter((a) => a.state === "ready").length : null;
   const basket = activeBasketOf(strategy, baskets);
   const assets = readiness.data?.assets ?? basket?.items;
-  /** A token of a basket with lanes may be on another chain than the strategy's own. */
-  const chainOf = (token: string) => {
-    const item = basket?.items.find((i) => i.token === token);
-    return basket && item ? itemChain(item, basket) : strategy.chain;
-  };
+  const chainOf = (token: string) => tokenChain(strategy, basket, token);
   const total = assets?.length ?? null;
   const status = strategyActivity({ enabled: strategy.enabled, closing: isClosing(strategy), potUsd: pot, waitingReason: state.waitingReason });
   // Without a date the schedule is all there is to say, and "Buys" above has said it.
@@ -263,7 +259,13 @@ function NextBuy({
         <div className="flex flex-col gap-3">
           <p className="text-3xl leading-none font-semibold tracking-tight tabular-nums">{p.batchUsd === null ? "—" : formatUsd(p.batchUsd)}</p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <TokenStack chain={strategy.chain} tokens={bought.map((r) => r.token)} max={6} size="sm" />
+            <TokenStack
+              chain={strategy.chain}
+              tokens={bought.map((r) => r.token)}
+              chains={bought.map((r) => tokenChain(strategy, basket, r.token))}
+              max={6}
+              size="sm"
+            />
             <p className="text-sm text-muted-foreground tabular-nums">
               {equalBps !== null
                 ? t.plural("strategies.overview.equalSplit", bought.length, { pct: formatPct(equalBps / 100, { digits: equalBps % 100 === 0 ? 0 : 1 }) })

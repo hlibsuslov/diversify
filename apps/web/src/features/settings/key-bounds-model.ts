@@ -83,3 +83,31 @@ export function chosenBounds(draft: BoundsDraft, scope: ApiKeyScope): ReturnType
 }
 
 export const isExpired = (b: KeyBounds, now = Date.now()): boolean => b.expiresAt !== null && !(Date.parse(b.expiresAt) > now);
+
+/** What one row of the closed limits block says. */
+export type SummaryValue =
+  | { kind: "usd"; usd: number }
+  | { kind: "day"; iso: string }
+  | { kind: "chosen"; count: number }
+  | { kind: "all" | "own" | "view" | "shared" | "never" | "noEnd" | "unset" | "check" };
+
+/** What applies to a key of this scope as the form stands. `remote`: a key for the internet, where empty is missing. */
+export function summaryOf(draft: BoundsDraft, scope: ApiKeyScope, remote: boolean): Record<"strategies" | "buy" | "send" | "until", SummaryValue> {
+  const means = boundsFor(scope);
+  const { change, errors } = chosenBounds(draft, scope);
+  const usd = (field: "buy" | "send", value: number | null | undefined): SummaryValue => {
+    if (!means[field]) return { kind: "never" };
+    if (errors[field]) return { kind: "check" };
+    return value === null || value === undefined ? { kind: remote ? "unset" : "shared" } : { kind: "usd", usd: value };
+  };
+  const chosen = (list: string[] | null): SummaryValue => {
+    if (!means.strategies) return { kind: "view" };
+    if (list === null) return { kind: "all" };
+    return list.length === 0 ? { kind: "own" } : { kind: "chosen", count: list.length };
+  };
+  const until = (): SummaryValue => {
+    if (errors.lastDay) return { kind: "check" };
+    return change.expiresAt ? { kind: "day", iso: change.expiresAt } : { kind: remote ? "unset" : "noEnd" };
+  };
+  return { strategies: chosen(draft.strategies), buy: usd("buy", change.dailyBuyUsd), send: usd("send", change.dailySendUsd), until: until() };
+}

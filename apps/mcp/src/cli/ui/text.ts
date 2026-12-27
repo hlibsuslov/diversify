@@ -115,7 +115,8 @@ export function theme(env: Record<string, string | undefined>): Theme {
     good: ink(114, 32),
     bad: ink(210, 31),
     warn: ink(221, 33),
-    echo: colour && rich ? style("48;5;237", "49") : plain,
+    // Its own ink as well: a light terminal's is dark, and would not be read on this.
+    echo: colour && rich ? style("38;5;254;48;5;237", "39;49") : plain,
     colour,
     rich: colour && rich,
     exact: colour && exact,

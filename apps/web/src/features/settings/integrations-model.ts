@@ -1,4 +1,3 @@
-import { mcpClientEntry, type McpClientId } from "@diversify/shared";
 import type { ApiKey, ApiKeyScope } from "@/lib/types";
 
 /**
@@ -29,18 +28,3 @@ export const needsConfirmation = (scope: ApiKeyScope) => scope !== "read";
 
 /** A short, safe reference to a key: the start of its id (never anything of the secret). */
 export const keyRef = (k: Pick<ApiKey, "id">) => k.id.replace(/-/g, "").slice(0, 8);
-
-/** Stands where the key goes. The panel never puts a real key into a command: it would end up in the shell history. */
-export const KEY_PLACEHOLDER = "<your key>";
-export const PATH_PLACEHOLDER = "/path/to/diversify/apps/mcp/src/main.ts";
-export const HOST_PLACEHOLDER = "me@this-computer";
-
-/** What connects a client: `agent setup` on this computer (the key, the tools and the skill), `config` prints the entry for one that runs on another. */
-export const mcpCommands = (client: McpClientId): { here: string; elsewhere: string } => ({
-  here: `diversify agent setup ${client}`,
-  elsewhere: `diversify mcp config ${client} --via-ssh ${HOST_PLACEHOLDER}`,
-});
-
-/** The entry by hand, for where the `diversify` command is not. Only a template: copying it can leak nothing and never creates a key. */
-export const mcpTemplate = (client: McpClientId, url: string): string =>
-  mcpClientEntry(client, { command: "node", args: [PATH_PLACEHOLDER], env: { DIVERSIFY_URL: url, DIVERSIFY_API_KEY: KEY_PLACEHOLDER } });

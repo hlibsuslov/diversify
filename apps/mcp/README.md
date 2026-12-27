@@ -107,6 +107,8 @@ volume `diversify-cli`. A file named on the line is looked for in the container,
 
 ### From another machine
 
+Step by step, with the panel writing the lines: [docs/CONNECT_AI.md](../../docs/CONNECT_AI.md). This is how it works.
+
 The client can be on a laptop and the engine on a server: SSH carries stdio, so no port is opened, nothing is published and the laptop needs nothing of
 diversify. On the server:
 

@@ -143,6 +143,8 @@ export class Live {
   readonly #api: DiversifyClient;
   readonly #resolve: AssetResolver;
   #target: Target;
+  /** Ids to follow that were not looked up yet: one can be a buy's, and only its trace says which batch that is. */
+  #sought: readonly string[];
   readonly #on: { change?: (item: LiveItem) => void; over?: (item: LiveItem) => void; settled?: () => void };
   readonly #items = new Map<string, LiveItem>();
   /** Over before we looked, or already told: not news. */
@@ -172,6 +174,7 @@ export class Live {
     this.#api = api;
     this.#resolve = createAssetResolver(api);
     this.#target = target;
+    this.#sought = target.ids ?? [];
     this.#on = on;
   }
 
@@ -217,7 +220,9 @@ export class Live {
   /** From here on what is new is ours, as far as `target` narrows it. */
   begin(target?: Target): void {
     this.#resting = false;
-    if (target) this.#target = target;
+    if (!target) return;
+    this.#target = target;
+    this.#sought = target.ids ?? [];
   }
 
   /** Reads soon; many calls make one reading. */
@@ -310,7 +315,8 @@ export class Live {
       else this.#others.add(key);
     }
     // Asked for by its id, or going since long ago: no longer among the newest, still followed to its end.
-    const older = [...this.#items.keys(), ...(this.#ready ? [] : (this.#target.ids ?? []).map((id) => `batch:${id}`))].filter(
+    const sought = this.#sought;
+    const older = [...this.#items.keys(), ...sought.map((id) => `batch:${id}`)].filter(
       (key) => key.startsWith("batch:") && !found.has(key) && !this.#told.has(key),
     );
     for (const key of lost()) {
@@ -324,15 +330,23 @@ export class Live {
       });
     }
     for (const key of older) {
-      const item = await this.#batch(key.slice(6), null).catch((error: unknown) => {
-        if (error instanceof DiversifyApiError && error.status === 404) return null;
-        throw error;
-      });
+      const item = await this.#batchIfListed(key.slice(6));
       // An id can be a transaction's: its batch may be here already, or over and told.
       if (item && !now.some((x) => x.type === "batch" && x.id === item.id) && !this.#told.has(`batch:${item.id}`)) now.push(item);
     }
     this.#ready = true;
+    // Not those of a target that was set while this was read.
+    if (this.#sought === sought) this.#sought = [];
     for (const item of now) this.#put(item);
+  }
+
+  async #batchIfListed(id: string): Promise<LiveItem | null> {
+    try {
+      return await this.#batch(id, null);
+    } catch (error) {
+      if (error instanceof DiversifyApiError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   #put(item: LiveItem): void {
