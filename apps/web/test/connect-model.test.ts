@@ -2,13 +2,17 @@
 import { type ConnectInfo, NO_KEY_BOUNDS } from "@diversify/shared";
 import { describe, expect, it } from "vitest";
 import {
+  afterApproval,
   appSteps,
+  approvedElsewhere,
   askingNow,
   chooseVia,
+  collectedKey,
   computerSteps,
   connectedKey,
   guideRoute,
   NEW_GUIDE,
+  parseAsker,
   readGuide,
   troubles,
   writeGuide,
@@ -21,6 +25,17 @@ const info: ConnectInfo = {
   https: true,
   clientPackage: "/cli/diversify.tgz",
 };
+const aKey = (over: Partial<ApiKey>): ApiKey => ({
+  id: "k",
+  name: "codex@pc",
+  scope: "read",
+  createdAt: "2026-01-02T00:01:00.000Z",
+  lastUsedAt: null,
+  agentSeenAt: null,
+  bounds: NO_KEY_BOUNDS,
+  remote: false,
+  ...over,
+});
 const states = (steps: readonly { id: string; state: string }[]) => steps.map((s) => `${s.id}:${s.state}`);
 
 describe("the guide's address", () => {
@@ -58,7 +73,7 @@ describe("the way to the engine", () => {
 
   it("names only the troubles that way can have", () => {
     expect(troubles("ssh")).toContain("publickey");
-    expect(troubles("https")).toEqual(["loopback", "expired", "silent"]);
+    expect(troubles("https")).toEqual(["loopback", "expired", "already", "silent"]);
     expect(troubles("here")).not.toContain("loopback");
   });
 });
@@ -90,9 +105,9 @@ describe("progress", () => {
       { name: "other@pc", grant: "key" },
       { name: "codex-laptop@pc", grant: "key" },
     ];
-    expect(askingNow(waiting, "codex-laptop")?.name).toBe("codex-laptop@pc");
-    expect(askingNow(waiting, "cursor")?.name).toBe("other@pc");
-    expect(askingNow(waiting.slice(0, 1), "cursor")).toBeNull();
+    expect(askingNow(waiting, ["codex-laptop"])?.name).toBe("codex-laptop@pc");
+    expect(askingNow(waiting, ["cursor"])?.name).toBe("other@pc");
+    expect(askingNow(waiting.slice(0, 1), ["cursor"])).toBeNull();
   });
 
   it("is connected only once the approved key's client has called since it asked", () => {
@@ -113,5 +128,36 @@ describe("progress", () => {
     // A key of the same name from before proves nothing.
     expect(connectedKey([key({ createdAt: "2026-01-01T00:00:00.000Z" })], "codex@pc", since)).toBeNull();
     expect(connectedKey([key({ name: "cursor@pc" })], "codex@pc", since)).toBeNull();
+  });
+});
+
+describe("an approval that didn't start here", () => {
+  it("reads the client and the computer from the name that asked", () => {
+    expect(parseAsker("codex-laptop@host")).toEqual({ client: "codex", word: "laptop" });
+    expect(parseAsker("claude-code@host")).toEqual({ client: "claude-code", word: "" });
+    expect(parseAsker("claude-desktop-my-mac@host")).toEqual({ client: "claude-desktop", word: "my-mac" });
+    expect(parseAsker("ops-script@host")).toBeNull();
+  });
+
+  it("sets the guide to what was approved", () => {
+    expect(afterApproval(NEW_GUIDE, "codex-laptop@host")).toEqual({ client: "codex", machine: "laptop", via: "ssh" });
+    expect(afterApproval({ ...NEW_GUIDE, where: "app" }, "cursor@host")).toEqual({ where: "computer", client: "cursor" });
+    expect(afterApproval({ ...NEW_GUIDE, via: "ssh" }, "cursor@host")).toEqual({ client: "cursor", machine: "" });
+    expect(afterApproval(NEW_GUIDE, "something@host")).toEqual({});
+  });
+
+  it("notices a key of the pasted line that appeared while waiting", () => {
+    const before = new Set(["old"]);
+    expect(approvedElsewhere([aKey({ id: "old" })], before, ["codex"])).toBeNull();
+    expect(approvedElsewhere([aKey({ id: "new" })], before, ["codex-laptop", "codex"])?.id).toBe("new");
+    expect(approvedElsewhere([aKey({ id: "new", name: "cursor@pc" })], before, ["codex"])).toBeNull();
+    expect(approvedElsewhere([aKey({ id: "new", remote: true })], before, ["codex"])).toBeNull();
+  });
+
+  it("tells a key that was picked up from one that never was", () => {
+    const since = "2026-01-02T00:00:00.000Z";
+    expect(collectedKey([aKey({})], "codex@pc", since)).not.toBeNull();
+    expect(collectedKey([aKey({ createdAt: "2026-01-01T00:00:00.000Z" })], "codex@pc", since)).toBeNull();
+    expect(troubles("https")).toContain("already");
   });
 });

@@ -1,6 +1,4 @@
-import { connectLines, type ConnectInfo, type ConnectLines, httpsAddress, MCP_CLIENT_NAMES, profileFor } from "@diversify/shared";
-import type { DeviceWaiting } from "@diversify/shared";
-import { useQuery } from "@tanstack/react-query";
+import { connectLines, type ConnectInfo, type ConnectLines, httpsAddress, MCP_CLIENT_FILES, MCP_CLIENT_NAMES, profileFor } from "@diversify/shared";
 import { KeyRoundIcon } from "lucide-react";
 import { ExpandableDetails } from "@/components/common/expandable-details";
 import { Notice } from "@/components/common/notice";
@@ -8,30 +6,14 @@ import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { qk } from "@/lib/query-keys";
-import type { ApiKey } from "@/lib/types";
-import {
-  askingNow,
-  chooseVia,
-  computerSteps,
-  connectedKey,
-  type GuideState,
-  type GuideStep,
-  guideRoute,
-  type StepId,
-  troubles,
-  type Via,
-} from "./connect-model";
-import { Announce, Connected, NothingHappens, PasteBlock, Waiting } from "./connect-parts";
+import { chooseVia, computerSteps, type GuideState, type GuideStep, guideRoute, parseAsker, type StepId, troubles, type Via } from "./connect-model";
+import { Announce, Connected, focusStep, NothingHappens, PasteBlock, Waiting } from "./connect-parts";
+import { useLineWatch } from "./connect-watch";
 import { DeviceCodeForm, type useDeviceCode } from "./device-code";
 import { RouteFields } from "./route-fields";
 import { SettingsPanel } from "./settings-section";
 import { Step } from "./step";
-
-/** The terminal asks every 2 seconds; the panel looks as often as that is worth, and only while the tab is shown. */
-const LOOK_MS = 2_500;
 
 interface Props {
   state: GuideState;
@@ -49,25 +31,20 @@ export function ComputerGuide({ state, set, info, device }: Props) {
   const via = chooseVia(state.via, address, info);
   const way = here ? "here" : via;
   const route = guideRoute(here ? "here" : "computer", via, state.ssh, origin, info);
-  const client = MCP_CLIENT_NAMES[state.client];
   const profile = profileFor(state.client, here ? "" : state.machine);
   const lines = route && connectLines(state.client, route, profile, info);
   const approved = state.key !== "";
+  // A key approved from a printed link may be of a client the guide doesn't know by name.
+  const client = approved && !parseAsker(state.key) ? state.key : MCP_CLIENT_NAMES[state.client];
+  // Over https the request names the client, not the profile.
+  const names = way === "https" ? [profile, state.client] : [profile];
 
-  const waiting = useQuery({
-    queryKey: qk.deviceWaiting,
-    queryFn: () => api.get<DeviceWaiting>("/auth/device/waiting"),
-    enabled: !approved && lines !== null,
-    refetchInterval: LOOK_MS,
-    gcTime: 0,
+  const { waiting, keys, noRequests, connected, lost, asking } = useLineWatch({
+    state,
+    names,
+    asked: lines !== null,
+    onElsewhere: (key) => set({ key: key.name, since: key.createdAt }),
   });
-  const keys = useQuery({
-    queryKey: qk.apiKeys,
-    queryFn: () => api.get<ApiKey[]>("/api-keys"),
-    refetchInterval: (q) => (approved && !connectedKey(q.state.data ?? [], state.key, state.since) ? LOOK_MS : false),
-  });
-  const connected = approved && connectedKey(keys.data ?? [], state.key, state.since) !== null;
-  const asking = approved ? null : askingNow(waiting.data?.waiting ?? [], profile);
   const steps = computerSteps({
     install: way === "https" && info.clientPackage !== null,
     add: way !== "https",
@@ -75,21 +52,39 @@ export function ComputerGuide({ state, set, info, device }: Props) {
     approved,
     connected,
   });
-  const startOver = () => {
+  // Another word or way is another profile, so another key to wait for.
+  const change = (patch: Partial<GuideState>) => {
     device.another();
-    set({ key: "", since: "" });
+    set({ ...patch, key: "", since: "" });
+  };
+  const startOver = () => {
+    change({});
+    focusStep();
+  };
+  // The same word would answer "Already connected": the next one starts with it.
+  const another = () => {
+    change({});
+    if (here) focusStep();
+    else requestAnimationFrame(() => document.getElementById("guide-machine")?.focus());
   };
   const trouble = (
-    <NothingHappens items={troubles(way).map((id) => ({ sign: t(`settings.guide.trouble.${id}.sign`), answer: t(`settings.guide.trouble.${id}.answer`) }))} />
+    <NothingHappens
+      items={troubles(way).map((id) => ({
+        sign: t(`settings.guide.trouble.${id}.sign`),
+        answer: id === "already" && here ? t("settings.guide.alreadyHere", { profile }) : t(`settings.guide.trouble.${id}.answer`),
+      }))}
+    />
   );
 
   const announce = connected
     ? t("settings.guide.connected", { client })
-    : approved
-      ? t("settings.guide.waitingCall", { client })
-      : asking
-        ? t("settings.guide.asking", { name: asking.name })
-        : "";
+    : lost
+      ? t("settings.guide.lost")
+      : approved
+        ? t("settings.guide.waitingCall", { client })
+        : asking
+          ? t("settings.guide.asking", { name: asking.name })
+          : "";
 
   const bodies = stepBodies({ t, state, info, lines, here, way, client, device });
   return (
@@ -97,7 +92,7 @@ export function ComputerGuide({ state, set, info, device }: Props) {
       {!here && (
         <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
           <div className="flex min-w-0 flex-col gap-4 sm:col-span-2">
-            <RouteFields id="guide" via={via} onVia={(v: Via) => set({ via: v })} address={address} ssh={state.ssh} onSsh={(ssh) => set({ ssh })} />
+            <RouteFields id="guide" via={via} onVia={(v: Via) => change({ via: v })} address={address} ssh={state.ssh} onSsh={(ssh) => set({ ssh })} />
           </div>
           <Field>
             <FieldLabel htmlFor="guide-machine">{t("settings.guide.machine")}</FieldLabel>
@@ -108,7 +103,7 @@ export function ComputerGuide({ state, set, info, device }: Props) {
               maxLength={20}
               autoComplete="off"
               data-1p-ignore
-              onChange={(e) => set({ machine: e.target.value })}
+              onChange={(e) => change({ machine: e.target.value })}
             />
             <FieldDescription>{t("settings.guide.machineHelp", { profile })}</FieldDescription>
           </Field>
@@ -120,7 +115,7 @@ export function ComputerGuide({ state, set, info, device }: Props) {
         <Connected
           name={client}
           action={
-            <Button variant="outline" onClick={startOver}>
+            <Button variant="outline" onClick={another}>
               {t("settings.guide.again")}
             </Button>
           }
@@ -133,24 +128,28 @@ export function ComputerGuide({ state, set, info, device }: Props) {
             {id === "ask" && asking && <p className="text-sm font-medium wrap-anywhere">{t("settings.guide.asking", { name: asking.name })}</p>}
             {id === "ask" && !asking && !approved && lines && (
               <>
-                {waiting.isError ? (
+                {noRequests ? (
+                  <p className="text-sm text-muted-foreground">{t("settings.guide.noRequests")}</p>
+                ) : waiting.isError ? (
                   <ErrorState error={waiting.error} onRetry={() => void waiting.refetch()} />
                 ) : (
                   <Waiting>{t("settings.guide.waitingRequest")}</Waiting>
                 )}
-                {trouble}
+                {!noRequests && trouble}
               </>
             )}
             {id === "try" && approved && !connected && (
               <>
-                {keys.isError ? (
+                {lost ? (
+                  <p className="text-sm font-medium">{t("settings.guide.lost")}</p>
+                ) : keys.isError ? (
                   <ErrorState error={keys.error} onRetry={() => void keys.refetch()} />
                 ) : (
                   <Waiting>{t("settings.guide.waitingCall", { client })}</Waiting>
                 )}
-                {trouble}
-                <Button variant="link" size="sm" className="self-start px-0" onClick={startOver}>
-                  {t("settings.guide.startOver")}
+                {!lost && trouble}
+                <Button variant={lost ? "outline" : "link"} size="sm" className={lost ? "self-start" : "self-start px-0"} onClick={startOver}>
+                  {t(lost ? "settings.guide.askAgain" : "settings.guide.startOver")}
                 </Button>
               </>
             )}
@@ -191,7 +190,7 @@ interface BodyInput {
 }
 
 /** What each step holds; the live lines are added where the step is drawn. */
-function stepBodies({ t, info, lines, here, way, client, device }: BodyInput): Partial<Record<StepId, React.ReactNode>> {
+function stepBodies({ t, state, info, lines, here, way, client, device }: BodyInput): Partial<Record<StepId, React.ReactNode>> {
   const note = (text: string) => <p className="text-sm text-muted-foreground">{text}</p>;
   // A line with a gap is never shown: what is missing is asked for instead.
   const missing = note(t("settings.guide.needSsh"));
@@ -207,6 +206,7 @@ function stepBodies({ t, info, lines, here, way, client, device }: BodyInput): P
         {note(t(here ? "settings.guide.runHere" : "settings.guide.runThere"))}
         <PasteBlock line={lines.ask} label={t("settings.guide.askLabel")} />
         {way === "https" && info.clientPackage === null && note(t("settings.guide.needsCommand"))}
+        {way === "https" && state.client !== "claude-code" && note(t("settings.guide.pastePrinted", { client, file: MCP_CLIENT_FILES[state.client] ?? "" }))}
       </>
     ) : (
       missing

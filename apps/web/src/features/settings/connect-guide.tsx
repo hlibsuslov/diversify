@@ -9,7 +9,7 @@ import { useT } from "@/lib/i18n";
 import { AppGuide } from "./connect-app";
 import { ApprovalDialog, useConnectLink } from "./connect-approval";
 import { ComputerGuide } from "./connect-computer";
-import { APPS, type GuideState, PLACES, readGuide, writeGuide } from "./connect-model";
+import { afterApproval, APPS, type GuideState, PLACES, readGuide, writeGuide } from "./connect-model";
 import { Choices } from "./connect-parts";
 import { useDeviceCode } from "./device-code";
 import { useConnectInfo } from "./route-fields";
@@ -100,7 +100,7 @@ export function ConnectGuide() {
           {t("settings.guide.fullAccess")}
         </p>
       </SettingsPanel>
-      <ApprovalDialog device={device} onApproved={(key, since) => set({ key, since, ...(state.where === "app" && { where: "computer" as const }) })} />
+      <ApprovalDialog device={device} onApproved={(key, since, asker) => set({ key, since, ...afterApproval(state, asker) })} />
     </SettingsSection>
   );
 }

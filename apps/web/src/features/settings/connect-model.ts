@@ -96,16 +96,50 @@ export function guideRoute(where: "here" | "computer", via: Via, destination: st
   return validDestination(destination) ? { via: "ssh", destination } : null;
 }
 
-/** The request that is most likely the one just pasted: its name starts with the profile, else the newest that asks for a key. */
-export function askingNow<T extends { name: string; grant: string }>(waiting: readonly T[], profile: string): T | null {
+/** The client and the word for its computer in a request's or key's name (`codex-laptop@host`); null: not a name the guide's lines make. */
+export function parseAsker(name: string): { client: McpClientId; word: string } | null {
+  const [profile = ""] = name.split("@");
+  const client = MCP_CLIENTS.find((id) => profile === id || profile.startsWith(`${id}-`));
+  return client ? { client, word: profile.slice(client.length + 1) } : null;
+}
+
+/**
+ * What the guide learns from the request it approved: a printed link arrives with no choice made. Only a line that reaches the engine
+ * through the server names a computer; over https the name is the client's alone, and what was typed stays.
+ */
+export function afterApproval(state: GuideState, asker: string): Partial<GuideState> {
+  const found = parseAsker(asker);
+  return {
+    ...(state.where === "app" && { where: "computer" }),
+    ...(found && { client: found.client }),
+    ...(found?.word && { machine: found.word, via: "ssh" }),
+    ...(found && !found.word && state.via === "ssh" && { machine: "" }),
+  };
+}
+
+const namedBy = (name: string, names: readonly string[]): boolean => names.some((n) => name === n || name.startsWith(`${n}@`));
+
+/** The request that is most likely the one just pasted: by its name, else the newest that asks for a key. */
+export function askingNow<T extends { name: string; grant: string }>(waiting: readonly T[], names: readonly string[]): T | null {
   const keys = waiting.filter((w) => w.grant === "key");
-  return keys.find((w) => w.name === profile || w.name.startsWith(`${profile}@`)) ?? keys[0] ?? null;
+  return keys.find((w) => namedBy(w.name, names)) ?? keys[0] ?? null;
+}
+
+/** A key of the pasted line's name that wasn't there when the waiting began: it was approved somewhere else. */
+export function approvedElsewhere(keys: readonly ApiKey[], before: ReadonlySet<string>, names: readonly string[]): ApiKey | null {
+  return keys.find((k) => !before.has(k.id) && !k.remote && namedBy(k.name, names)) ?? null;
+}
+
+/** The approved key once it exists: the client has picked it up. */
+export function collectedKey(keys: readonly ApiKey[], name: string, since: string): ApiKey | null {
+  const from = Date.parse(since);
+  return keys.find((k) => k.name === name && Date.parse(k.createdAt) >= from) ?? null;
 }
 
 /** The approved key once an AI client has called with it; a key alone is not a connection. */
 export function connectedKey(keys: readonly ApiKey[], name: string, since: string): ApiKey | null {
-  const from = Date.parse(since);
-  return keys.find((k) => k.name === name && k.agentSeenAt !== null && Date.parse(k.createdAt) >= from && Date.parse(k.agentSeenAt) >= from) ?? null;
+  const key = collectedKey(keys, name, since);
+  return key && key.agentSeenAt !== null && Date.parse(key.agentSeenAt) >= Date.parse(since) ? key : null;
 }
 
 export type StepState = "done" | "current" | "todo";
@@ -141,7 +175,7 @@ export function appSteps(at: { door: "open" | "closed" | "unseen"; approved: boo
   ]);
 }
 
-export type Trouble = "publickey" | "dockerDenied" | "dockerMissing" | "loopback" | "expired" | "silent";
+export type Trouble = "publickey" | "dockerDenied" | "dockerMissing" | "loopback" | "expired" | "already" | "silent";
 
 /** What can go wrong on this way, said under the step that waits. */
 export function troubles(route: "here" | Via): Trouble[] {
@@ -150,6 +184,7 @@ export function troubles(route: "here" | Via): Trouble[] {
     ...(route === "https" ? [] : (["dockerDenied", "dockerMissing"] as const)),
     ...(route === "here" ? [] : (["loopback"] as const)),
     "expired",
+    "already",
     "silent",
   ];
 }
