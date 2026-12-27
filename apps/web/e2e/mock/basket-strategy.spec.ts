@@ -57,9 +57,9 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
     await expect(
       dialog.getByRole("radiogroup", { name: t("strategies.trigger.label") }).getByRole("radio", { name: t("strategies.trigger.chosen") }),
     ).toBeChecked();
-    const stables = dialog.getByRole("toolbar", { name: t("strategies.trigger.stablecoins") });
-    await expect(stables.getByRole("button", { name: "USDC" })).toHaveAttribute("aria-pressed", "true");
-    await expect(stables.getByRole("button", { name: "USDT" })).toHaveAttribute("aria-pressed", "true");
+    const stables = dialog.getByRole("group", { name: t("strategies.trigger.stablecoins") });
+    await expect(stables.getByRole("switch", { name: "USDC" })).toBeChecked();
+    await expect(stables.getByRole("switch", { name: "USDT" })).toBeChecked();
     await expect(dialog.getByRole("checkbox", { name: t("strategies.trigger.native", { symbol: "ETH" }) })).not.toBeChecked();
 
     // A new strategy starts paused: the switch under Deposits is off and is left off.

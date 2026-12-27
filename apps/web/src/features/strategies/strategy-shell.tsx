@@ -30,7 +30,7 @@ interface ShellProps {
  * tabs), a scrolling body and an optional fixed footer. Edits to the form never slide in from the side.
  */
 export function StrategyShell({ onOpenChange, tab, onTabChange, header, footer, bodyRef, children }: ShellProps) {
-  const mutedBody = tab === "performance";
+  const mutedBody = tab === "performance" || tab === "overview";
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
@@ -46,7 +46,15 @@ export function StrategyShell({ onOpenChange, tab, onTabChange, header, footer, 
       >
         <Tabs value={tab} onValueChange={onTabChange} className="contents">
           {header}
-          <div ref={bodyRef} className={cn("min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6", mutedBody && "bg-muted/30")}>
+          <div
+            ref={bodyRef}
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6",
+              mutedBody && "bg-muted/30",
+              tab === "overview" && "p-3 sm:p-5",
+              tab === "settings" && "max-sm:py-2",
+            )}
+          >
             {children}
           </div>
           {footer}
@@ -60,7 +68,7 @@ const TAB_LIST =
   "group-data-horizontal/tabs:h-10 h-10 w-full justify-start gap-0 overflow-x-auto rounded-none border-b bg-transparent p-0 px-2 [scrollbar-width:none] sm:gap-1 sm:px-4";
 const TAB = "h-full flex-none rounded-none px-2 text-[0.8125rem] sm:px-3 sm:text-sm group-data-horizontal/tabs:after:-bottom-px after:bg-primary";
 /** Two halves on a phone (a long label wraps instead of pushing the other button to its own row), side by side from sm up. */
-const ACTION = "h-auto min-h-9 flex-1 px-2 py-1.5 text-[0.8125rem] leading-tight whitespace-normal sm:flex-none sm:whitespace-nowrap";
+const ACTION = "h-auto min-h-9 flex-1 px-1.5 py-1.5 text-[0.8125rem] leading-tight whitespace-normal sm:flex-none sm:whitespace-nowrap";
 
 export type HeaderTab = "overview" | "deposit" | "settings" | "performance";
 
@@ -82,9 +90,9 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
   const t = useT();
   const empty = (s.state.potUsd ?? 0) === 0;
   return (
-    <header className="flex shrink-0 flex-col gap-3 pt-3 sm:pt-4">
+    <header className="flex shrink-0 flex-col gap-1.5 pt-3 sm:gap-3 sm:pt-4">
       {/* Phone: name and switch on the first line, the two actions as halves under them. Wider: one row. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 pr-14 sm:flex-nowrap sm:px-6 sm:pr-16">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 sm:flex-nowrap sm:px-6 sm:pr-16">
         <ChainIcon chain={s.chain} size={32} />
         <div className="flex min-w-0 flex-1 basis-0 flex-col gap-0.5">
           <DialogTitle className="line-clamp-2 text-base leading-snug font-semibold text-balance sm:text-lg">{s.name}</DialogTitle>
@@ -97,20 +105,20 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
           </DialogDescription>
         </div>
         <Switch
-          className="order-2 shrink-0 sm:order-4 sm:ml-1"
+          className="order-2 shrink-0 max-sm:mr-10 sm:order-4 sm:ml-2"
           checked={s.enabled}
           onCheckedChange={onToggle}
           aria-label={t(s.enabled ? "home.brief.pause" : "home.brief.start", { name: s.name })}
         />
-        <div className="order-3 flex w-full items-center gap-2 sm:w-auto">
-          <Button variant="ghost" className={ACTION} disabled={empty} onClick={onSpend} aria-label={t("strategies.card.spendPot")}>
+        <div className="order-3 flex w-full items-stretch gap-2 sm:w-auto">
+          <Button variant="secondary" className={ACTION} disabled={empty} onClick={onSpend} aria-label={t("strategies.card.spendPot")}>
             <PlayIcon data-icon="inline-start" />
             {/* The pot is on this screen, so a phone can do with the short label. */}
             <span className="sm:hidden">{t("strategies.status.spendNow")}</span>
             <span className="hidden sm:inline">{t("strategies.card.spendPot")}</span>
           </Button>
           {onFund && (
-            <Button variant="ghost" className={ACTION} disabled={!s.enabled} onClick={onFund}>
+            <Button variant="secondary" className={ACTION} disabled={!s.enabled} onClick={onFund}>
               <WalletIcon data-icon="inline-start" />
               {t("strategies.card.useBalance")}
             </Button>

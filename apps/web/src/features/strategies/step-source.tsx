@@ -72,7 +72,11 @@ export function StepSource({
           .join(", ");
   const formColumns = panel ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : undefined;
   return (
-    <Decision id={sectionId("source")} title={t("strategies.source.title")}>
+    <Decision
+      id={sectionId("source")}
+      title={t("strategies.source.title")}
+      className={panel && !canChooseAddress ? "max-md:[&>header]:sr-only max-md:gap-3" : ""}
+    >
       {canChooseAddress && !canDeriveAddress && (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
           {t("strategies.source.needsPhrase")}
@@ -117,7 +121,7 @@ export function StepSource({
           </div>
         </Reveal>
       ) : (
-        <Reveal key="existing" className="flex flex-col gap-5">
+        <Reveal key="existing" className="flex flex-col gap-3 sm:gap-5">
           <SettingRow
             id="s-wallet"
             label={t("strategies.source.wallet")}

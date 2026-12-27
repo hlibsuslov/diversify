@@ -38,6 +38,43 @@ test("the strategy overview leads with the asset names and spells out readiness"
   await expect(dialog.getByRole("button", { name: t("strategies.overview.previewNext") })).toBeVisible();
 });
 
+test("the estimated split distinguishes a deferred stock from what can be bought", async ({ page }) => {
+  const name = "Daily stocks and blue chips";
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  const split = dialog.getByRole("list", { name: t("strategies.overview.estimate") });
+  const deferred = t("strategies.readiness.label.deferred");
+  await expect(split.getByRole("listitem").filter({ hasText: "TSLAx" })).toContainText(deferred);
+  await expect(split.getByRole("listitem").filter({ hasText: "LINK" })).not.toContainText(deferred);
+  await expect(dialog.getByRole("meter")).toHaveAttribute("aria-valuenow", "2");
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect.poll(() => dialog.getByRole("tabpanel").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test("deposit stablecoins switch independently on a phone without enabling the native coin", async ({ page }) => {
+  const name = "Daily stocks and blue chips";
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/strategies");
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  await dialog.getByRole("tab", { name: t("strategies.dialog.tabSettings") }).click();
+  await chooseStrategySection(dialog, "source");
+  const stables = dialog.getByRole("group", { name: t("strategies.trigger.stablecoins") });
+  const usdc = stables.getByRole("switch", { name: "USDC" });
+  const usdt = stables.getByRole("switch", { name: "USDT" });
+  await expect(usdc).toBeChecked();
+  await expect(usdt).toBeChecked();
+  await expect(stables).toBeInViewport({ ratio: 0.99 });
+  await stables.getByText("USDC", { exact: true }).click();
+  await expect(usdc).not.toBeChecked();
+  await expect(usdt).toBeChecked();
+  await usdc.press("Space");
+  await expect(usdc).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: t("strategies.trigger.native", { symbol: "ETH" }) })).not.toBeChecked();
+  await expect(dialog.getByRole("button", { name: t("strategies.dialog.saveChanges") })).toBeDisabled();
+});
+
 test("the deposit tab keeps the QR and a compact fee summary on a shared surface", async ({ page }) => {
   const name = "Weekly rotation from ETH and USDC";
   await page.setViewportSize({ width: 1440, height: 900 });

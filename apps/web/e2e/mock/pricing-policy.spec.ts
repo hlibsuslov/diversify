@@ -351,7 +351,11 @@ test("the strategy's overview says its policy, why stocks wait and when the next
   await expect(readiness.getByText(t("strategies.stockPolicy.next.reference"))).toBeAttached();
   // The token set aside says its numbers, and under buying at once the session is never the reason.
   await readiness.getByText(t("strategies.readiness.label.deferred")).click();
-  await expect(readiness.getByText(t("strategies.readiness.hold.premium", { premium: "3.2%", limit: "2%" }))).toBeVisible();
+  await expect(
+    readiness
+      .getByRole("list", { name: t("strategies.readiness.waiting") })
+      .getByText(t("strategies.readiness.hold.premium", { premium: "3.2%", limit: "2%" })),
+  ).toBeVisible();
   await expect(dialog.getByText(t("strategies.readiness.label.awaiting_session"))).toHaveCount(0);
 });
 

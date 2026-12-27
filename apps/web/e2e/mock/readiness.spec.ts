@@ -27,5 +27,6 @@ test("token readiness: a strategy with money in its pot has every token ready", 
   const readiness = page.getByRole("region", { name: t("strategies.readiness.title") });
   await expect(readiness.getByRole("meter", { name: t("strategies.readiness.summary", { ready: 2, total: 2 }) })).toBeVisible();
   await expect(readiness).toContainText(t("strategies.readiness.allReady"));
-  await expect(readiness.getByRole("list")).toHaveCount(0);
+  await expect(readiness.getByRole("list", { name: t("strategies.readiness.waiting") })).toHaveCount(0);
+  await expect(readiness.getByRole("list", { name: t("strategies.overview.assets") }).getByRole("listitem")).toHaveCount(2);
 });
