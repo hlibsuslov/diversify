@@ -117,6 +117,10 @@ Checked against live quotes: `docs/research/2026-12-21-placement-check.md`.
 `GET /api/assets/catalog?kind&theme&buyUsd` (MCP `browse_assets`) lists assets by kind and theme, each row with the option the rules above
 rank first and its cost, or the reason there is none. It ranks nothing itself, reads stored measurements only and asks for none: an asset is
 measured when it is opened (ADR 0007). What an asset follows, what stands behind it (the metal, futures, miners) and its unit: `asset-rows.ts`, `funds.ts`.
+Without `kind` it is every kind in one list. `q` searches tickers, names, token symbols and a company's other names (the exact ticker first); `chains` and `issuers`
+take tokens away before the ranking, so each row's best is the best of what is left; `buyable`, `maxCostPct` and `sort` (`name`, `cost`) are about the whole list, not
+the page (`asset-find.ts`). A filter never makes anything buyable: the rules above judge what is left. A row's cost is one buy's price impact, venue fees and network
+fee together. The panel's "Find an asset" is this list, with a placement of the same buy over it when an asset is opened.
 Funds are told from companies by the Nasdaq Trader directory, read daily, with a snapshot in the code. Decision: ADR 0012.
 
 ## Examples (live pools, 2026-12-17)

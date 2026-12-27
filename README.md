@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg">
-  <img alt="hlixli logo" src="docs/media/logo.svg" width="96">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/mascot/hello.webp">
+  <img alt="The diversify mascot, a small blue octopus, waves hello" src="docs/media/mascot/hello-loop.webp" width="160">
 </picture>
 
 # diversify
@@ -16,7 +16,7 @@ stocks on DEXes and sends it to your cold wallet.**
 [![Node 24+](https://img.shields.io/badge/node-24%2B-2350d6.svg?logo=nodedotjs&logoColor=white)](#manual-node)
 [![Docker](https://img.shields.io/badge/docker-compose-2350d6.svg?logo=docker&logoColor=white)](#docker-compose)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Terminal](#terminal) · [AI agents](#ai-agents) · [Security](#safety-model) · [Docs](docs/ARCHITECTURE.md)
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Terminal](#terminal) · [AI agents](#ai-agents) · [Security](#safety-model) · [Three-page PDF](docs/diversify-how-it-works.pdf) · [Docs](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -592,6 +592,6 @@ The experimental non-custodial vault contracts (unaudited) live in
 
 ## License
 
-Code: [MIT](LICENSE). The hlixli name, logo and animation are © their owner and are not covered by the MIT license.
+Code: [MIT](LICENSE). The hlixli name, logo and animation, and the diversify mascot are © their owner and are not covered by the MIT license.
 
 The terminal recording is made by `node scripts/cli-demo/record.mjs` from test data. README images are taken from the mock panel by `node apps/web/scripts/capture-screens.mjs`.

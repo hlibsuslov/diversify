@@ -44,7 +44,10 @@ fund holds, and Ondo tokens on Solana could not be proven liquid.
 9. **`GET /api/assets/catalog`** reads stored measurements and ranks with `rankPlacements`. A page queues at most 5 measurements (ADR 0007's
    budget and places); what isn't measured says so. A ranked page is kept 30 seconds. Looks and pages stop at 60% of a day's budget; the
    rest is for baskets and tokens about to be bought. *2026-12-26:* a page queues nothing: looking through a list is not asking about its
-   assets (ADR 0007, point 1). An asset is measured when it is opened.
+   assets (ADR 0007, point 1). An asset is measured when it is opened. *2026-12-27:* the catalog searches, filters and sorts over the whole list; a question about costs ranks
+   every asset it names. What is kept is a buy's ranked rows, not pages: orders, filters and requests at the same time share them. A row that is
+   shown is at most 30 seconds old, the order it stands in two minutes. On 1,500 assets with 4,500 tokens and 75 in the queue the first such
+   question takes 0.95 s on a desktop and the next ones 5 ms (2026-12-27; the Raspberry Pi is slower, not measured).
 10. **A stock's alternative is a token of the same share.** A new one that isn't is refused (`other_share`). One saved before stays in the
     basket, but the engine doesn't buy it when its ISIN, or its ticker and company, are known to be others, and the owner is warned.
     What can't be told apart is bought as before.
