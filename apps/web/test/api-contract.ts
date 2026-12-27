@@ -27,7 +27,9 @@ import {
   AuthLinkChallengeRequest,
   AuthLinkRequest,
   AuthSession,
+  ConnectInfo,
   DeviceLoginRequest,
+  DeviceWaiting,
   HostedInvite,
   HostedInvited,
   PublicDoor,
@@ -251,6 +253,8 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: Ok,
     samples: () => [{ path: "/auth/device/approve", body: { userCode: "BCDF-GHJK", password: PASSWORD } }],
   },
+  "GET /auth/device/waiting": { declared: "DeviceWaiting", schema: DeviceWaiting, samples: () => [{ path: "/auth/device/waiting" }] },
+  "GET /auth/device/connect-info": { declared: "ConnectInfo", schema: ConnectInfo, samples: () => [{ path: "/auth/device/connect-info" }] },
   "GET /auth/device/door": { declared: "PublicDoor", schema: PublicDoor, samples: () => [{ path: "/auth/device/door" }] },
   "POST /auth/device/invite": {
     declared: "HostedInvited",

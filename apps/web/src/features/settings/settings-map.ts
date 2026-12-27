@@ -154,8 +154,11 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     sections: [
       { id: "api-keys", label: "settings.keys.title", words: "token secret scope read control admin full revoke ключі" },
       { id: "key-limits", label: "settings.shell.keyLimits.title", words: "send buy daily limit ліміт ключів" },
-      { id: "connect", label: "settings.mcpTitle", words: "mcp claude codex cursor agent code агент" },
-      { id: "hosted", label: "settings.hosted.title", words: "chatgpt claude internet public door one-time code інтернет" },
+      {
+        id: "connect",
+        label: "settings.guide.title",
+        words: "mcp claude codex cursor chatgpt gemini agent code ssh internet public door one-time агент код інтернет",
+      },
     ],
   },
   {
@@ -233,6 +236,7 @@ export function legacyTarget(pathname: string, search = "", hash = ""): string |
   if (path === "/settings/account" && name === "vault") return `/settings/security${search}#vault-access`;
   if (path === "/settings/sources" && name === "rpc") return `/settings/connections${search}#rpc`;
   if (path === "/settings/integrations" && name === "integration-telegram") return `/settings/notifications${search}#telegram`;
+  if (path === "/settings/integrations" && name === "hosted") return `/settings/integrations${search}#connect`;
   if (path === "/settings/integrations" && name === "integration-agents") return `/settings/integrations${search}#api-keys`;
   return null;
 }

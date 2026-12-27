@@ -10,7 +10,7 @@ import { DEVICE_CODE, typedCode } from "@/lib/code-entry";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { qk } from "@/lib/query-keys";
-import { type DeviceAsking, DeviceCodeForm, useDeviceCode } from "./device-code";
+import type { DeviceAsking, useDeviceCode } from "./device-code";
 import { GrantForm, type Granted } from "./grant-form";
 import { sharedAsOwn } from "./key-bounds-model";
 import { codeFromHash } from "./terminal-code";
@@ -18,15 +18,10 @@ import { codeFromHash } from "./terminal-code";
 /** The terminal asks every 2 seconds and the key is made when it does: the list is read again once it must be there. */
 const COLLECTED_MS = 3_000;
 
-/** Gives a terminal or an agent the API key it asks for: its code, then who asks, what the key may do, and the owner's yes. */
-export function ConnectByCode() {
-  const t = useT();
-  const { hash } = useLocation();
+/** A printed link (`#connect=CODE`) only asks who is there: nothing is given before the owner says so. */
+export function useConnectLink(device: ReturnType<typeof useDeviceCode>) {
+  const { hash, search } = useLocation();
   const navigate = useNavigate();
-  const device = useDeviceCode("key");
-  const settings = useSettings().data;
-
-  // The link only asks who is there: nothing is given before the owner says so.
   const looked = useRef<string | null>(null);
   useEffect(() => {
     const linked = codeFromHash(hash, "connect");
@@ -35,37 +30,46 @@ export function ConnectByCode() {
     if (!linked) return;
     device.another();
     device.lookUp(linked);
-    void navigate({ hash: "connect" }, { replace: true });
-  }, [hash, device, navigate]);
+    void navigate({ search, hash: "connect" }, { replace: true });
+  }, [hash, search, device, navigate]);
+}
 
+/** Who asks, what the key may do, and the owner's yes. `onApproved`: the key's name and when it was asked for. */
+export function ApprovalDialog({ device, onApproved }: { device: ReturnType<typeof useDeviceCode>; onApproved: (name: string, since: string) => void }) {
+  const settings = useSettings().data;
+  const approved = useRef(false);
   return (
-    <>
-      <DeviceCodeForm
-        id="connect-code"
-        label={t("settings.connect.code")}
-        device={device}
-        texts={{
-          after: t("settings.mcp.note"),
-          next: t("settings.connect.next"),
-          unknownCode: t("settings.connect.unknownCode"),
-          done: (name) => t("settings.connect.done", { name }),
+    <Dialog open={device.asking !== null && settings !== undefined} onOpenChange={(open) => !open && device.close()}>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        // Starts at the question, not at a choice that is already made.
+        onOpenAutoFocus={(e) => {
+          approved.current = false;
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
         }}
-      />
-      <Dialog open={device.asking !== null && settings !== undefined} onOpenChange={(open) => !open && device.close()}>
-        <DialogContent
-          className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
-          // Starts at the question, not at a choice that is already made.
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            (e.currentTarget as HTMLElement).focus();
-          }}
-        >
-          {device.asking && settings && (
-            <Approval key={device.asking.userCode} asking={device.asking} settings={settings} onDone={device.finish} onClose={device.close} />
-          )}
-        </DialogContent>
-      </Dialog>
-    </>
+        // After a yes the code field folds away: the focus goes on to the step that follows.
+        onCloseAutoFocus={(e) => {
+          if (!approved.current) return;
+          e.preventDefault();
+          requestAnimationFrame(() => document.querySelector<HTMLElement>('#connect [aria-current="step"] summary')?.focus({ preventScroll: true }));
+        }}
+      >
+        {device.asking && settings && (
+          <Approval
+            key={device.asking.userCode}
+            asking={device.asking}
+            settings={settings}
+            onDone={(name) => {
+              approved.current = true;
+              onApproved(name, device.asking?.startedAt ?? "");
+              device.finish(name);
+            }}
+            onClose={device.close}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -6,7 +6,8 @@
  * manual-stuck: the owner's own transfer stopped for them after its burn;
  * measuring: every token looked at waits in the liquidity queue, its last profile shown meanwhile;
  * buying: a buy is due when a token's check starts; no-answer: no venue answers a check; budget: the day's checks are used up;
- * errors: the same failures on several buys and chains)
+ * errors: the same failures on several buys and chains;
+ * no-https: the setup guide knows no https address)
  */
 import {
   AvailabilityCheckRequest,
@@ -114,6 +115,8 @@ import {
   NO_KEY_BOUNDS,
   widensBounds,
   withBounds,
+  MCP_CLIENTS,
+  profileFor,
 } from "@diversify/shared";
 import type { BatchPreview } from "@/lib/types";
 import { setTokenIconResolver } from "@/components/common/token-icon";
@@ -422,11 +425,35 @@ let mockSessions: AuthSession[] = [
 /** A terminal waits to sign in with the first code, an agent for a key with the second. */
 const MOCK_TERMINAL = "BCDFGHJK";
 const MOCK_AGENT = "KLMNPQRS";
+/** Who waits for a key in the mock: the line the guide shows is "pasted" by itself once the panel has looked twice. */
+let asking: { name: string; startedAt: string } | null = null;
+let looks = 0;
+/** The AI "calls" a little after its key is made. */
+const CALLS_MS = 6000;
+function callsLater(key: { agentSeenAt: string | null }) {
+  setTimeout(() => (key.agentSeenAt = new Date().toISOString()), CALLS_MS);
+}
+function askedFor(): string {
+  const q = new URLSearchParams(window.location.search);
+  const client = MCP_CLIENTS.find((c) => c === q.get("client")) ?? "claude-code";
+  return `${profileFor(client, q.get("where") === "server" ? "" : (q.get("machine") ?? "laptop"))}@laptop`;
+}
+route("GET", "/auth/device/waiting", () => {
+  if (!asking && ++looks >= 2) asking = { name: askedFor(), startedAt: new Date(Date.now() - 1000).toISOString() };
+  return { waiting: asking ? [{ ...asking, ip: "192.168.1.20", grant: "key", scope: "full" }] : [] };
+});
+/** ?mock=no-https: a panel that knows no https address, so SSH is the only way. */
+route("GET", "/auth/device/connect-info", () => ({
+  launch: { command: "docker", args: ["exec", "-i", "diversify-on-demand", "node", "apps/mcp/src/cli.ts"] },
+  hosts: flags.has("no-https") ? ["127.0.0.1"] : ["diversify.example.ts.net"],
+  https: !flags.has("no-https"),
+  clientPackage: "/cli/diversify.tgz",
+}));
 const typedCode = (code: unknown) => String(code).replace(/[\s-]/g, "").toUpperCase();
 route("POST", "/auth/device/lookup", ({ body }) => {
   const code = typedCode(body.userCode);
   const about = { ip: "192.168.1.20", startedAt: new Date(Date.now() - 60_000).toISOString() };
-  if (code === MOCK_AGENT) return { name: "claude-code@laptop", ...about, grant: "key", scope: "full" };
+  if (code === MOCK_AGENT) return { name: "claude-code@laptop", ...about, ...asking, grant: "key", scope: "full" };
   if (code !== MOCK_TERMINAL) throw new MockHttpError(404, "unknown_code", "That code is wrong or has expired: run the command in the terminal again");
   return { name: "owner@laptop", ...about, grant: "session" };
 });
@@ -436,15 +463,20 @@ route("POST", "/auth/device/approve", ({ body }) => {
   if (body.password === "wrong") throw new MockHttpError(401, "wrong_password", "Wrong password");
   if (body.key) {
     const { name, scope, bounds } = body.key;
-    db.apiKeys.unshift({
+    const made = {
       id: seed.newId("k"),
       name,
       scope,
       createdAt: hoursFromNow(0),
       lastUsedAt: null,
+      agentSeenAt: null,
       bounds: withBounds(NO_KEY_BOUNDS, bounds ?? {}),
       remote: false,
-    });
+    };
+    db.apiKeys.unshift(made);
+    asking = null;
+    looks = 0;
+    callsLater(made);
     return { ok: true };
   }
   mockSessions = [
@@ -467,17 +499,22 @@ route("POST", "/auth/device/invite", ({ body }) => {
   if (!MOCK_DOOR) throw new MockHttpError(409, "no_public_door", "Hosted apps can't reach this engine yet");
   requireMasterPassword(body.password);
   const { name, scope, bounds } = body.key;
+  // Before the key, as on the server: the panel reads from the code's end when it was asked for.
+  const expiresAt = hoursFromNow(1 / 6);
   // The app comes for its key at once: here nobody pastes the code.
-  db.apiKeys.unshift({
+  const made = {
     id: seed.newId("k"),
     name,
     scope,
     createdAt: hoursFromNow(0),
     lastUsedAt: null,
+    agentSeenAt: null,
     bounds: withBounds(NO_KEY_BOUNDS, bounds),
     remote: true,
-  });
-  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt: hoursFromNow(1 / 6) };
+  };
+  db.apiKeys.unshift(made);
+  callsLater(made);
+  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt };
 });
 route("GET", "/auth/sessions", () => mockSessions);
 /** As the server: one that signed in after this browser takes the master password. */
@@ -2817,10 +2854,12 @@ route("POST", "/api-keys", ({ body }) => {
     scope: body.scope,
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
+    agentSeenAt: null,
     bounds,
     remote: body.remote ?? false,
   };
   db.apiKeys.unshift(key);
+  if (key.remote) callsLater(key);
   return { ...key, secret: `acr_${seed.hex(48)}` };
 });
 route("PATCH", "/api-keys/:id", ({ params, body }) => {
