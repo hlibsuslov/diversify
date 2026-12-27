@@ -17,7 +17,7 @@ test("the shared header keeps just the privacy and account buttons at desktop an
   }
 });
 
-for (const width of [1440, 1920, 3440]) {
+for (const width of [1440, 1920]) {
   test(`at ${width}px every page column is centered`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     for (const path of PAGES) {
@@ -33,17 +33,37 @@ for (const width of [1440, 1920, 3440]) {
   });
 }
 
-test("on a 21:9 screen a wide page uses the width, on the same axis as the header", async ({ page }) => {
-  await page.setViewportSize({ width: 3440, height: 1440 });
-  for (const path of ["/", "/portfolio", "/strategies", "/strategies/baskets", "/strategies/tokens", "/wallets"]) {
-    await page.goto(path);
-    const column = page.locator("main > *").first();
-    await expect(column).toBeVisible();
-    const widths = await Promise.all(
-      [column, page.getByRole("banner").locator("> div")].map((el) => el.evaluate((node) => node.getBoundingClientRect().width)),
+test("past a laptop the column grows once, stops and keeps the composition of the page", async ({ page }) => {
+  const header = page.getByRole("banner").locator("> div");
+  const column = page.locator("main > *").first();
+  const box = (el: typeof column) => el.evaluate((node) => node.getBoundingClientRect().toJSON() as DOMRect);
+  /** How many tracks each grid of the page has: what is side by side (`auto-fit` keeps empty ones at 0px). */
+  const grids = () =>
+    page.locator("main *").evaluateAll((all) =>
+      all.flatMap((el) => {
+        const style = getComputedStyle(el);
+        return style.display === "grid" && el.getClientRects().length ? [style.gridTemplateColumns.split(" ").filter((track) => track !== "0px").length] : [];
+      }),
     );
-    expect(widths[0], `${path} is wide`).toBeGreaterThan(3000);
-    // The header box includes its gutters, the page column does not.
-    expect(widths[1], `${path} shares the frame`).toBeGreaterThanOrEqual(widths[0] ?? 0);
+  for (const path of ["/", "/portfolio", "/wallets"]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(path);
+    await expect(column).toBeVisible();
+    await expect(page.locator('main [data-slot="skeleton"]')).toHaveCount(0);
+    const laptop = await grids();
+    const widths: number[] = [];
+    for (const width of [1920, 3440]) {
+      await page.setViewportSize({ width, height: 1440 });
+      await expect.poll(grids, { message: `${path} at ${width}px is composed as at 1440px` }).toEqual(laptop);
+      const [inner, outer] = [await box(column), await box(header)];
+      expect(
+        Math.abs(inner.left - ((await page.evaluate(() => document.documentElement.clientWidth)) - inner.right)),
+        `${path} is centered`,
+      ).toBeLessThanOrEqual(1);
+      expect(Math.abs(inner.x + inner.width / 2 - (outer.x + outer.width / 2)), `${path} shares the axis of the header`).toBeLessThanOrEqual(1);
+      expect(outer.width - inner.width, `${path} is as wide as the header's content`).toBeLessThanOrEqual(90);
+      widths.push(inner.width);
+    }
+    expect(widths[1], `${path} stops growing`).toBe(widths[0]);
   }
 });

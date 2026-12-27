@@ -26,7 +26,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed (wide screens and the token list)
 
-- Pages use the width of the screen, up to a 21:9 ultrawide; text and forms keep a readable width.
+- Screens wider than a usual laptop (from 1536 px) get a slightly wider column, 1600 px instead of 1440; pages are composed as on a laptop.
 - The token list has numbered pages and 50, 100, 250 or 500 tokens on a page. The page and its size are in the address, and Back returns to the page before.
 - The line with the age of each token source is gone from Tokens; only a source that is out of date is named.
 
