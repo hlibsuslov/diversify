@@ -1,17 +1,15 @@
-import { Link } from "react-router";
-import { ArrowRightIcon, CheckIcon, ExternalLinkIcon, ReceiptTextIcon } from "lucide-react";
+import { CheckIcon, ExternalLinkIcon, ReceiptTextIcon } from "lucide-react";
 import { explorerUrl, formatUnits, NATIVE, type Execution } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { SectionHead, Surface } from "@/components/common/section";
-import { WidgetEmpty } from "./widget-parts";
+import { Widget, WidgetEmpty, WidgetLink } from "./widget-parts";
 import { ErrorState } from "@/components/common/states";
 import { ExecutionStatusBadge } from "@/components/common/status-badges";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useExecutions } from "@/hooks/use-activity";
 import { useAssetMetaState } from "@/hooks/use-tokens";
-import { formatUsd, timeAgo } from "@/lib/format";
+import { formatDateTime, formatUsd, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 
 const SHOWN = 6;
@@ -24,13 +22,13 @@ function BuyRow({ ex }: { ex: Execution }) {
   const done = ex.status === "confirmed";
 
   return (
-    <li className="flex items-center gap-4 px-5 py-4 sm:gap-5 sm:px-7">
+    <li className="flex items-center gap-3 px-4 py-2.5 @md:gap-4 @md:px-5">
       <span className="relative shrink-0">
         <TokenIcon chain={ex.chain} asset={ex.assetOut ?? NATIVE} symbol={meta?.symbol} size="lg" />
         <ChainIcon chain={ex.chain} size={16} className="absolute -right-1 -bottom-1 rounded-full bg-card ring-2 ring-card" />
       </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="truncate text-base font-semibold tabular-nums">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="text-[15px] wrap-anywhere font-semibold tabular-nums">
           {meta && out ? (
             <>
               {formatUnits(out, meta.decimals, 4)} <span className="font-medium text-muted-foreground">{meta.symbol}</span>
@@ -41,18 +39,18 @@ function BuyRow({ ex }: { ex: Execution }) {
             <span className="text-muted-foreground">{meta?.symbol ?? t("home.recent.token")}</span>
           )}
         </div>
-        <p className="text-sm text-muted-foreground tabular-nums">{formatUsd(ex.usdValue)}</p>
+        <p className="text-[13px] text-muted-foreground tabular-nums">{formatUsd(ex.usdValue)}</p>
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1 text-right">
+      <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
         {done ? (
           <span className="flex items-center gap-1 text-sm text-success">
             <CheckIcon className="size-4" aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("status.execution.confirmed")}</span>
+            <span className="sr-only @sm:not-sr-only">{t("status.execution.confirmed")}</span>
           </span>
         ) : (
           <ExecutionStatusBadge status={ex.status} />
         )}
-        <time dateTime={ex.createdAt} className="text-sm text-muted-foreground tabular-nums">
+        <time title={formatDateTime(ex.createdAt)} dateTime={ex.createdAt} className="text-[13px] text-muted-foreground tabular-nums">
           {timeAgo(ex.createdAt)}
         </time>
       </div>
@@ -76,18 +74,7 @@ export function RecentBuys() {
   const buys = (q.data?.items ?? []).filter((e) => BUY_KINDS.includes(e.kind)).slice(0, SHOWN);
 
   return (
-    <section aria-labelledby="home-recent" className="flex flex-col gap-4">
-      <SectionHead
-        id="home-recent"
-        title={t("home.recent.title")}
-        action={
-          <Button asChild variant="ghost" size="lg">
-            <Link to="/activity">
-              {t("nav.activity")} <ArrowRightIcon data-icon="inline-end" />
-            </Link>
-          </Button>
-        }
-      />
+    <Widget id="home-recent" title={t("home.recent.title")} action={<WidgetLink to="/activity">{t("nav.activity")}</WidgetLink>}>
       {q.isPending ? (
         <div className="flex flex-col gap-3" role="status" aria-label={t("home.recent.loading")}>
           {[0, 1, 2].map((i) => (
@@ -99,14 +86,14 @@ export function RecentBuys() {
       ) : buys.length === 0 ? (
         <WidgetEmpty icon={ReceiptTextIcon} title={t("home.recent.none")} description={t("home.recent.noneDesc")} />
       ) : (
-        <Surface className="overflow-hidden">
-          <ul className="divide-y divide-border/70">
+        <div className="overflow-hidden">
+          <ul>
             {buys.map((ex) => (
               <BuyRow key={ex.id} ex={ex} />
             ))}
           </ul>
-        </Surface>
+        </div>
       )}
-    </section>
+    </Widget>
   );
 }

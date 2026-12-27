@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { goToSettingsPage } from "../support/app.ts";
+import { goToSettingsPage, stillness } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t, tPlural } from "../support/i18n.ts";
 
@@ -20,6 +20,7 @@ const rowButton = (page: Page, id: string) => row(page, id).locator("> div > but
 async function openRow(page: Page, id: string): Promise<Locator> {
   await rowButton(page, id).click();
   await expect(rowButton(page, id)).toHaveAttribute("aria-expanded", "true");
+  await stillness(row(page, id));
   return row(page, id).locator("section");
 }
 

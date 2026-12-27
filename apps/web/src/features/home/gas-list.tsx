@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { FuelIcon } from "lucide-react";
 import type { Strategy, Wallet } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
-import { Surface } from "@/components/common/section";
 import { ErrorState } from "@/components/common/states";
 import { GasStatus } from "@/features/strategies/address-bits";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -53,19 +52,22 @@ export function GasList() {
       ) : rows.length === 0 ? (
         <WidgetEmpty icon={FuelIcon} title={t("home.gasList.emptyTitle")} description={t("home.gasList.emptyDesc")} />
       ) : (
-        <Surface className="overflow-hidden">
-          <ul className="grid grid-cols-1 divide-y divide-border/70 @3xl:grid-cols-2 @3xl:divide-y-0">
+        <div className="overflow-hidden">
+          <ul className="grid grid-cols-1 @5xl:grid-cols-2">
             {rows.map(({ wallet, name }) => (
-              <li key={wallet.id} className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-x-3.5 gap-y-1.5 px-5 py-4 sm:px-6">
+              <li
+                key={wallet.id}
+                className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-4 py-2.5 @md:grid-cols-[1.5rem_minmax(0,1fr)_auto] @md:items-center @md:px-5"
+              >
                 <ChainIcon chain={wallet.chain} size={24} />
-                <p className="truncate text-base font-semibold" title={name}>
+                <p className="wrap-anywhere text-[15px] font-semibold" title={name}>
                   {name}
                 </p>
-                <GasStatus wallet={wallet} className="col-start-2" compact />
+                <GasStatus wallet={wallet} className="col-start-2 @md:col-start-3 @md:max-w-60 @md:items-end" compact />
               </li>
             ))}
           </ul>
-        </Surface>
+        </div>
       )}
     </Widget>
   );

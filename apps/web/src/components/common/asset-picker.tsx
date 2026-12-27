@@ -38,6 +38,8 @@ import { cn } from "@/lib/utils";
 import { useLiquidityLookup } from "@/hooks/use-liquidity";
 import { ChainIcon, ChainLabel } from "./chain-icon";
 import { useLiquidityDetails } from "./liquidity-details";
+import { LivelyMascot } from "./lively-mascot";
+import { play } from "./mascot-stage";
 import { PickerPlaces } from "./picker-places";
 import { Entries, PickerHead, stepBadge, type RowState } from "./picker-rows";
 import { TokenIcon } from "./token-icon";
@@ -137,6 +139,7 @@ export function AssetPicker(props: AssetPickerProps) {
         }}
       >
         <DialogHeader className="flex-row items-center gap-2 px-5 pt-5 pb-1 pr-14 sm:px-6 sm:pr-14">
+          <LivelyMascot leads="window" mood="look" className="-my-2.5 -ml-2 size-12" />
           <DialogTitle className="text-xl font-semibold">{props.title}</DialogTitle>
           {(CHAINS[props.chain].testnet || (props.selection.mode === "single" && !props.selection.onPickRef)) && (
             <ChainLabel chain={props.chain} size={14} className="text-xs text-muted-foreground" />
@@ -147,6 +150,20 @@ export function AssetPicker(props: AssetPickerProps) {
       </DialogContent>
     </Dialog>
   );
+}
+
+function remember(tokens: readonly PickerTokenRef[]) {
+  try {
+    for (const on of new Set(tokens.map((token) => token.chain))) {
+      rememberRecent(
+        localStorage,
+        on,
+        tokens.filter((token) => token.chain === on).map((token) => token.address),
+      );
+    }
+  } catch {
+    // Storage blocked: Recent is a convenience.
+  }
 }
 
 function Picker({
@@ -265,20 +282,6 @@ function Picker({
   const canImport =
     !all && looksLikeAddress(q) && !options.some((o) => assetKey(chain, o.address) === assetKey(chain, q)) && !main.isFetching && section !== "recent";
 
-  function remember(tokens: readonly PickerTokenRef[]) {
-    try {
-      for (const on of new Set(tokens.map((token) => token.chain))) {
-        rememberRecent(
-          localStorage,
-          on,
-          tokens.filter((token) => token.chain === on).map((token) => token.address),
-        );
-      }
-    } catch {
-      // Storage blocked: Recent is a convenience.
-    }
-  }
-
   function choose(token: PickerTokenRef, symbol: string) {
     if (selection.mode === "single") {
       if (token.address !== NATIVE) remember([token]);
@@ -287,6 +290,7 @@ function Picker({
       onOpenChange(false);
       return;
     }
+    if (!selectedKeys.has(tokenRefKey(token)) && !full) play("nod");
     setSelected((current) => toggleSelection(current, { ...token, symbol }, { taken: takenKeys, room }));
   }
 

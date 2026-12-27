@@ -25,10 +25,14 @@ const usdCompact = perLocale((l) => currency(l, { notation: "compact", maximumFr
 const integer = perLocale((l) => new Intl.NumberFormat(INTL_TAG[l], { maximumFractionDigits: 0 }));
 const dateTime = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }));
 const dateOnly = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "2-digit", month: "short", year: "numeric" }));
+const dateUtc = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }));
 const dayShort = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "2-digit", month: "short" }));
 const clock = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { hour: "2-digit", minute: "2-digit", hour12: false }));
 const dayLong = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { weekday: "short", day: "numeric", month: "long", timeZone: "UTC" }));
 const dayLongYear = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }));
+const dayUtc = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { day: "numeric", month: "short", timeZone: "UTC" }));
+const monthUtc = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { month: "short", timeZone: "UTC" }));
+const monthYearUtc = perLocale((l) => new Intl.DateTimeFormat(DATE_TAG[l], { month: "short", year: "numeric", timeZone: "UTC" }));
 const fixed = (digits: number) => new Intl.NumberFormat(INTL_TAG[getLocale()], { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /** Hand-built price text uses "." decimals; swap in the language's separator and put "$" where the language wants it. */
@@ -146,6 +150,16 @@ export function formatDay(day: string): string {
   const d = new Date(day);
   return Number.isNaN(d.getTime()) ? day : dayShort().format(d);
 }
+
+/** Calendar days (YYYY-MM-DD) as the server counted them, whatever the viewer's time zone: "13 Dec", "7 – 13 Dec". */
+export const formatDays = (from: string, to = from): string =>
+  from === to ? dayUtc().format(new Date(from)) : dayUtc().formatRange(new Date(from), new Date(to));
+
+/** The same day with its year: "13 Dec 2026". */
+export const formatDayOfYear = (day: string): string => dateUtc().format(new Date(day));
+
+/** The month of a calendar day: "Dec", "Dec 2026". */
+export const formatMonth = (day: string, withYear: boolean): string => (withYear ? monthYearUtc() : monthUtc()).format(new Date(day));
 
 export function timeAgo(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return EM_DASH;

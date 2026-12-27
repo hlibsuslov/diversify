@@ -1,4 +1,4 @@
-import { formatUnits, type ChainKey } from "@diversify/shared";
+import { CHAIN_STABLES, formatUnits, type ChainKey } from "@diversify/shared";
 import { useAssetMetaState } from "@/hooks/use-tokens";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -57,10 +57,12 @@ export function AssetSymbol({
 }) {
   const { meta, pending } = useAssetMetaState(chain, asset);
   if (!asset) return <span className="text-muted-foreground">{"—"}</span>;
+  // A chain's own stablecoins have a name without the catalog, too.
+  const symbol = meta?.symbol ?? CHAIN_STABLES[chain].find((s) => s.address === asset)?.symbol;
   return (
     <span className={cn("inline-flex items-center gap-1.5 align-middle", className)}>
-      {icon && <TokenIcon chain={chain} asset={asset} symbol={meta?.symbol} size={iconSize} />}
-      {pending ? <InlineSkeleton className="w-10" /> : <span className="font-medium">{meta?.symbol ?? "token"}</span>}
+      {icon && <TokenIcon chain={chain} asset={asset} symbol={symbol} size={iconSize} />}
+      {pending ? <InlineSkeleton className="w-10" /> : <span className="font-medium">{symbol ?? "token"}</span>}
     </span>
   );
 }

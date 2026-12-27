@@ -16,7 +16,7 @@ export function VaultGate({ children }: { children: ReactNode }) {
   // A later check that fails keeps the page: a locked vault is an answer, not an error.
   if (!vault.data) {
     return (
-      <QuietShell>
+      <QuietShell mood="away">
         <Notice
           contentRole="alert"
           tone="danger"

@@ -99,7 +99,7 @@ function Gates() {
   // A later check that fails keeps the page, and what is typed on it: an ended session is an answer, not an error.
   if (!session.data) {
     return (
-      <AuthLayout title={t("app.cannotReach")} description={t("app.cannotReachDesc")}>
+      <AuthLayout mood="away" title={t("app.cannotReach")} description={t("app.cannotReachDesc")}>
         <ErrorState error={session.error} onRetry={() => void session.refetch()} />
       </AuthLayout>
     );

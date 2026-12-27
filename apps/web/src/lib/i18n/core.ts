@@ -6,7 +6,6 @@ export type Locale = "en" | "uk";
 export const LOCALES: readonly Locale[] = ["en", "uk"];
 /** Native names, never translated: a reader must be able to find their own language. */
 export const LOCALE_NAME: Record<Locale, string> = { en: "English", uk: "Українська" };
-export const LOCALE_CODE: Record<Locale, string> = { en: "EN", uk: "UK" };
 /** BCP 47 tag handed to Intl for each interface language. */
 export const INTL_TAG: Record<Locale, string> = { en: "en-US", uk: "uk-UA" };
 

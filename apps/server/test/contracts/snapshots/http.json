@@ -6902,6 +6902,36 @@
      "maximum": 1000000,
      "type": "number"
     },
+    "buyable": {
+     "type": "boolean"
+    },
+    "chains": {
+     "items": {
+      "enum": [
+       "ethereum",
+       "bsc",
+       "solana",
+       "sepolia",
+       "bsc-testnet",
+       "solana-devnet",
+       "mock"
+      ],
+      "type": "string"
+     },
+     "maxItems": 50,
+     "type": "array"
+    },
+    "desc": {
+     "type": "boolean"
+    },
+    "issuers": {
+     "items": {
+      "maxLength": 40,
+      "type": "string"
+     },
+     "maxItems": 50,
+     "type": "array"
+    },
     "kind": {
      "enum": [
       "crypto",
@@ -6917,11 +6947,27 @@
      "minimum": 1,
      "type": "integer"
     },
+    "maxCostPct": {
+     "exclusiveMinimum": 0,
+     "maximum": 100,
+     "type": "number"
+    },
     "offset": {
      "default": 0,
      "maximum": 10000,
      "minimum": 0,
      "type": "integer"
+    },
+    "q": {
+     "maxLength": 100,
+     "type": "string"
+    },
+    "sort": {
+     "enum": [
+      "name",
+      "cost"
+     ],
+     "type": "string"
     },
     "strategyId": {
      "maxLength": 64,
@@ -6949,11 +6995,16 @@
       "commodity_basket"
      ],
      "type": "string"
+    },
+    "underlyings": {
+     "items": {
+      "maxLength": 40,
+      "type": "string"
+     },
+     "maxItems": 50,
+     "type": "array"
     }
    },
-   "required": [
-    "kind"
-   ],
    "type": "object"
   },
   "GET /api/assets/catalog 200": {
@@ -6963,20 +7014,78 @@
     "buyUsd": {
      "type": "number"
     },
+    "chains": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "chain": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "count": {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "chain",
+       "count"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
     "fundsAsOf": {
      "type": [
       "string",
       "null"
      ]
     },
+    "issuers": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "count": {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "type": "integer"
+       },
+       "issuer": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "issuer",
+       "count"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
     "kind": {
-     "enum": [
-      "crypto",
-      "stock",
-      "etf",
-      "commodity"
-     ],
-     "type": "string"
+     "anyOf": [
+      {
+       "enum": [
+        "crypto",
+        "stock",
+        "etf",
+        "commodity"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "rows": {
      "items": {

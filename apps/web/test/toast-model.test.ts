@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { BridgeOp, Deposit, Execution } from "@diversify/shared";
-import { batchOutcome, claim, Group, groupLine, moveNews, paysInto, toastAmount } from "../src/features/live/toast-model.ts";
+import type { BridgeOp, Deposit, Execution, TraceLeg } from "@diversify/shared";
+import { batchOutcome, claim, Group, groupLine, moveNews, outcomeMood, paysInto, toastAmount } from "../src/features/live/toast-model.ts";
 
 const deposit = { id: "d1", status: "confirmed", simulated: false, walletId: "w1" } as Deposit;
 
@@ -23,6 +23,20 @@ describe("who a deposit is for", () => {
   });
 });
 
+describe("the mascot over a finished batch", () => {
+  const mood = (kind: "bought" | "failed", bought: number, total: number) =>
+    outcomeMood({ kind, assets: Array.from({ length: bought }, () => "0x"), total, unknown: false });
+  it("dances only for a whole basket", () => {
+    expect(mood("bought", 3, 3)).toBe("happy");
+    expect(mood("bought", 2, 3)).toBe("glad");
+    expect(mood("bought", 1, 1)).toBe("glad");
+  });
+  it("tells a part from nothing", () => {
+    expect(mood("failed", 1, 2)).toBe("partial");
+    expect(mood("failed", 0, 2)).toBe("sad");
+  });
+});
+
 describe("a finished batch", () => {
   const leg = (status: Execution["status"], assetOut: string, extra: Partial<Execution> = {}) => ({
     execution: { kind: "auto_buy", status, assetOut, usdValue: 2.5, error: null, errorCode: null, ...extra } as Execution,
@@ -36,12 +50,39 @@ describe("a finished batch", () => {
       usd: 5,
       failed: null,
       total: 2,
+      unknown: false,
     });
   });
 
   it("is a failure with the failed buy's error when something did not work", () => {
     const out = batchOutcome({ health: "partial", legs: [leg("confirmed", "a"), leg("failed", "b", { error: "boom", dvfCode: "DVF-BUY-004" })] });
     expect(out).toMatchObject({ kind: "failed", failed: { code: "DVF-BUY-004" }, assets: ["a"], total: 2 });
+  });
+
+  it("is in doubt, not failed, while a signed transfer of it is not settled; one the network refused has failed", () => {
+    const sent = (error: string) => ({
+      ...leg("confirmed", "a"),
+      delivery: { execution: leg("failed", "a", { fundsStatus: "UNVERIFIED", error }).execution } as TraceLeg["delivery"],
+    });
+    const mood = (error: string) => outcomeMood(batchOutcome({ health: "partial", legs: [sent(error)] })!);
+    expect(mood("Transaction looks expired, but no node can prove that it never landed")).toBe("check");
+    expect(mood("On-chain failure (transfer): execution reverted")).toBe("partial");
+  });
+
+  it("has one mood wherever it is told: a transfer that failed counts, a buy that was cancelled or skipped by a rule does not", () => {
+    const over = (health: "completed" | "partial" | "failed" | "stopped", ...legs: Parameters<typeof batchOutcome>[0]["legs"]) => {
+      const out = batchOutcome({ health, legs });
+      return out && outcomeMood(out);
+    };
+    const sent = (status: Execution["status"]) => ({ ...leg("confirmed", "c"), delivery: { execution: leg(status, "c").execution } as TraceLeg["delivery"] });
+    expect(over("completed", leg("confirmed", "a"), leg("confirmed", "b"))).toBe("happy");
+    expect(over("completed", leg("confirmed", "a"))).toBe("glad");
+    expect(over("partial", leg("confirmed", "a"), sent("failed"))).toBe("partial");
+    expect(over("partial", leg("confirmed", "a"), leg("failed", "b"))).toBe("partial");
+    expect(over("partial", leg("confirmed", "a"), leg("skipped", "b"))).toBe("glad");
+    expect(over("partial", leg("confirmed", "a"), leg("cancelled", "b"))).toBe("glad");
+    expect(over("failed", leg("failed", "a"), leg("skipped", "b"))).toBe("sad");
+    expect(over("stopped", leg("cancelled", "a"), leg("cancelled", "b"))).toBeNull();
   });
 
   it("is nothing when the engine itself held it back", () => {

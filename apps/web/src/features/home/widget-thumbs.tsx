@@ -23,16 +23,15 @@ const BAR_HEIGHTS = [40, 65, 30, 80, 55, 20, 70, 45, 90, 35, 60, 50];
 const THUMBS: Record<WidgetId, () => ReactNode> = {
   status: () => (
     <>
-      <svg aria-hidden="true" viewBox="0 0 100 36" preserveAspectRatio="none" className="h-9 w-full">
-        <path d="M0 29 C6 15 9 29 16 25 S30 13 39 12 S49 16 58 12 S79 7 86 7 S94 5 100 3 V36 H0 Z" className="fill-primary/8" />
-        <path
-          d="M0 29 C6 15 9 29 16 25 S30 13 39 12 S49 16 58 12 S79 7 86 7 S94 5 100 3"
-          fill="none"
-          className="stroke-primary/75"
-          strokeWidth={1.5}
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
+      <span className="flex h-9 items-end gap-1">
+        <span className="flex h-full w-1/4 flex-col justify-center gap-1.5">
+          {line("65%", "h-3 bg-foreground/25")}
+          {line("80%", "h-1")}
+        </span>
+        {[...BAR_HEIGHTS, ...BAR_HEIGHTS].map((h, i) => (
+          <span key={i} className="flex-1 rounded-t-sm bg-primary/35 last:bg-primary" style={{ height: `${h}%` }} />
+        ))}
+      </span>
       <span className="grid grid-cols-4 gap-2 pb-1.5">
         <Rows n={4}>
           {(i) => (
@@ -49,7 +48,7 @@ const THUMBS: Record<WidgetId, () => ReactNode> = {
     <Rows n={2}>
       {(i) => (
         <Row key={i} className="flex-1">
-          <span className="block size-5 shrink-0 rounded-sm border-2 border-dashed border-foreground/25" />
+          <span className="block size-4 shrink-0 rounded-full bg-primary/30" />
           <span className="flex flex-1 flex-col gap-1">
             {line(i ? "45%" : "60%")}
             {line("35%", "h-1 bg-foreground/10")}
@@ -80,7 +79,7 @@ const THUMBS: Record<WidgetId, () => ReactNode> = {
             {line(["55%", "40%", "48%"][i] ?? "40%")}
             {line("30%", "h-1 bg-foreground/10")}
           </span>
-          <span className={cn("flex h-2.5 w-5 shrink-0 rounded-full p-0.5", i === 1 ? "bg-foreground/15" : "justify-end bg-foreground/35")}>
+          <span className={cn("flex h-2.5 w-5 shrink-0 rounded-full p-0.5", i === 1 ? "bg-foreground/15" : "justify-end bg-primary/60")}>
             <span className="block size-1.5 rounded-full bg-card" />
           </span>
         </Row>
@@ -138,7 +137,7 @@ const THUMBS: Record<WidgetId, () => ReactNode> = {
     </Rows>
   ),
   buysChart: () => (
-    <span className="flex flex-1 items-end gap-1 border-b border-foreground/15">
+    <span className="flex flex-1 items-end gap-1">
       {BAR_HEIGHTS.map((h, i) => (
         <span key={i} className="block flex-1 rounded-t-sm bg-primary/40" style={{ height: `${h}%` }} />
       ))}

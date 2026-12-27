@@ -1,6 +1,22 @@
-import { parseUnits, type ChainKey, type ConvertRecipient } from "@diversify/shared";
+import { parseUnits, type ChainKey, type ConvertRecipient, type ConvertResult, type ConvertResultLeg } from "@diversify/shared";
+import type { Mood } from "@diversify/shared/mascot";
+import { batchMood, underWay } from "@/features/activity/batch-mood";
 import { checkAddress } from "@/lib/address-check";
 import { normalizeDecimal } from "@/lib/format";
+import { fateUnknown } from "./send-model";
+
+/** An input counted as failed whose transfer was signed and is not settled: it may have arrived. */
+export const legInDoubt = (leg: Pick<ConvertResultLeg, "status" | "execution" | "forward">): boolean =>
+  leg.status === "failed" && (fateUnknown(leg.execution) || (leg.forward !== null && fateUnknown(leg.forward)));
+
+/** What the mascot does over a conversion: the step of its transactions the engine took last, then what came of all the inputs. */
+export function convertMood({ total, done, failed, legs }: Pick<ConvertResult, "total" | "done" | "failed" | "legs">): Mood {
+  if (legs.some(legInDoubt)) return "check";
+  if (done + failed >= total) return done === total ? "glad" : done > 0 ? "partial" : "sad";
+  const transactions = legs.flatMap((leg) => (leg.forward ? [leg.execution, leg.forward] : [leg.execution]));
+  // Between a swap and the transfer that sends it on, nothing is under way.
+  return underWay(transactions) ? batchMood(transactions) : "wait";
+}
 
 /** An address the owner types: confirmed with the master password and saved to the address book under a name. */
 export interface FreshAddress {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BookUserIcon, Trash2Icon } from "lucide-react";
+import { Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import type { AddressBookEntry, ChainKey } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { Address } from "@/components/common/address";
 import { ChainLabel } from "@/components/common/chain-icon";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DestinationAvatar } from "@/components/common/destination-avatar";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, ErrorPage } from "@/components/common/states";
 import { PAGE } from "@/components/layout/frame";
 import { PageHeader } from "@/components/layout/sub-nav";
 import { useAddressBook, useDeleteAddress, useUpdateAddressIcon } from "@/hooks/use-address-book";
@@ -50,10 +50,9 @@ export default function DestinationsPage() {
       {book.isPending ? (
         <Skeleton className="h-40 w-full rounded-3xl" role="status" aria-label={t("wallets.destinations.loading")} />
       ) : book.isError ? (
-        <ErrorState error={book.error} onRetry={() => void book.refetch()} />
+        <ErrorPage error={book.error} onRetry={() => void book.refetch()} />
       ) : groups.length === 0 ? (
-        <EmptyState
-          icon={BookUserIcon}
+        <EmptyPage
           title={t("wallets.destinations.emptyTitle")}
           description={t("wallets.destinations.emptyDesc")}
           action={<Button onClick={() => setAdding(true)}>{t("wallets.addDest.title")}</Button>}
@@ -111,6 +110,7 @@ export default function DestinationsPage() {
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
+        figure="guest"
         title={t("wallets.destinations.removeTitle", { label: deleting?.label ?? "" })}
         description={t("wallets.destinations.removeDesc")}
         confirmLabel={t("wallets.destinations.removeConfirm")}

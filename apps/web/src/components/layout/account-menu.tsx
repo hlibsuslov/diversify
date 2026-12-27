@@ -1,70 +1,106 @@
-import { useId, useState, type ComponentProps } from "react";
+import { useId, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { Link, useLocation } from "react-router";
-import type { Settings } from "@diversify/shared";
-import {
-  ChevronDownIcon,
-  CircleHelpIcon,
-  KeyRoundIcon,
-  LockKeyholeIcon,
-  LogOutIcon,
-  OctagonXIcon,
-  PlayIcon,
-  UserRoundCogIcon,
-  UserRoundIcon,
-  WalletIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { DropdownMenu as Menu } from "radix-ui";
+import { ChevronDownIcon, KeyRoundIcon, OctagonXIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
-import { CopyButton } from "@/components/common/copy-button";
+import { useEngineNews } from "@/features/live/engine-news";
 import { hasUnsavedChanges } from "@/features/settings/leave-guard";
 import { SeedFlowDialog } from "@/features/wallets/security/seed-flow-dialog";
-import { useStreamStatus } from "@/hooks/use-live-stream";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useLogout, useSession } from "@/hooks/use-session";
 import { useSettings } from "@/hooks/use-settings";
 import { useVault, useVaultLock } from "@/hooks/use-vault";
-import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { ACCOUNT_STATE_DOT, ACCOUNT_STATE_LABEL, accountState, KIND_LABEL, STREAM_DOT, STREAM_LABEL } from "./account-status";
-import { PreferencesRow } from "./account-menu-preferences";
+import { ACCOUNT_STATE_LABEL, ACCOUNT_STATE_WORD, accountState } from "./account-status";
+import { FRAME } from "./frame";
 import { useKillSwitchDialog } from "./kill-switch";
-
-/** One short form of the address everywhere in the top bar; the copy button copies the whole one. */
-const shortAddress = (address: string) => shortMiddle(address, 6, 4);
 
 type SessionAction = "lock" | "signOut";
 
+/**
+ * The account menu: the bar grows by one line of words. The word that opens it says how the engine trades, so nothing has to be
+ * opened to see that; in it, how things stand is on the left, what to do on the right, the emergency stop last, under the pointer.
+ * Theme and language are in Settings, Account.
+ */
 export function AccountMenu() {
   const { data: session } = useSession();
-  const vault = useVault();
+  const t = useT();
+  const { data: settings } = useSettings();
+  const lost = useLost();
+  const inRow = useMediaQuery("(min-width: 1280px)");
+  const [backupOpen, setBackupOpen] = useState(false);
+  const killSwitch = useKillSwitchDialog();
+  const { request, dialog } = useSessionActions();
+  if (!session?.authenticated) return null;
+  const state = accountState(settings, lost);
+
+  return (
+    <>
+      <Menu.Root>
+        <Menu.Trigger
+          aria-label={t("account.menuLabel", { status: t(ACCOUNT_STATE_LABEL[state]) })}
+          className={cn(
+            "group -mr-2 flex h-16 min-w-11 cursor-pointer items-center gap-1 px-2 text-[15px] font-medium whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:bg-foreground/10 aria-expanded:text-foreground",
+            state === "stopped" && "text-danger hover:text-danger aria-expanded:text-danger",
+          )}
+        >
+          {t(ACCOUNT_STATE_WORD[state])}
+          <ChevronDownIcon
+            className="size-4 shrink-0 transition-transform md:max-lg:hidden group-aria-expanded:rotate-180 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Content
+            align="end"
+            // Under the bar's own line.
+            sideOffset={1}
+            aria-orientation={inRow ? "horizontal" : "vertical"}
+            onKeyDown={alongTheRow}
+            // The page's scrollbar is gone while a menu is open: its room is kept, so the words stay under the bar's.
+            className="z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-content-available-width) overflow-y-auto border-b bg-background shadow-[0_16px_24px_-20px_rgb(0_0_0/0.25)] pr-(--removed-body-scroll-bar-size,0px) duration-150 outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+          >
+            <div className={cn(FRAME, "flex flex-col py-2 xl:h-14 xl:flex-row xl:items-center xl:gap-x-7 xl:py-0")}>
+              <Standing onBackup={() => setBackupOpen(true)} />
+              <Places />
+              <Actions request={request} killSwitch={killSwitch} />
+            </div>
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
+      {dialog}
+      <SeedFlowDialog mode={backupOpen ? "backup" : null} onClose={() => setBackupOpen(false)} />
+      {killSwitch.dialog}
+    </>
+  );
+}
+
+const noop = () => {};
+
+/** The server doesn't answer: the stream is gone, or how things stand could not be read. */
+function useLost(): boolean {
+  const { lost } = useEngineNews();
+  const { isError, data, errorUpdateCount } = useSettings();
+  return lost || isError || (!data && errorUpdateCount > 0);
+}
+
+/** In a row the arrows to the sides lead along it, too. */
+function alongTheRow(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([data-disabled])')];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = e.key === "ArrowRight" ? at + 1 : Math.max(at, 0) - 1;
+  items.at(next % items.length)?.focus();
+}
+
+/** Locking and signing out, after a question when a settings page has changes that aren't saved. */
+function useSessionActions() {
+  const t = useT();
   const lock = useVaultLock();
   const logout = useLogout();
-  const t = useT();
-  const location = useLocation();
-  const stream = useStreamStatus();
-  const [backupOpen, setBackupOpen] = useState(false);
   const [asking, setAsking] = useState<SessionAction | null>(null);
-  const settings = useSettings();
-  const killSwitch = useKillSwitchDialog();
-  if (!session?.authenticated) return null;
-  const address = session.address;
-  const kind = t(session.kind ? KIND_LABEL[session.kind] : "account.signedIn");
-  const canLock = Boolean(vault.data?.unlocked) && !vault.data?.autoUnlock;
-  const canSignOut = session.authMode === "wallet";
-  // Quiet, not a banner: one line until the phrase exists and is written down.
-  const phraseTodo = vault.data && (!vault.data.hasSeed ? t("account.createPhrase") : !vault.data.seedBackedUp ? t("account.backUpPhrase") : null);
-  const state = accountState(settings.data);
-  const dot = ACCOUNT_STATE_DOT[state];
 
   // The menu (and with it this component) is gone once the session or the vault changes, so the toast hangs on the
   // promise, not on a mutate callback that would never run.
@@ -74,222 +110,145 @@ export function AccountMenu() {
     else void logout.mutateAsync().then(() => toast.success(t("account.signedOut")), noop);
   }
   const request = (action: SessionAction) => (hasUnsavedChanges() ? setAsking(action) : run(action));
+  const dialog = (
+    <ConfirmDialog
+      open={asking !== null}
+      onOpenChange={(open) => !open && setAsking(null)}
+      figure={asking === "lock" ? "sleep" : "shrug"}
+      title={asking === "lock" ? t("account.lockUnsaved") : t("account.signOutUnsaved")}
+      description={t("settings.save.leaveDesc")}
+      confirmLabel={asking === "lock" ? t("account.lockVault") : t("account.signOut")}
+      cancelLabel={t("settings.save.stay")}
+      variant="warning"
+      onConfirm={() => asking && run(asking)}
+    />
+  );
+  return { request, dialog };
+}
 
+/**
+ * One word of the menu: it darkens under the pointer like the bar's tabs, and is underlined where the keyboard is. One with an `effect`, which
+ * is said after it, needs an `aria-label`.
+ */
+function Word({ effect, className, children, ...props }: ComponentProps<typeof Menu.Item> & { effect?: string }) {
+  const description = useId();
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="lg"
-            aria-label={t("account.menuLabel", { name: address ?? kind, status: t(ACCOUNT_STATE_LABEL[state]) })}
-            className={cn("gap-2.5 rounded-xl bg-foreground/5 px-2.5 hover:bg-foreground/10 aria-expanded:bg-foreground/10 lg:px-3", MENU_FOCUS)}
-          >
-            <span className="relative grid size-6 place-items-center">
-              <UserRoundIcon className="size-5" aria-hidden="true" />
-              {dot && <span aria-hidden="true" className={cn("absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background", dot)} />}
-            </span>
-            <span className={cn("hidden max-w-36 truncate xl:inline", address && "font-mono")} translate={address ? "no" : undefined}>
-              {address ? shortAddress(address) : kind}
-            </span>
-            <ChevronDownIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          sideOffset={8}
-          collisionPadding={8}
-          className="w-64 max-w-[calc(100vw-1rem)] rounded-xl p-1.5 shadow-lg ring-foreground/8"
-        >
-          <Identity address={address} kind={kind} mode={settings.data?.tradingMode} stopped={killSwitch.on} stream={stream} />
-          <DropdownMenuSeparator className={SEPARATOR} />
-          <PreferencesRow />
-          <DropdownMenuGroup className="mt-1.5">
-            <DropdownMenuItem asChild className={ROW}>
-              <Link to="/settings/account">
-                <UserRoundCogIcon />
-                {t("account.profile")}
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild className={ROW}>
-              <Link to="/help" state={{ from: location.pathname + location.search + location.hash }}>
-                <CircleHelpIcon />
-                {t("help.title")}
-              </Link>
-            </DropdownMenuItem>
-            {phraseTodo &&
-              (vault.data?.hasSeed ? (
-                <DropdownMenuItem onSelect={() => setBackupOpen(true)} className={cn(ROW, "text-warning focus:text-warning")}>
-                  <KeyRoundIcon className="text-warning" />
-                  {phraseTodo}
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem asChild className={cn(ROW, "text-warning focus:text-warning")}>
-                  <Link to="/wallets/security">
-                    <KeyRoundIcon className="text-warning" />
-                    {phraseTodo}
-                  </Link>
-                </DropdownMenuItem>
-              ))}
-          </DropdownMenuGroup>
-
-          <DropdownMenuSeparator className={SEPARATOR} />
-          <DropdownMenuGroup className="flex gap-1">
-            {canLock && (
-              <ActionItem
-                icon={LockKeyholeIcon}
-                label={t("account.lockShort")}
-                name={t("account.lockVault")}
-                effect={t("account.lockEffect")}
-                onSelect={() => request("lock")}
-              />
-            )}
-            {canSignOut && (
-              <ActionItem icon={LogOutIcon} label={t("account.signOut")} effect={t("account.signOutEffect")} onSelect={() => request("signOut")} />
-            )}
-            {killSwitch.on ? (
-              <ActionItem
-                icon={PlayIcon}
-                label={t("killSwitch.resume")}
-                effect={t("killSwitch.bannerTitle")}
-                disabled={!killSwitch.ready}
-                onSelect={killSwitch.openDialog}
-              />
-            ) : (
-              <ActionItem
-                icon={OctagonXIcon}
-                label={t("account.stopShort")}
-                name={t("killSwitch.stopTitle")}
-                effect={t("account.stopEffect")}
-                variant="destructive"
-                disabled={!killSwitch.ready}
-                onSelect={killSwitch.openDialog}
-                className="bg-destructive/6 dark:bg-destructive/12"
-              />
-            )}
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <ConfirmDialog
-        open={asking !== null}
-        onOpenChange={(open) => !open && setAsking(null)}
-        title={asking === "lock" ? t("account.lockUnsaved") : t("account.signOutUnsaved")}
-        description={t("settings.save.leaveDesc")}
-        confirmLabel={asking === "lock" ? t("account.lockVault") : t("account.signOut")}
-        cancelLabel={t("settings.save.stay")}
-        variant="warning"
-        onConfirm={() => asking && run(asking)}
-      />
-      <SeedFlowDialog mode={backupOpen ? "backup" : null} onClose={() => setBackupOpen(false)} />
-      {killSwitch.dialog}
-    </>
+    <Menu.Item
+      aria-describedby={effect && description}
+      title={effect}
+      className={cn(
+        "flex min-h-11 cursor-pointer items-center gap-2 text-[15px] font-medium whitespace-nowrap text-muted-foreground underline-offset-6 outline-none transition-colors select-none hover:text-foreground focus:text-foreground focus-visible:not-hover:underline data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+        className,
+      )}
+      {...props}
+    >
+      {effect ? (
+        <>
+          {children}
+          <span id={description} className="sr-only">
+            {effect}
+          </span>
+        </>
+      ) : (
+        children
+      )}
+    </Menu.Item>
   );
 }
 
-const noop = () => {};
-
-/** 36 px like a default button, 44 under a finger; icons and labels line up with the address above them. */
-const ROW = "min-h-control-compact gap-2.5 px-2 pointer-coarse:min-h-control-form";
-const SEPARATOR = "mx-0 my-1.5";
-/** The keyboard's place is a tint, not a frame. Radix moves the focus under the mouse too, and there the hover tint is enough. */
-const MENU_FOCUS = "focus-visible:ring-0 focus-visible:not-hover:bg-foreground/12";
-const TILE_FOCUS =
-  "data-[variant=default]:focus:bg-foreground/5 data-[variant=default]:focus-visible:not-hover:bg-foreground/12 data-[variant=destructive]:focus-visible:not-hover:bg-destructive/20 dark:data-[variant=destructive]:focus-visible:not-hover:bg-destructive/35";
-
-/** Who is signed in, then trading and sync as two separate words (a stop is a third, beside them). */
-function Identity({
-  address,
-  kind,
-  mode,
-  stopped,
-  stream,
-}: {
-  address: string | null | undefined;
-  kind: string;
-  mode: Settings["tradingMode"] | undefined;
-  stopped: boolean;
-  stream: ReturnType<typeof useStreamStatus>;
-}) {
+/** How things stand: the trading mode, in words and leading to its setting, a lost connection, and the phrase until it is written down. */
+function Standing({ onBackup }: { onBackup: () => void }) {
   const t = useT();
-  const live = mode === "live";
-  const Icon = address ? WalletIcon : UserRoundIcon;
-  const status = "inline-flex items-center gap-1.5 text-xs text-muted-foreground";
+  const mode = useSettings().data?.tradingMode;
+  const lost = useLost();
+  const vault = useVault().data;
+  const todo = "text-warning hover:text-warning focus:text-warning";
   return (
-    <div className="pl-2">
-      <div className="flex min-h-control-dense items-center gap-2.5">
-        <Icon className="size-4 shrink-0" aria-hidden="true" />
-        <span
-          className={cn("min-w-0 flex-1 truncate text-sm font-medium", address && "font-mono")}
-          title={address ? `${kind}: ${address}` : undefined}
-          translate={address ? "no" : undefined}
-        >
-          {address ? shortAddress(address) : kind}
+    <div className="contents xl:mr-auto xl:flex xl:items-center xl:gap-x-7">
+      <Word asChild className="text-foreground">
+        <Link to="/settings/trading#trading-mode" aria-label={t(!mode ? "account.modeUnknownLabel" : mode === "live" ? "mode.liveLabel" : "mode.paperLabel")}>
+          {t(!mode ? "account.modeUnknown" : mode === "live" ? "account.state.live" : "account.state.paper")}
+        </Link>
+      </Word>
+      {lost && (
+        <span role="status" className="flex min-h-11 items-center text-[15px] text-warning" aria-label={t("account.state.lost")}>
+          {t("account.liveOff")}
         </span>
-        {address && (
-          <DropdownMenuItem asChild onSelect={(event) => event.preventDefault()}>
-            <CopyButton
-              value={address}
-              label={t("account.copyAddress")}
-              className={cn("size-control-dense rounded-md pointer-coarse:size-control-regular [&_svg:not([class*='size-'])]:size-4", MENU_FOCUS)}
-            />
-          </DropdownMenuItem>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1 pl-[calc(1rem+0.625rem)]">
-        <DropdownMenuItem
-          asChild
-          className={cn(
-            status,
-            "-mx-1 -my-0.5 rounded-sm px-1 py-0.5 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-3",
-            MENU_FOCUS,
-          )}
-        >
-          <Link to="/settings/trading#trading-mode" aria-label={!mode ? t("account.modeUnknownLabel") : live ? t("mode.liveLabel") : t("mode.paperLabel")}>
-            {mode && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", ACCOUNT_STATE_DOT[mode])} />}
-            {!mode ? t("account.modeUnknown") : live ? t("mode.liveTag") : t("mode.paperTag")}
+      )}
+      {vault && !vault.hasSeed && (
+        <Word asChild className={todo}>
+          <Link to="/wallets/security">
+            <KeyRoundIcon aria-hidden="true" />
+            {t("account.createPhrase")}
           </Link>
-        </DropdownMenuItem>
-        <span className={status} role="status" aria-label={t("account.syncLabel", { status: t(STREAM_LABEL[stream]) })}>
-          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", STREAM_DOT[stream])} />
-          {t(STREAM_LABEL[stream])}
-        </span>
-        {stopped && (
-          <span className={cn(status, "text-danger")}>
-            <OctagonXIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            {t("account.stoppedTag")}
-          </span>
-        )}
-      </div>
+        </Word>
+      )}
+      {vault?.hasSeed && !vault.seedBackedUp && (
+        <Word className={todo} onSelect={onBackup}>
+          <KeyRoundIcon aria-hidden="true" />
+          {t("account.backUpPhrase")}
+        </Word>
+      )}
     </div>
   );
 }
 
-function ActionItem({
-  icon: Icon,
-  label,
-  name,
-  effect,
-  className,
-  ...props
-}: Omit<ComponentProps<typeof DropdownMenuItem>, "title" | "children"> & {
-  icon: LucideIcon;
-  label: string;
-  name?: string;
-  effect: string;
-}) {
-  const description = useId();
+function Places() {
+  const t = useT();
+  const { pathname, search, hash } = useLocation();
   return (
-    <DropdownMenuItem
-      aria-label={name ?? label}
-      aria-describedby={description}
-      className={cn("min-h-control-prominent min-w-0 flex-auto flex-col justify-center gap-1 px-1 py-1 text-center text-xs font-medium", TILE_FOCUS, className)}
-      {...props}
-    >
-      <Icon aria-hidden="true" />
-      {label}
-      <span id={description} className="sr-only">
-        {effect}
-      </span>
-    </DropdownMenuItem>
+    <>
+      <Word asChild>
+        <Link to="/settings/account">{t("account.profile")}</Link>
+      </Word>
+      <Word asChild>
+        <Link to="/help" state={{ from: pathname + search + hash }}>
+          {t("help.title")}
+        </Link>
+      </Word>
+    </>
+  );
+}
+
+function Actions({ request, killSwitch }: { request: (action: SessionAction) => void; killSwitch: ReturnType<typeof useKillSwitchDialog> }) {
+  const t = useT();
+  const { data: session } = useSession();
+  const vault = useVault().data;
+  return (
+    <>
+      {session?.authMode === "wallet" && (
+        <Word aria-label={t("account.signOut")} effect={t("account.signOutEffect")} onSelect={() => request("signOut")}>
+          {t("account.signOut")}
+        </Word>
+      )}
+      {vault?.unlocked && !vault.autoUnlock && (
+        <Word aria-label={t("account.lockVault")} effect={t("account.lockEffect")} onSelect={() => request("lock")}>
+          {t("account.lockShort")}
+        </Word>
+      )}
+      {killSwitch.on ? (
+        <Word
+          aria-label={t("killSwitch.resumeConfirm")}
+          className="text-foreground"
+          effect={t("killSwitch.bannerTitle")}
+          disabled={!killSwitch.ready}
+          onSelect={killSwitch.openDialog}
+        >
+          <PlayIcon aria-hidden="true" />
+          {t("killSwitch.resumeConfirm")}
+        </Word>
+      ) : (
+        <Word
+          aria-label={t("killSwitch.stopTitle")}
+          className="text-danger hover:text-danger focus:text-danger"
+          effect={t("account.stopEffect")}
+          disabled={!killSwitch.ready}
+          onSelect={killSwitch.openDialog}
+        >
+          <OctagonXIcon aria-hidden="true" />
+          {t("killSwitch.stopTitle")}
+        </Word>
+      )}
+    </>
   );
 }

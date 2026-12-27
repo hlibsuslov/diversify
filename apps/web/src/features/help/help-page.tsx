@@ -1,5 +1,6 @@
 import { Link, useLocation, useParams } from "react-router";
 import { ArrowLeftIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { Mascot } from "@/components/common/mascot";
 import { PAGE } from "@/components/layout/frame";
 import { useProviders } from "@/hooks/use-providers";
 import { useT } from "@/lib/i18n";
@@ -44,7 +45,10 @@ function HelpIndex() {
     <>
       <header className="flex flex-col gap-3">
         <BackLink />
-        <h1 className="text-2xl leading-tight font-semibold tracking-tight md:text-[1.75rem]">{t("help.title")}</h1>
+        <div className="flex items-end justify-between gap-4">
+          <h1 className="text-2xl leading-tight font-semibold tracking-tight md:text-[1.75rem]">{t("help.title")}</h1>
+          <Mascot mood="guest" live="once" className="-mt-10 -mr-1 -mb-2 size-20" />
+        </div>
       </header>
       <ul className={cn(SURFACE, "divide-y divide-border/70")}>
         {HELP_TOPICS.map((topic) => (

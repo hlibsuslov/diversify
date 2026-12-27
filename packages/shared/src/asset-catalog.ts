@@ -110,10 +110,32 @@ export const AssetCatalogRow = z.object({
 });
 export type AssetCatalogRow = z.infer<typeof AssetCatalogRow>;
 
+/** A list in a query string: "solana,bsc". */
+const listed = <T extends z.ZodType>(item: T) => z.preprocess((v) => (typeof v === "string" ? v.split(",").filter(Boolean) : v), z.array(item).max(50));
+const flag = z.preprocess((v) => (typeof v === "string" ? !["false", "0", ""].includes(v.trim().toLowerCase()) : v), z.boolean());
+
+export const AssetCatalogSort = z.enum(["name", "cost"]);
+export type AssetCatalogSort = z.infer<typeof AssetCatalogSort>;
+
 export const AssetCatalogQuery = z.object({
-  kind: AssetKind,
+  /** Left out: every kind in one list. */
+  kind: AssetKind.optional(),
   /** Left out: every theme but leveraged and inverse funds. */
   theme: AssetTheme.optional(),
+  /** A ticker, a name or a part of one. Leveraged and inverse funds are found by it without their theme. */
+  q: z.string().trim().max(100).optional(),
+  /** Keys of `underlying` the search means as well: the panel knows their names in its own language. */
+  underlyings: listed(z.string().max(40)).optional(),
+  /** Only tokens on these networks and by these issuers: each asset's best is then the best of them. */
+  chains: listed(ChainKey).optional(),
+  issuers: listed(z.string().max(40)).optional(),
+  /** Only what this buy can be spent on now. */
+  buyable: flag.optional(),
+  /** Only what a buy costs at most this much of, %. */
+  maxCostPct: z.coerce.number().positive().max(100).optional(),
+  /** Left out: the best known first (a search: the closest). */
+  sort: AssetCatalogSort.optional(),
+  desc: flag.optional(),
   /** One buy, USD. */
   buyUsd: z.coerce.number().positive().max(1_000_000).default(5),
   /** As in a placement: the strategy whose fees are counted. */
@@ -124,13 +146,17 @@ export const AssetCatalogQuery = z.object({
 export type AssetCatalogQuery = z.infer<typeof AssetCatalogQuery>;
 
 export const AssetCatalog = z.object({
-  kind: AssetKind,
+  /** Null: every kind. */
+  kind: AssetKind.nullable(),
   theme: AssetTheme.nullable(),
   buyUsd: z.number(),
   /** The kind's themes that have a row, in order, with how many. */
   themes: z.array(z.object({ theme: AssetTheme, count: z.number().int() })),
+  /** The networks and issuers what was asked for has, before `chains` and `issuers` narrow it, with how many assets. Absent on a server older than it. */
+  chains: z.array(z.object({ chain: ChainKey, count: z.number().int() })).optional(),
+  issuers: z.array(z.object({ issuer: z.string(), count: z.number().int() })).optional(),
   rows: z.array(AssetCatalogRow),
-  /** Rows of this kind and theme on every page. */
+  /** Rows of everything asked for, on every page. */
   total: z.number().int(),
   /** The US stock market now; null for crypto. */
   session: z.enum(["open", "closed"]).nullable(),

@@ -1,50 +1,55 @@
 import { Link, useOutletContext } from "react-router";
-import { ChevronRightIcon, CircleAlertIcon, CircleDashedIcon, OctagonAlertIcon, TriangleAlertIcon } from "lucide-react";
-import { Notice } from "@/components/common/notice";
+import { CircleDashedIcon, OctagonAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { OverviewCards } from "./overview-cards";
-import { OverviewStrip } from "./overview-strip";
+import { allAnswered, verdictOf } from "./overview-model";
+import { Asked, LineArrow, OverviewSheet } from "./overview-sheet";
 import { usePageSummary } from "./page-summary";
 import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPage } from "./settings-map";
-import { SettingsPage, SURFACE } from "./settings-section";
+import { SettingsPage } from "./settings-section";
 import type { ShellContext } from "./settings-shell";
-import { SearchButton, ToneDot } from "./settings-sidebar";
-import type { AttentionItem } from "./settings-status";
+import { SearchButton } from "./settings-sidebar";
+import type { AttentionItem, StatusInput } from "./settings-status";
 import { useSettingsStatus } from "./use-settings-status";
 
+type Status = ReturnType<typeof useSettingsStatus>;
+
 /**
- * `/settings`: where things stand, read-only. What needs attention (only what the answers prove, the worst first), what could
- * not be checked, then the state of each page. On a phone it is also the index of all pages, in place of the sidebar. It asks
- * nothing of its own: every card fills in when the request its page makes anyway has answered.
+ * `/settings`: where things stand, read-only, on one flat sheet. First the answer in a sentence (do buys run), then what needs you (only what the
+ * answers prove, the worst first) and what could not be checked, then how everything is set, grouped by question. On a phone it is also the index
+ * of all pages, in place of the sidebar. It asks nothing of its own: every line fills in when the request its page makes anyway has answered.
  */
 export default function OverviewSection() {
-  const t = useT();
   const status = useSettingsStatus();
   const { openSearch } = useOutletContext<ShellContext>();
+  const clear = status.attention.length === 0 && allAnswered(status.input);
   return (
-    <SettingsPage page="overview">
+    // It greets you only when nothing needs you: no cheer over a fault.
+    <SettingsPage page="overview" lead={<Verdict input={status.input} clear={clear} />} {...(clear && { mood: "perk" })}>
       <SearchButton onClick={openSearch} className="h-11 lg:hidden" />
-      <OverviewStrip input={status.input} />
-      {status.attention.length > 0 && <Attention items={status.attention} />}
-      {status.unchecked.length > 0 && (
-        <Notice
-          role="alert"
-          tone="warning"
-          icon={CircleDashedIcon}
-          title={t("common.couldNotLoad")}
-          detail={t("settings.shell.unchecked.desc", { pages: status.unchecked.map((p) => t(settingsPage(p).label)).join(", ") })}
-          actions={
-            <Button variant="outline" onClick={status.retry}>
-              {t("common.tryAgain")}
-            </Button>
-          }
-        />
-      )}
-      <OverviewCards input={status.input} tones={status.tones} className="max-lg:hidden" />
-      <PageIndex />
+      <div className="flex flex-col">
+        {status.attention.length > 0 && <Attention items={status.attention} />}
+        {status.unchecked.length > 0 && <Unchecked status={status} />}
+        <OverviewSheet input={status.input} />
+        <PageIndex status={status} />
+      </div>
     </SettingsPage>
+  );
+}
+
+function Verdict({ input, clear }: { input: StatusInput; clear: boolean }) {
+  const t = useT();
+  const verdict = verdictOf(input);
+  if (verdict === "loading") return <Skeleton className="my-1 h-5 w-64 max-w-full" role="status" aria-label={t("settings.loading")} />;
+  return (
+    <p className="text-base text-pretty md:text-lg">
+      <span className={cn("font-medium", verdict === "stopped" && "text-destructive", verdict === "locked" && "text-warning")}>
+        {t(`settings.shell.verdict.${verdict}`)}
+      </span>{" "}
+      {clear && <span className="text-muted-foreground">{t("settings.shell.verdict.clear")}</span>}
+    </p>
   );
 }
 
@@ -53,77 +58,109 @@ const SEVERITY = {
   warning: { icon: TriangleAlertIcon, className: "text-warning" },
 } as const;
 
-/** Faults, the worst first; each row is the way to the setting that fixes it. Not rendered at all when there are none. */
+const EXCEPTION = "-mx-3 flex items-start gap-3 rounded-lg px-3 py-2.5 text-sm";
+
+/** A date in a sentence is not broken at its hyphens. */
+const whole = (text: string) =>
+  text.split(/(\d{4}-\d{2}-\d{2})/).map((part, i) =>
+    i % 2 ? (
+      <span key={part} className="whitespace-nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+
+/** Faults, the worst first; each line is the way to the setting that fixes it. Not rendered at all when there are none. */
 function Attention({ items }: { items: AttentionItem[] }) {
   const t = useT();
-  const text = (i: AttentionItem) => (i.params?.count !== undefined ? t.plural(i.text, Number(i.params.count)) : t(i.text, i.params));
+  const text = (i: AttentionItem) => whole(i.params?.count !== undefined ? t.plural(i.text, Number(i.params.count)) : t(i.text, i.params));
   return (
-    <section aria-labelledby="settings-attention" className={cn(SURFACE, items[0]?.severity === "danger" && "ring-2 ring-destructive/60")}>
-      <h2 id="settings-attention" className="flex items-center gap-2 bg-muted/40 px-4 py-2.5 text-xs font-semibold tracking-wider uppercase sm:px-5">
-        <CircleAlertIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-        {t("settings.shell.attention.title")}
-        <span className="text-muted-foreground tabular-nums">{items.length}</span>
-      </h2>
+    <Asked
+      label={t("settings.shell.attention.title")}
+      title={
+        <>
+          {t("settings.shell.attention.title")} <span className="font-normal text-muted-foreground tabular-nums">{items.length}</span>
+        </>
+      }
+    >
       <ul>
         {items.map((i) => {
           const Icon = SEVERITY[i.severity].icon;
           return (
             <li key={i.id}>
-              <Link
-                to={i.to}
-                className="flex min-h-12 items-center gap-3 border-t border-border/70 px-4 py-3 text-sm outline-none hover:bg-accent/40 focus-visible:bg-accent/60 sm:px-5"
-              >
-                <Icon className={cn("size-4 shrink-0", SEVERITY[i.severity].className)} aria-hidden="true" />
+              <Link to={i.to} className={cn(EXCEPTION, "group/line min-h-11 outline-none transition-colors hover:bg-accent/50 focus-visible:bg-accent")}>
+                <Icon className={cn("mt-0.5 size-4 shrink-0", SEVERITY[i.severity].className)} aria-hidden="true" />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="font-medium">{text(i)}</span>
+                  <span className="font-medium text-pretty">{text(i)}</span>
                   {i.detail && <span className="text-muted-foreground">{t(i.detail)}</span>}
                 </span>
-                <span className="shrink-0 text-sm font-medium text-link max-sm:hidden">{t(settingsPage(i.page).label)}</span>
-                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="shrink-0 font-medium text-link max-sm:hidden">{t(settingsPage(i.page).label)}</span>
+                <LineArrow className="sm:hidden" />
               </Link>
             </li>
           );
         })}
       </ul>
-    </section>
+    </Asked>
   );
 }
 
-/** The phone's way around: every page under its group, with the same short state and mark the sidebar shows. */
-function PageIndex() {
+/** Requests without an answer: said, never taken for "fine". */
+function Unchecked({ status }: { status: Status }) {
   const t = useT();
-  const status = useSettingsStatus();
+  return (
+    <Asked role="alert" title={t("common.couldNotLoad")} label={t("common.couldNotLoad")}>
+      <div className={cn(EXCEPTION, "flex-wrap")}>
+        <CircleDashedIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+        <p className="min-w-0 flex-1 basis-48">
+          {t("settings.shell.unchecked.desc", { pages: status.unchecked.map((p) => t(settingsPage(p).label)).join(", ") })}
+        </p>
+        <Button variant="outline" onClick={status.retry}>
+          {t("common.tryAgain")}
+        </Button>
+      </div>
+    </Asked>
+  );
+}
+
+const TONE_TEXT = { danger: "text-destructive", warning: "text-warning", unchecked: "" } as const;
+
+/** The phone's way around: every page under its group, with its state in a line. */
+function PageIndex({ status }: { status: Status }) {
+  const t = useT();
   const summary = usePageSummary(status.input);
   return (
-    <nav aria-label={t("settings.nav.label")} className="flex flex-col gap-5 lg:hidden">
+    <nav aria-label={t("settings.nav.label")} className="flex flex-col lg:hidden">
       {SETTINGS_GROUPS.map((g) => (
-        <div key={g.id} className="flex flex-col gap-2">
-          <h2 className="px-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">{t(g.label)}</h2>
-          <ul className={cn(SURFACE, "divide-y divide-border/70")}>
+        <Asked key={g.id} title={t(g.label)} label={t(g.label)}>
+          <ul>
             {SETTINGS_PAGES.filter((p) => p.group === g.id).map((p) => {
               const Icon = p.icon;
               const tone = status.tones[p.id];
               return (
                 <li key={p.id}>
-                  <Link to={p.to} className="flex min-h-14 items-center gap-3 px-4 py-2.5 outline-none active:bg-accent/60 focus-visible:bg-accent/60">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-link" aria-hidden="true">
-                      <Icon className="size-[1.125rem]" />
-                    </span>
+                  <Link
+                    to={p.to}
+                    className="group/line -mx-3 flex min-h-14 items-center gap-3 rounded-lg px-3 py-2 outline-none active:bg-accent focus-visible:bg-accent"
+                  >
+                    <Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="text-[0.9375rem] leading-tight font-medium">{t(p.label)}</span>
                       {/* The page's state in one line; its description only until the answer is in. Never cut short. */}
-                      <span className="flex items-baseline gap-1.5 text-xs text-muted-foreground">
-                        {tone && <ToneDot tone={tone} className="translate-y-px" />}
-                        <span>{summary[p.id] ?? t(p.description)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {tone && tone !== "hint" && <span className={cn("font-medium", TONE_TEXT[tone])}>{t(`settings.shell.tone.${tone}`)} · </span>}
+                        {summary[p.id] ?? (p.description && t(p.description))}
                       </span>
                     </span>
-                    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <LineArrow />
                   </Link>
                 </li>
               );
             })}
           </ul>
-        </div>
+        </Asked>
       ))}
     </nav>
   );

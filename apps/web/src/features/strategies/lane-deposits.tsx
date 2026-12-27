@@ -3,6 +3,8 @@ import { InfoIcon, TriangleAlertIcon } from "lucide-react";
 import { CHAINS, type LaneShare, type StrategyLane, type Wallet } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyTextButton } from "@/components/common/copy-button";
+import { play } from "@/components/common/mascot-stage";
+import { AddressMascot } from "@/features/wallets/address-mascot";
 import { QrCode } from "@/features/wallets/qr-code";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -57,7 +59,7 @@ function GroupCard({
             {group.address}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <CopyTextButton value={group.address} size="lg" variant="default" className="flex-1 sm:flex-none">
+            <CopyTextButton value={group.address} size="lg" variant="default" className="flex-1 sm:flex-none" onCopied={() => play("nod")}>
               {t("explorer.copyAddress")}
             </CopyTextButton>
           </div>
@@ -120,23 +122,26 @@ export function LaneDeposits({ lanes, wallets, gasTopUp, tokens, forwarding, sha
   };
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {sends ? (
-        <div className="flex min-w-0 flex-col gap-2.5">
-          {picker}
-          <h3 className="text-base font-semibold">{t("strategies.send.title")}</h3>
-          <SendShare percentBps={percentBps} />
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <h3 className="text-base font-semibold">{t("strategies.lanes.depositTitle")}</h3>
-          {shares.length > 1 && (
-            <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
-              <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              {t("strategies.send.one")}
-            </p>
-          )}
-        </div>
-      )}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <AddressMascot wallets={lanes.map((l) => l.walletId)} className="-my-1 -ml-2 size-16" />
+        {sends ? (
+          <div className="flex min-w-0 flex-col gap-2.5">
+            {picker}
+            <h3 className="text-base font-semibold">{t("strategies.send.title")}</h3>
+            <SendShare percentBps={percentBps} />
+          </div>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <h3 className="text-base font-semibold">{t("strategies.lanes.depositTitle")}</h3>
+            {shares.length > 1 && (
+              <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
+                <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                {t("strategies.send.one")}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
       {groups.map((group) => (
         <GroupCard
           key={`${CHAINS[group.lanes[0]!.chain].kind}:${group.address}`}

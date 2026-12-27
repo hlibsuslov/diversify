@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
-import { RouteIcon } from "lucide-react";
 import type { BridgeOp } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, EmptyState, ErrorPage } from "@/components/common/states";
 import { useBridgeOps } from "@/hooks/use-bridges";
 import { useLookups } from "@/hooks/use-lookups";
 import { useStrategies } from "@/hooks/use-strategies";
@@ -96,18 +95,16 @@ export function TransfersList({ strategyId, onStrategyChange }: Props) {
       {ops.isPending ? (
         <TransfersSkeleton />
       ) : ops.error ? (
-        <ErrorState error={ops.error} onRetry={() => void ops.refetch()} />
+        <ErrorPage error={ops.error} onRetry={() => void ops.refetch()} />
+      ) : shown.length === 0 && !strategyId ? (
+        <EmptyPage title={t("activity.transfers.empty")} description={t("activity.transfers.emptyDesc")} />
       ) : shown.length === 0 ? (
         <EmptyState
-          icon={RouteIcon}
-          title={strategyId ? t("activity.transfers.noMatch") : t("activity.transfers.empty")}
-          description={strategyId ? undefined : t("activity.transfers.emptyDesc")}
+          title={t("activity.transfers.noMatch")}
           action={
-            strategyId ? (
-              <Button variant="outline" onClick={() => onStrategyChange(null)}>
-                {t("tokens.page.clearFilters")}
-              </Button>
-            ) : undefined
+            <Button variant="outline" onClick={() => onStrategyChange(null)}>
+              {t("tokens.page.clearFilters")}
+            </Button>
           }
         />
       ) : (

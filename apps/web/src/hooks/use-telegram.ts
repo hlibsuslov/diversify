@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TelegramBind, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
 import type { z } from "zod";
+import { type Answers, turned } from "@/components/common/mascot-answers";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 
@@ -24,10 +25,10 @@ export function useTelegramBind() {
 }
 
 /** `gcTime: 0`: the setup call carries the bot token in its variables; nothing keeps them once the form is gone. */
-function useBindMutation<V>(fn: (v: V) => Promise<TelegramSetupResult>, silent = false) {
+function useBindMutation<V>(fn: (v: V) => Promise<TelegramSetupResult>, answers: Answers) {
   const qc = useQueryClient();
   return useMutation({
-    meta: { silent },
+    meta: { silent: true, answers },
     gcTime: 0,
     mutationFn: fn,
     onSuccess: (res) => {
@@ -37,17 +38,8 @@ function useBindMutation<V>(fn: (v: V) => Promise<TelegramSetupResult>, silent =
   });
 }
 
-function useTelegramMutation<V>(fn: (v: V) => Promise<unknown>, silent = false) {
-  const qc = useQueryClient();
-  return useMutation({
-    meta: { silent },
-    mutationFn: fn,
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.telegram }),
-  });
-}
-
 /** Saves the bot token and owner username. The token is write-only: the server never returns it. */
-export const useSetupTelegram = () => useBindMutation((v: TelegramSetup) => api.put<TelegramSetupResult>("/integrations/telegram", v), true);
+export const useSetupTelegram = () => useBindMutation((v: TelegramSetup) => api.put<TelegramSetupResult>("/integrations/telegram", v), "connect");
 /**
  * A new one-time bind link, for the master password; the current binding stays until it is used. For another account its
  * username is saved too, after the password was accepted: a wrong one changes nothing.
@@ -57,7 +49,7 @@ export const useTelegramLink = () =>
     const res = await api.post<TelegramSetupResult>("/integrations/telegram/rebind", { password });
     if (ownerUsername === undefined) return res;
     return { ...res, ...(await api.patch<TelegramStatus>("/integrations/telegram", { ownerUsername })) };
-  }, true);
+  }, "nod");
 /**
  * What the bot reports. Not optimistic (Settings apply model 1): a switch moves when the server has saved it, and a refusal
  * leaves it where it was. The answer is the new status, so both Settings pages update from it at once.
@@ -65,14 +57,23 @@ export const useTelegramLink = () =>
 export function usePatchTelegram() {
   const qc = useQueryClient();
   return useMutation({
+    // A switch sends itself alone; the hour of the summary is a value.
+    meta: { answers: (v: PatchInput) => turned(Object.values(v.notifications ?? {}).find((on) => typeof on === "boolean")) },
     mutationFn: (v: PatchInput) => api.patch<TelegramStatus>("/integrations/telegram", v),
     onSuccess: (status) => qc.setQueryData(qk.telegram, status),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.telegram }),
   });
 }
-export const useRemoveTelegram = () => useTelegramMutation(() => api.delete<void>("/integrations/telegram"));
+export function useRemoveTelegram() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { answers: "shrug" },
+    mutationFn: () => api.delete<void>("/integrations/telegram"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.telegram }),
+  });
+}
 
 /** Sends one test message to the bound chat. "ok" means Telegram accepted it, not that the owner has read it. */
 export function useTestTelegram() {
-  return useMutation({ meta: { silent: true }, mutationFn: () => api.post<unknown>("/integrations/telegram/test", {}) });
+  return useMutation({ meta: { silent: true, answers: "glad" }, mutationFn: () => api.post<unknown>("/integrations/telegram/test", {}) });
 }

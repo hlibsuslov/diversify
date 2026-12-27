@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { beside, director, lengthOf, MASCOT, mascot, MOODS, type Mood, poseAt, poseOf, roomBeside } from "../src/cli/ui/mascot.ts";
-import { between, cellAt, type Depth, pixelsOf, REST } from "../src/cli/ui/mascot-body.ts";
-import { type Clip, CLIPS } from "../src/cli/ui/mascot-clips.ts";
+import { between, cellAt, type Clip, CLIPS, director, lengthOf, MOODS, type Mood, pixelsOf, poseAt, poseOf, REST } from "@diversify/shared/mascot";
+import { beside, type Depth, MASCOT, mascot, roomBeside } from "../src/cli/ui/mascot.ts";
 import { moodOf } from "../src/cli/ui/live-view.ts";
 import { theme, width } from "../src/cli/ui/text.ts";
 import { header, moodOfState } from "../src/cli/ui/views.ts";
@@ -17,6 +16,19 @@ const themes: Record<Depth, ReturnType<typeof theme>> = {
 };
 const still = (env: Record<string, string>) => theme({ ...env, DIVERSIFY_REDUCED_MOTION: "1" });
 const STILL: Mood[] = ["rest", "menu", "shy", "sleep", "alarm", "guest", "away", "wait"];
+/** Every picture the eight show where the place asks for them to move: longer than any of their clocks. */
+const IDLE = Array.from({ length: 21_000 / 80 }, (_, i) => i * 80);
+/** The eight as they stand where nobody asks for that, as they were drawn. */
+const STANDS: Record<string, string[]> = {
+  rest: ["   ▄██▄   ", " ▟█▀███▀▙ ", " █▙▄██▙▄█ ", "▗▛▘█▘▝█▝▜▖"],
+  menu: ["   ▄██▄   ", " ▟██████▙ ", " ██▄███▄█ ", "▗▛▘█▘▝█▝▜▖"],
+  shy: ["   ▄██▄   ", "▗████████▖", "██████████", " ▝▘█▘▝█▝▘ "],
+  sleep: ["   ▗▄▄▖z Z", " ▗██████▖ ", " █▙▚██▙▚█ ", "▄█▛█▛▜█▜█▄"],
+  alarm: [" ! ▄██▄ ! ", "▖▟▀▀██▀▀▙▗", "▜█▝▘██▝▘█▛", " ▝▘█▘▝█▝▘ "],
+  guest: ["  ▗██▄▖ ? ", "▗█▀███▀█▖ ", " █▄▟██▄▟█ ", "▗▛▘█▘▝█▝▜▖"],
+  away: ["   ▗▄██▖ ?", " ▗█████▀█▖", " ██▄▟██▄▟ ", "▗▛▘█▘▝█▝▜▖"],
+  wait: ["   ▗▄▄▖ … ", " ▗█▀███▀▖ ", " █▙▄██▙▄█ ", " ▜▛█▛▜█▜▛ "],
+};
 /** Every picture a mood shows: once round by the longest of its clocks, or until it ends. */
 const moments = (mood: Mood): number[] => {
   const until = (CLIPS[mood] as Clip).lasts ?? 0;
@@ -106,6 +118,59 @@ describe("the mascot", () => {
       if (ends !== null) for (const ms of [ends + 80, ends + 1_950, 1e6]) expect([mood, poseAt(mood, ms)]).toEqual([mood, poseAt(mood, ends)]);
     }
   });
+  it("how things stand is, to the pixel, the picture it was wherever nobody asks for more", () => {
+    for (const mood of STILL)
+      for (const ms of IDLE) {
+        const act = director();
+        act(mood, 0);
+        expect([mood, ms, mascot(themes.none, act(mood, ms)).map(bare)]).toEqual([mood, ms, STANDS[mood]]);
+      }
+  });
+  it.each(STILL)("%s moves where the place asks for it: from its picture on, in two colours a cell, with the marks beside the body", (mood) => {
+    const wrong: unknown[] = [];
+    const act = director(true, { idle: true });
+    expect(poseOf(act(mood, 0))).toEqual(poseAt(mood, 0));
+    for (const ms of IDLE) {
+      const pose = poseOf(act(mood, ms));
+      const px = pixelsOf(pose);
+      for (let r = 0; r < MASCOT.height; r++) for (let c = 0; c < MASCOT.width; c++) if (new Set(cellAt(px, r, c)).size > 2) wrong.push([ms, r, c]);
+      for (const [r, c, text] of pose.marks) expect([ms, text, width(text), ...cellAt(px, r, c)]).toEqual([ms, text, 1, ".", ".", ".", "."]);
+      for (const l of mascot(themes.none, { mood, ms, idle: true })) expect(bare(l)).toMatch(/^[ ▖-▟▀▄█▌▐!?…zZ·]*$/u);
+    }
+    expect(wrong).toEqual([]);
+    expect(new Set(IDLE.map((ms) => JSON.stringify(poseAt(mood, ms, true, true)))).size).toBeGreaterThan(3);
+    expect([lengthOf(mood), lengthOf(mood, true)]).toEqual([0, null]);
+    // Where nothing may move, asking changes nothing.
+    for (const ms of [0, 2_480, 60_000]) expect(poseOf({ mood, ms, idle: true }, false)).toEqual(poseAt(mood, 0));
+  });
+  it("a secret is not looked at, not even in passing: it peeks at you, over its arms", () => {
+    const eyes = new Set(IDLE.map((ms) => poseAt("shy", ms, true, true)).map((p) => `${p.eyes} ${p.gaze}`));
+    expect([...eyes].sort()).toEqual(["hidden 0,0", "over 0,0"]);
+  });
+  it("changes no part faster than the screen is drawn, and leans by way of the middle, also where it goes round", () => {
+    for (const mood of MOODS) {
+      const { moves, idle, lasts = 0, loop } = CLIPS[mood] as Clip;
+      for (const [part, track] of [moves, idle].flatMap((m) => Object.entries(m ?? {}))) {
+        const every = (track as { every?: number }).every ?? (loop && lasts);
+        const at = Object.keys(track)
+          .filter((k) => k !== "every")
+          .map(Number);
+        const gaps = [...at.slice(1), ...(every ? [every] : [])].map((ms, i) => ms - at[i]!);
+        expect([mood, part, at[0], gaps.filter((ms) => ms < 80 || ms % 80 > 0)]).toEqual([mood, part, 0, []]);
+      }
+      for (const asked of [false, true]) {
+        const leans = IDLE.map((ms) => poseAt(mood, ms, true, asked).lean);
+        expect([mood, leans.findIndex((lean, i) => i > 0 && Math.abs(lean - leans[i - 1]!) > 1)]).toEqual([mood, -1]);
+      }
+    }
+  });
+  it("a hop has a crouch before it that is seen, whatever came before", () => {
+    for (const mood of ["connect", "send", "hello", "resume", "happy"] as const)
+      for (const from of ["rest", "confirm", "sleep", "wait"] as const) {
+        const bodies = Array.from({ length: 6 }, (_, i) => poseOf({ mood, ms: i * 80, from: { mood: from, ms: 800 } }).body);
+        expect([mood, from, bodies.slice(0, bodies.indexOf("air")).includes("low")]).toEqual([mood, from, true]);
+      }
+  });
   it("stands still where nothing may move, whatever it did before", () => {
     const t = still({ COLORTERM: "truecolor" });
     for (const mood of MOODS)
@@ -131,7 +196,7 @@ describe("the mascot", () => {
           }
     expect(wrong).toEqual([]);
     // An arm that was high comes down by way of what lies between, behind closed eyes.
-    const half = between(poseAt("happy", 1_700), REST);
+    const half = between(poseAt("happy", 1_900), REST);
     expect([half.left, half.right, half.eyes]).toEqual(["half", "half", "shut"]);
   });
   it("makes room for words, and leaves where there is none", () => {

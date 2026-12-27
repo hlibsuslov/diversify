@@ -19,7 +19,7 @@ export function ChainHealth({ chains }: { chains: ChainStatus[] }) {
   const active = chains.filter((c) => c.enabled && c.kind !== "mock");
   if (active.length === 0) return null;
   return (
-    <ul className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-2 text-sm text-muted-foreground" aria-label={t("home.health.label")}>
+    <ul className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-muted-foreground" aria-label={t("home.health.label")}>
       {active.map((c) => {
         const state = c.healthy ? t("home.health.connected") : t("home.health.unreachable");
         return (
@@ -28,12 +28,18 @@ export function ChainHealth({ chains }: { chains: ChainStatus[] }) {
               <TooltipTrigger asChild>
                 <span
                   tabIndex={0}
-                  className="inline-flex items-center gap-2 rounded-full px-2 py-1 outline-none focus-visible:bg-foreground/10"
+                  className="inline-flex items-center gap-2 rounded-xl px-3 py-2 outline-none hover:bg-muted focus-visible:bg-foreground/10"
                   aria-label={t("home.health.state", { name: c.name, state })}
                 >
-                  <span aria-hidden="true" className={cn("size-2 rounded-full", c.healthy ? "bg-success" : "bg-danger")} />
-                  <ChainIcon chain={c.key} size={16} />
+                  <span className="relative flex size-5">
+                    <ChainIcon chain={c.key} size={20} />
+                    <span
+                      aria-hidden="true"
+                      className={cn("absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background", c.healthy ? "bg-success" : "bg-danger")}
+                    />
+                  </span>
                   <span className={cn(!c.healthy && "font-medium text-danger")}>{c.name.replace("BNB Smart Chain", "BNB Chain")}</span>
+                  {!c.healthy && <span className="text-xs text-danger">{state}</span>}
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-64 text-left leading-snug">

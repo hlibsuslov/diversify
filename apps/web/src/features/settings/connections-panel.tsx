@@ -254,6 +254,7 @@ function RemoveKeyDialog({ item, text, open, onOpenChange }: { item: ProviderIte
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
+      figure="guest"
       title={t("settings.connections.removeTitle", { name: text.label })}
       description={text.removed ?? undefined}
       confirmLabel={t("settings.connections.remove")}

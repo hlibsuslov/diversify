@@ -1,16 +1,18 @@
 import type { ReactNode, Ref } from "react";
-import { PlayIcon, RepeatIcon, WalletIcon } from "lucide-react";
+import { PlayIcon, WalletIcon } from "lucide-react";
 import type { Strategy } from "@diversify/shared";
+import type { Mood } from "@diversify/shared/mascot";
 import { Button } from "@/components/ui/button";
 import { Dialog, DIALOG_FOOTER_ACTIONS, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChainIcon } from "@/components/common/chain-icon";
+import { Mascot } from "@/components/common/mascot";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import type { StrategySettingsSection } from "./strategy-sections";
 import { StatusPill } from "./strategy-state";
-import { IconTile } from "./strategy-ui";
 
 interface ShellProps {
   onOpenChange: (open: boolean) => void;
@@ -139,12 +141,21 @@ export function StrategyHeader({ strategy: s, walletLabel, onToggle, onSpend, on
   );
 }
 
+/** What the mascot does at the steps of a new strategy. At Review, where the money is told, it is at rest. */
+const STEP_MOODS: Partial<Record<StrategySettingsSection, Mood>> = {
+  general: "sign",
+  source: "resume",
+  allocation: "look",
+  timing: "wait",
+  destination: "confirm",
+};
+
 /** Header of the window that creates a strategy: there is nothing to show yet, only the form. */
-export function NewStrategyHeader({ copy }: { copy?: boolean }) {
+export function NewStrategyHeader({ copy, step }: { copy?: boolean; step: StrategySettingsSection }) {
   const t = useT();
   return (
     <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 pr-14 sm:px-6 sm:py-4 sm:pr-16">
-      <IconTile icon={RepeatIcon} />
+      <Mascot mood={STEP_MOODS[step] ?? "rest"} live="once" className="-my-3 -ml-2 size-15" />
       <div className="flex min-w-0 flex-col gap-0.5">
         <DialogTitle className="text-base leading-snug font-semibold sm:text-lg">
           {t(copy ? "strategies.dialog.copyTitle" : "strategies.dialog.newTitle")}

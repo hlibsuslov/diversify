@@ -91,7 +91,7 @@ function Approval({ asking, settings, onDone, onClose }: ApprovalProps) {
   const t = useT();
   const qc = useQueryClient();
   const approve = useMutation({
-    meta: { silent: true },
+    meta: { silent: true, answers: "connect" },
     // The variables hold the password: not kept once the dialog is closed.
     gcTime: 0,
     mutationFn: ({ password, ...key }: Granted) => api.post("/auth/device/approve", { userCode: asking.userCode, key, ...(password && { password }) }),

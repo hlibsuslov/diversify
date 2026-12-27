@@ -12,6 +12,7 @@ export const AFTER_EXECUTION: readonly Stale[] = [
   { queryKey: qk.executionsAll },
   { queryKey: qk.overview },
   { queryKey: qk.analyticsAll },
+  { queryKey: qk.convertGroupAll },
   { queryKey: qk.wallets },
   { queryKey: qk.strategies, exact: true },
 ];

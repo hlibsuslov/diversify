@@ -5,7 +5,9 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { DraftNotice, DraftStatusLine } from "@/components/common/draft-notice";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
+import { writingMood } from "@/components/common/window-form";
 import { BuyContext } from "@/hooks/buy-context";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useT, type Translate } from "@/lib/i18n";
@@ -154,12 +156,13 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
         open
         onOpenChange={(o) => !o && requestClose()}
         size="xl"
+        figure={<Mascot mood={writingMood(editor.form.name)} live="once" className="size-12" />}
         title={<span className="text-lg font-semibold">{editing ? t("baskets.dialog.editTitle") : t("baskets.dialog.newTitle")}</span>}
         description={<span className="sr-only">{t("baskets.dialog.description")}</span>}
         headerAside={<DraftHeader editor={editor} />}
         // The window is the container the fields, the toolbar and the rows measure themselves against (`@…/basket`).
         contentClassName="@container/basket sm:max-w-[min(80rem,calc(100%-2rem))]"
-        headerClassName="gap-0 border-b-0 sm:px-6 sm:pt-[18px] sm:pb-2.5 sm:pr-14"
+        headerClassName="gap-0 border-b-0 sm:pt-[18px] sm:pr-14 sm:pb-2.5 sm:pl-20"
         // On a desktop the body holds still: the rows scroll in their pane, the rail in its own.
         bodyClassName="p-4 sm:px-6 sm:pt-0 lg:flex lg:flex-col lg:overflow-hidden lg:pb-0"
         footerClassName="flex-row flex-wrap justify-end gap-2 bg-popover sm:px-6 max-sm:*:data-[control=button]:w-auto"
@@ -215,6 +218,7 @@ function Editor({ target, sectors, onClose }: { target: BasketTarget; sectors: s
       <ConfirmDialog
         open={askDiscard !== null}
         onOpenChange={(o) => !o && setAskDiscard(null)}
+        figure="shrug"
         title={t("drafts.discardTitle")}
         description={t("drafts.discardDesc")}
         confirmLabel={t("drafts.discard")}

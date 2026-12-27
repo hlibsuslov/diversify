@@ -6,6 +6,15 @@ import { t, tPattern } from "./i18n.ts";
 
 export type PageName = "home" | "portfolio" | "strategies" | "wallets" | "activity" | "settings";
 
+/** What glides open stands still: a press on a button in it before that can miss it. What never ends, such as a pulse, doesn't count. */
+export async function stillness(moving: Locator): Promise<void> {
+  const running = () =>
+    moving.evaluate(
+      (el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity).length,
+    );
+  await expect.poll(running).toBe(0);
+}
+
 /** Opens the account menu in the top bar and returns it. */
 export async function openAccountMenu(page: Page, locale: Locale = "en"): Promise<Locator> {
   await page.getByRole("button", { name: tPattern("account.menuLabel", locale) }).click();

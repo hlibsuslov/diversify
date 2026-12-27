@@ -19,8 +19,7 @@ import {
   type Token,
   type TokenQuery,
   type AssetCatalog,
-  type AssetKind,
-  type AssetTheme,
+  type AssetCatalogQuery,
 } from "@diversify/shared";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
@@ -197,6 +196,7 @@ export function useImportToken() {
 export function useSyncTokens() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "nod" },
     mutationFn: (v: { chain?: ChainKey }) => api.post<{ added: number }>("/tokens/sync", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.tokensAll }),
   });
@@ -217,20 +217,36 @@ export function usePlacement(asked: PlacementRequest | null) {
   });
 }
 
-/** While a row waits for a measurement somebody asked for, the open list looks again. Looking asks for none. */
-export const catalogPollMs = (page: AssetCatalog | undefined): number | false =>
-  page?.rows.some((r) => r.queued && r.wait?.why !== "budget") ? 30_000 : false;
+/** While a row waits for a measurement somebody asked for, the open list looks again, unless it is long: every page of it is read each time. */
+export const catalogPollMs = (pages: readonly AssetCatalog[] | undefined): number | false =>
+  pages && pages.length <= 4 && pages.some((page) => page.rows.some((r) => r.queued && r.wait?.why !== "budget")) ? 30_000 : false;
 
-/** The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`. Read-only. */
-export function useAssetCatalog(asked: { kind: AssetKind; theme?: AssetTheme; buyUsd: number; limit: number }, opts: { enabled?: boolean } = {}) {
+export type AssetListQuery = Pick<AssetCatalogQuery, "buyUsd"> & {
+  [K in "kind" | "theme" | "q" | "underlyings" | "chains" | "issuers" | "buyable" | "maxCostPct" | "sort" | "desc"]?: NonNullable<AssetCatalogQuery[K]>;
+};
+const CATALOG_PAGE = 50;
+
+/**
+ * The asset catalog for browsing: one row per asset or metal issuer, priced for one buy of `buyUsd`, as many pages as were scrolled to.
+ * Read-only. The rows of the same category stay while a word, a filter or the amount changes; another category starts empty.
+ */
+export function useAssetList(asked: AssetListQuery, opts: { enabled?: boolean } = {}) {
   const { strategyId } = useBuySize();
   const req = { ...asked, ...(strategyId && { strategyId }) };
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: [...PLACEMENT_KEY, "catalog", req],
-    queryFn: ({ signal }) => api.get<AssetCatalog>("/assets/catalog", req, signal),
+    queryFn: ({ pageParam, signal }) => api.get<AssetCatalog>("/assets/catalog", { ...req, limit: CATALOG_PAGE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const read = pages.length * CATALOG_PAGE;
+      return last.rows.length > 0 && read < last.total ? read : undefined;
+    },
     enabled: opts.enabled ?? true,
-    refetchInterval: (q) => catalogPollMs(q.state.data),
-    placeholderData: (previous) => (previous?.kind === req.kind && previous.theme === (req.theme ?? null) ? previous : undefined),
+    refetchInterval: (q) => catalogPollMs(q.state.data?.pages),
+    placeholderData: (previous) => {
+      const first = previous?.pages[0];
+      return first && first.kind === (req.kind ?? null) && first.theme === (req.theme ?? null) ? previous : undefined;
+    },
     staleTime: 30_000,
     retry: false,
   });

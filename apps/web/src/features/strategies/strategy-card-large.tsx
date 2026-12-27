@@ -3,6 +3,7 @@ import type { Basket, Strategy, Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Surface } from "@/components/common/section";
+import { takenAt } from "@/features/wallets/address-takes";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -33,7 +34,7 @@ function DepositBlock({
       <Heading>{t("strategies.deposit.title")}</Heading>
       {wallet ? (
         <>
-          <WalletAddress wallet={wallet} name={s.name} className="relative z-10 -ml-1.5 self-start" />
+          <WalletAddress wallet={wallet} name={s.name} assets={takenAt(wallet, [s]).assets} className="relative z-10 -ml-1.5 self-start" />
           <GasStatus wallet={wallet} />
         </>
       ) : (

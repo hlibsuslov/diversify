@@ -3,6 +3,8 @@ import { CheckIcon, PlusIcon, XIcon } from "lucide-react";
 import { marketFigures, MAX_WATCHED, type ChainKey, type Token } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
+import { LivelyMascot } from "@/components/common/lively-mascot";
+import { play } from "@/components/common/mascot-stage";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { TokenIcon } from "@/components/common/token-icon";
 import { MarketValue } from "@/components/common/market-value";
@@ -75,7 +77,8 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
           else if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
         }}
       >
-        <div className="shrink-0 px-4 pt-4 pr-12 pb-3 sm:px-5 sm:pr-14">
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-4 pr-12 pb-3 sm:px-5 sm:pr-14">
+          <Searcher busy={loading} />
           <DialogTitle className="text-lg font-semibold">{t("home.watch.editTitle")}</DialogTitle>
           <DialogDescription className="sr-only">{t("home.watch.editDesc", { max: MAX_WATCHED })}</DialogDescription>
         </div>
@@ -149,6 +152,7 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
                       className="min-h-12 cursor-pointer gap-2.5 py-2"
                       onSelect={() => {
                         edit({ chain: token.chain, address: token.address }, true);
+                        play("nod");
                         setAnnouncement(t("home.watch.added", { symbol: detail ? `${ticker} · ${detail}` : ticker }));
                       }}
                     >
@@ -204,3 +208,6 @@ export function WatchlistEditor({ onOpenChange, lookups }: { onOpenChange: (open
     </Dialog>
   );
 }
+
+/** It looks for as long as the search goes on, and nods at what is added. */
+const Searcher = ({ busy }: { busy: boolean }) => <LivelyMascot leads="window" mood="look" live={busy || "once"} className="-my-2.5 -ml-2 size-12" />;

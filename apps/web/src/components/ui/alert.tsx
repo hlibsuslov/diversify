@@ -17,12 +17,20 @@ type Tone = keyof typeof TONE;
 function InlineAlert({
   variant = "default",
   icon,
+  figure,
   actions,
   contentRole,
   className,
   children,
   ...props
-}: ComponentProps<"div"> & { variant?: Tone; icon?: ReactNode; actions?: ReactNode; contentRole?: ComponentProps<"div">["role"] }) {
+}: ComponentProps<"div"> & {
+  variant?: Tone;
+  icon?: ReactNode;
+  /** A picture instead of the icon, at its own size. */
+  figure?: ReactNode;
+  actions?: ReactNode;
+  contentRole?: ComponentProps<"div">["role"];
+}) {
   const { icon: Icon, color } = TONE[variant];
   return (
     <div
@@ -33,10 +41,12 @@ function InlineAlert({
       )}
       {...props}
     >
-      <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
-        <span aria-hidden="true" className={cn("mt-0.5 grid size-[17px] shrink-0 place-items-center [&>svg]:size-full", color)}>
-          {icon ?? <Icon />}
-        </span>
+      <div className={cn("flex min-w-0 flex-1 basis-60 gap-3", figure ? "items-center" : "items-start")}>
+        {figure ?? (
+          <span aria-hidden="true" className={cn("mt-0.5 grid size-[17px] shrink-0 place-items-center [&>svg]:size-full", color)}>
+            {icon ?? <Icon />}
+          </span>
+        )}
         <div role={contentRole} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5 leading-snug wrap-anywhere">
           {children}
         </div>
@@ -50,7 +60,7 @@ function InlineAlert({
   );
 }
 
-function Alert({ children, icon, ...props }: ComponentProps<"div"> & { variant?: Tone; icon?: ReactNode }) {
+function Alert({ children, icon, ...props }: ComponentProps<"div"> & { variant?: Tone; icon?: ReactNode; figure?: ReactNode }) {
   const parts = Children.toArray(children);
   const actions = parts.filter((part) => isValidElement(part) && part.type === AlertAction);
   const content = parts.filter((part) => !(isValidElement(part) && part.type === AlertAction));

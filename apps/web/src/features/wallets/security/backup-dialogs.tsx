@@ -3,7 +3,8 @@ import { DownloadIcon, InfoIcon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SecretHeader } from "@/components/common/secret-header";
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useBackupVault, useRestoreVault } from "@/hooks/use-vault";
@@ -51,10 +52,9 @@ function DownloadForm({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t("wallets.security.backup.downloadTitle")}</DialogTitle>
-        <DialogDescription>{t("wallets.security.backup.downloadDesc")}</DialogDescription>
-      </DialogHeader>
+      <SecretHeader typed={password !== ""} error={backup.error} title={t("wallets.security.backup.downloadTitle")}>
+        {t("wallets.security.backup.downloadDesc")}
+      </SecretHeader>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         <Field data-invalid={backup.isError || undefined}>
           <FieldLabel htmlFor="backup-password">{t("auth.vault.masterPassword")}</FieldLabel>
@@ -129,10 +129,9 @@ function RestoreForm({ onClose }: { onClose: () => void }) {
   const fileError = file && !file.check.ok ? t(FILE_PROBLEM[file.check.problem]) : null;
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t("wallets.security.backup.restoreTitle")}</DialogTitle>
-        <DialogDescription>{t("wallets.security.backup.restoreDesc")}</DialogDescription>
-      </DialogHeader>
+      <SecretHeader typed={password !== ""} error={restore.error} title={t("wallets.security.backup.restoreTitle")}>
+        {t("wallets.security.backup.restoreDesc")}
+      </SecretHeader>
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
         <Alert icon={<InfoIcon />}>
           <AlertDescription>{t("wallets.security.backup.mergeRule")}</AlertDescription>

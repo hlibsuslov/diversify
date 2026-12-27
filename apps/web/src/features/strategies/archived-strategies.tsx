@@ -57,6 +57,7 @@ export function ArchivedStrategies({ walletLabel, onDuplicate }: { walletLabel: 
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
+        figure="guest"
         title={t("strategies.list.deleteTitle", { name: deleting?.name ?? "" })}
         description={t(erases ? "common.historyErased" : "common.historyKept")}
         confirmLabel={t("strategies.list.deleteConfirm")}

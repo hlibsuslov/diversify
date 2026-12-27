@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Hint } from "@/components/common/hint";
-import { ErrorState } from "@/components/common/states";
+import { ErrorPage } from "@/components/common/states";
 import { PAGE } from "@/components/layout/frame";
 import { PageHeader } from "@/components/layout/sub-nav";
 import { SettingsGroup, SettingsSection } from "@/features/settings/settings-section";
@@ -61,7 +61,7 @@ export default function SecurityPage({ Frame = WalletsFrame }: { Frame?: Compone
       {vault.isPending ? (
         <Skeleton className="h-96 w-full rounded-2xl" role="status" aria-label={t("wallets.security.loading")} />
       ) : vault.isError || !v ? (
-        <ErrorState error={vault.error} onRetry={() => void vault.refetch()} />
+        <ErrorPage error={vault.error} onRetry={() => void vault.refetch()} />
       ) : (
         <div className="flex w-full min-w-0 flex-col gap-6">
           <SettingsSection id="vault-access" title={t("wallets.security.accessTitle")}>

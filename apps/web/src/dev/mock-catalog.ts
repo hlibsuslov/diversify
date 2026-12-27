@@ -3,20 +3,28 @@
  * where the research has them; addresses are placeholders. The server's endpoint replaces nothing here: it is only for `vite --mode mock`.
  */
 import {
+  assetFacets,
   type AssetCatalog,
   type AssetCatalogQuery,
-  type AssetCatalogRow,
-  type AssetKind,
+  AssetCatalogRow,
+  AssetKind,
   type AssetTheme,
   type ChainKey,
+  everyKind,
+  keepRows,
+  keepTokens,
   type MinBuy,
+  searchAssets,
+  sortByCost,
+  sortByTicker,
+  type Token,
   THEMES_OF_KIND,
 } from "@diversify/shared";
 
 interface Seed {
   id: string;
   kind: AssetKind;
-  theme: AssetTheme;
+  theme: AssetTheme | null;
   ticker: string;
   of: string;
   issuer: string;
@@ -67,7 +75,17 @@ const commodity = (
 const fund = (holds: AssetCatalogRow["holds"]) => ({ extra: { holds, instrument: "fund" as const, fund: "trust" as const } });
 const lever = (leverage: number) => ({ extra: { holds: "derivatives" as const, leverage } });
 
+const stock = (ticker: string, of: string, pct: number, more: Partial<Seed> = {}): Seed => ({
+  ...{ id: `stock:${ticker}`, kind: "stock", theme: null, ticker, of, issuer: "xstocks", chain: "solana", pct },
+  extra: { fund: null },
+  ...more,
+});
+
 const SEEDS: Seed[] = [
+  stock("MSFT", "Microsoft", 0.09),
+  stock("GOOGL", "Alphabet", 0.07),
+  stock("AMZN", "Amazon", 0.14),
+  stock("META", "Meta Platforms", 0.16),
   etf("SPY", "broad", "S&P 500", 0.02, { issuer: "xstocks" }),
   etf("QQQ", "broad", "Nasdaq 100", 0.03, { issuer: "xstocks" }),
   etf("VTI", "broad", "US total market", 0.21),
@@ -159,19 +177,35 @@ function toRow(s: Seed, buyUsd: number): AssetCatalogRow {
   };
 }
 
-export function mockCatalog(q: AssetCatalogQuery): AssetCatalog {
-  const ofKind = SEEDS.filter((s) => s.kind === q.kind);
-  const picked = ofKind.filter((s) => (q.theme ? s.theme === q.theme : s.theme !== "leveraged"));
+/** A company is its own name and follows itself. */
+const seedRow = (s: Seed, buyUsd: number): AssetCatalogRow => ({ ...toRow(s, buyUsd), ...(s.kind === "stock" && { underlying: s.ticker, name: s.of }) });
+
+/** A row as the finding rules read it: its one option stands for the asset's tokens. */
+const findable = (row: AssetCatalogRow) => {
+  const o = row.best ?? row.candidate;
+  const token = o && ({ ...o, stock: row.kind === "crypto" || !o.issuer ? null : { provider: o.issuer } } as unknown as Token);
+  return { ...row, tokens: token ? [token] : [] };
+};
+
+/** `listed`: the rows of the coins and shares the mock's own token list has. */
+export function mockCatalog(q: AssetCatalogQuery, listed: AssetCatalogRow[] = []): AssetCatalog {
+  const rows = [...listed, ...SEEDS.map((s) => seedRow(s, q.buyUsd))].map(findable);
+  const all = q.kind ? rows.filter((r) => r.kind === q.kind) : everyKind(AssetKind.options.map((k) => rows.filter((r) => r.kind === k)));
+  const picked = all.filter((r) => (q.theme ? r.theme === q.theme : q.q ? true : r.theme !== "leveraged"));
+  const found = searchAssets(picked, q.q ?? "", q.underlyings);
+  const kept = keepRows(keepTokens(found, q), q);
+  const sorted = q.sort === "name" ? sortByTicker(kept, q.desc ?? false) : q.sort === "cost" ? sortByCost(kept, q.desc ?? false) : kept;
   return {
-    kind: q.kind,
+    kind: q.kind ?? null,
     theme: q.theme ?? null,
     buyUsd: q.buyUsd,
-    themes: THEMES_OF_KIND[q.kind].flatMap((theme) => {
-      const count = ofKind.filter((s) => s.theme === theme).length;
+    themes: (q.kind ? THEMES_OF_KIND[q.kind] : []).flatMap((theme) => {
+      const count = all.filter((r) => r.theme === theme).length;
       return count > 0 ? [{ theme, count }] : [];
     }),
-    rows: picked.slice(q.offset, q.offset + q.limit).map((s) => toRow(s, q.buyUsd)),
-    total: picked.length,
+    ...assetFacets(found),
+    rows: sorted.slice(q.offset, q.offset + q.limit).map((r) => AssetCatalogRow.parse(r)),
+    total: sorted.length,
     session: q.kind === "crypto" ? null : "closed",
     fundsAsOf: q.kind === "crypto" ? null : "2026-12-22",
   };
@@ -179,7 +213,7 @@ export function mockCatalog(q: AssetCatalogQuery): AssetCatalog {
 
 /** A catalog asset the mock's token list doesn't hold, as far as a placement needs it: listed, never measured. */
 export function catalogTokens(ticker: string) {
-  return SEEDS.filter((s) => s.kind === "etf" && s.ticker === ticker).map((s) => ({
+  return SEEDS.filter((s) => (s.kind === "etf" || s.kind === "stock") && s.ticker === ticker).map((s) => ({
     chain: s.chain,
     address: `mock-${s.id}`,
     symbol: toRow(s, 5).candidate?.symbol ?? s.ticker,

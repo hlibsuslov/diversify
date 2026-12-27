@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { AuthAdmin, AuthChallenge as AuthChallengeSchema } from "@diversify/shared";
 import { api, ApiError } from "@/lib/api";
 import { base58Encode } from "@/lib/base58";
+import { react } from "@/features/live/engine-news";
 import { tNow } from "@/lib/i18n";
 import { forgetAllButSession } from "@/hooks/use-session";
 import { qk } from "@/lib/query-keys";
@@ -108,6 +109,7 @@ export function useWalletSignIn() {
     },
     onSuccess: (_data, { wallet }) => {
       rememberWallet(wallet);
+      react("hello");
       forgetAllButSession(qc);
       return qc.invalidateQueries({ queryKey: qk.session });
     },

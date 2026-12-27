@@ -73,21 +73,20 @@ test("settings: an address from before the redesign lands on the setting it name
 test("settings overview: read-only state; nothing is called a fault unless the data proves it", async ({ page }) => {
   await page.goto("/settings?mock=nodes-ok");
   const attention = page.getByRole("region", { name: t("settings.shell.attention.title") });
-  const strip = content(page).getByRole("region", { name: t("settings.shell.strip.label") });
+  const asked = (what: "run" | "spend" | "reach") => content(page).getByRole("region", { name: t(`settings.shell.ask.${what}`) });
+  const nodes = asked("reach").getByRole("link", { name: new RegExp(`^${t("settings.connections.rpcTitle")}`) });
   await test.step("nothing wrong: no attention block at all, Telegram not connected is only a hint", async () => {
-    // The four things asked first, each a way to its page.
-    await expect(strip.getByRole("link")).toHaveCount(4);
-    await expect(strip).toContainText(t("settings.shell.strip.running", { running: 5, total: 7 }));
-    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.connections")}`) })).toContainText(
-      t("settings.shell.overview.answering", { ok: 3, total: 3 }),
-    );
-    const trading = content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.trading")}`) });
-    await expect(trading).toContainText("$5,000.00");
-    await expect(trading).toContainText(t("strategies.fields.noLimit"));
+    // First the answer in a sentence, then the four things that decide it, each a way to its setting.
+    await expect(content(page)).toContainText(`${t("settings.shell.verdict.paper")} ${t("settings.shell.verdict.clear")}`);
+    await expect(asked("run").getByRole("link")).toHaveCount(4);
+    await expect(asked("run")).toContainText(t("settings.shell.strip.running", { running: 5, total: 7 }));
+    await expect(nodes).toContainText(t("settings.shell.overview.answering", { ok: 3, total: 3 }));
+    const limits = asked("spend").getByRole("link", { name: new RegExp(`^${t("settings.shell.line.buys")}`) });
+    await expect(limits).toContainText(t("settings.shell.line.perSwap", { usd: "$5,000.00" }));
+    await expect(limits).toContainText(t("settings.shell.line.dayNoLimit"));
+    await expect(limits).toHaveAttribute("href", "/settings/trading#limits");
     await expect(attention).toHaveCount(0);
-    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.nav.notifications")}`) })).toContainText(
-      t("settings.shell.overview.tgOff"),
-    );
+    await expect(asked("reach").getByRole("link", { name: /^Telegram/ })).toContainText(t("settings.shell.overview.tgOff"));
     // Nothing on the overview changes a setting.
     await expect(content(page).getByRole("switch")).toHaveCount(0);
     await expect(content(page).getByRole("textbox")).toHaveCount(0);
@@ -101,14 +100,14 @@ test("settings overview: read-only state; nothing is called a fault unless the d
       "/settings/connections#keys",
     );
     await expect(attention).toContainText(t("settings.shell.attention.nodeDown", { chain: "BNB Smart Chain" }));
-    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.connections")}`) })).toContainText(
-      t("settings.shell.overview.answering", { ok: 2, total: 3 }),
-    );
+    await expect(content(page)).not.toContainText(t("settings.shell.verdict.clear"));
+    await expect(nodes).toContainText(t("settings.shell.overview.answering", { ok: 2, total: 3 }));
     await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.connections") })).toContainText(t("settings.shell.tone.warning"));
   });
 
   await test.step("the emergency stop is on: it is the first thing said, and it leads to its row", async () => {
     await page.goto("/settings?mock=kill");
+    await expect(content(page)).toContainText(t("settings.shell.verdict.stopped"));
     await expect(attention.getByRole("listitem").first()).toContainText(t("settings.shell.attention.stopOn"));
     await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.trading") })).toContainText(t("settings.shell.tone.danger"));
     await attention.getByRole("link", { name: new RegExp(t("settings.shell.attention.stopOn")) }).click();
@@ -131,9 +130,11 @@ test("settings overview: a request without an answer is 'couldn't check', never 
     .filter({ hasText: t("common.couldNotLoad") });
   await expect(failure).toBeVisible({ timeout: 15_000 });
   await expect(failure).toContainText(t("settings.shell.pages.trading"));
-  const trading = content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.trading")}`) });
-  await expect(trading).toContainText(t("settings.shell.tone.unchecked"));
-  await expect(trading).not.toContainText(t("settings.shell.stop.off"));
+  await expect(content(page)).toContainText(t("settings.shell.verdict.unknown"));
+  await expect(content(page)).not.toContainText(t("settings.shell.verdict.clear"));
+  const stop = content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.stop.title")}`) });
+  await expect(stop).toContainText(t("settings.shell.tone.unchecked"));
+  await expect(stop).not.toContainText(t("settings.shell.stop.off"));
   await expect(page.getByRole("region", { name: t("settings.shell.attention.title") })).toHaveCount(0);
   await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.trading") })).toContainText(t("settings.shell.tone.unchecked"));
 });
@@ -169,7 +170,7 @@ test("mode & limits: the limits and the gas reserve are saved apart, each says w
   await sidebar(page)
     .getByRole("link", { name: t("settings.shell.pages.overview") })
     .click();
-  await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.trading")}`) })).toContainText("$2,500.00");
+  await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.line.buys")}`) })).toContainText("$2,500.00");
 });
 
 test("settings search: / and Ctrl+K open it, typing in a field does not, and it finds a setting by other words", async ({ page }) => {
@@ -265,7 +266,7 @@ test("unsaved values: the sidebar, the search and the top bar all ask before lea
       .getByRole("navigation", { name: t("nav.main") })
       .getByRole("link", { name: t("nav.settings") })
       .click();
-    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.pages.trading")}`) })).toContainText("$5,000.00");
+    await expect(content(page).getByRole("link", { name: new RegExp(`^${t("settings.shell.line.buys")}`) })).toContainText("$5,000.00");
   });
 });
 

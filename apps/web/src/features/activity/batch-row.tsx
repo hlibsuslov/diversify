@@ -1,15 +1,20 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
+import { Mascot } from "@/components/common/mascot";
 import { Notice } from "@/components/common/notice";
 import { FuelIcon, RepeatIcon } from "lucide-react";
-import { errorCodeOf, type BatchSummary, type Execution, type TraceLeg } from "@diversify/shared";
+import { errorCodeOf, type ActivityTrace, type BatchSummary, type BatchWaitReason, type Execution, type TraceLeg } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { STEP_FRESH_MS } from "@/features/live/engine-news";
+import { batchOutcome, outcomeMood } from "@/features/live/toast-model";
 import { useActivityTrace } from "@/hooks/use-activity";
+import { useNow } from "@/hooks/use-market";
 import { formatClock, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Lookups } from "./activity-model";
 import { availableActions, ExecutionActions, type RowAction } from "./execution-actions";
+import { progressMood } from "./batch-mood";
 import { BatchProgressLine, showsProgress } from "./batch-progress-line";
 import { ErrorGroups, ErrorNotice } from "@/features/help/error-notice";
 import { FeedRow } from "./feed-row";
@@ -97,6 +102,24 @@ export function BatchRow({ batch, lookups, open, instantClose, onToggle, onActio
   );
 }
 
+/**
+ * In the free column beside the first buy: what the engine does with the batch now, as its line says, then once what came of it for
+ * whoever saw it go on. A batch that was over before has no mascot.
+ */
+function BatchMascot({ trace, reason }: { trace: ActivityTrace; reason: BatchWaitReason | undefined }) {
+  const now = useNow(15_000);
+  const seen = useRef(false);
+  // With every buy done, the rest of a thin token's money may still wait for its next slice.
+  const goesOn = trace.health === "in_progress" || reason === "liquidity_slice";
+  if (goesOn) seen.current = true;
+  const out = seen.current && !goesOn ? batchOutcome(trace) : null;
+  const transactions = trace.legs.flatMap((l) => (l.delivery.execution ? [l.execution, l.delivery.execution] : [l.execution]));
+  const mood = goesOn ? progressMood(reason, transactions) : out && outcomeMood(out);
+  if (!mood) return null;
+  const fresh = !goesOn || transactions.some((tx) => now.getTime() - Date.parse(tx.updatedAt) < STEP_FRESH_MS);
+  return <Mascot mood={mood} live={fresh} className="absolute -top-0.5 -left-16 size-12 sm:-left-17" />;
+}
+
 /** The batch's buys, one line per asset, under its row: the same columns, so amounts stay in line with the feed. */
 function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: Execution, action: RowAction) => void }) {
   const t = useT();
@@ -129,11 +152,14 @@ function BatchAssets({ batch, onAction }: { batch: BatchSummary; onAction: (ex: 
     <div className="flex flex-col gap-2">
       {/* The same failure on several assets reads once, with a count. */}
       <ErrorGroups items={legOccurrences(legs)} />
-      <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
-        {legs.map((leg) => (
-          <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />
-        ))}
-      </ul>
+      <div className="relative">
+        <BatchMascot trace={q.data} reason={batch.progress?.wait?.reason} />
+        <ul aria-label={t("activity.row.assets")} className="-my-1 flex flex-col">
+          {legs.map((leg) => (
+            <AssetLine key={leg.execution.id} leg={leg} onAction={onAction} withActions={withActions} />
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }

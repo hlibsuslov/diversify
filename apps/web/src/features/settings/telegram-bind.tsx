@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { ExternalLinkIcon, LinkIcon } from "lucide-react";
+import { CheckIcon, ExternalLinkIcon, LinkIcon } from "lucide-react";
 import { TelegramPatch, type TelegramStatus } from "@diversify/shared";
 import { CopyButton } from "@/components/common/copy-button";
+import { Mascot } from "@/components/common/mascot";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
@@ -93,6 +94,22 @@ export function AccountForm({ status, onDone }: { status: TelegramStatus; onDone
   );
 }
 
+/** In the place of that step when the bind has arrived while the page watched. */
+export function Bound() {
+  const t = useT();
+  return (
+    <SettingsPanel>
+      <div className="flex items-center gap-3">
+        <Mascot mood="hello" live className="-my-1.5 -ml-1 size-12" />
+        <p role="status" className="flex items-center gap-1.5 text-sm font-medium">
+          <CheckIcon className="size-4 text-success" aria-hidden="true" />
+          {t("settings.telegram.connected")}
+        </p>
+      </div>
+    </SettingsPanel>
+  );
+}
+
 /**
  * The one step left: the named account opens the one-time link (t.me/<bot>?start=<code>), or types the code. The code lives
  * only in this tab's memory; when it is gone or expired, the owner asks for a new one.
@@ -108,9 +125,12 @@ export function BindStep({ status }: { status: TelegramStatus }) {
 
   return (
     <SettingsPanel className="gap-3">
-      <div className="flex flex-col gap-0.5 text-sm">
-        <h3 className="font-medium">{t("settings.telegram.waitingTitle", { owner })}</h3>
-        <p className="text-muted-foreground">{recipient ? t("settings.telegram.movingDesc", { recipient }) : t("settings.telegram.waitingDesc")}</p>
+      <div className="flex items-center gap-3">
+        <Mascot mood="login" live={live} className="-my-1.5 -ml-1 size-12" />
+        <div className="flex min-w-0 flex-col gap-0.5 text-sm">
+          <h3 className="font-medium">{t("settings.telegram.waitingTitle", { owner })}</h3>
+          <p className="text-muted-foreground">{recipient ? t("settings.telegram.movingDesc", { recipient }) : t("settings.telegram.waitingDesc")}</p>
+        </div>
       </div>
       {live ? (
         <>

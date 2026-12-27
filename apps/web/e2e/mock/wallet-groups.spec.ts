@@ -349,3 +349,19 @@ test("a strategy with a basket on several chains: its wallet on each chain is li
   await expect(dialog.getByText(t("wallets.transfer.lanePotNote", { name: LANES }))).toBeVisible();
   await expect(dialog.getByText(t("wallets.transfer.sweepNote"))).toHaveCount(0);
 });
+
+test("on a phone the address and the attach action are visible before choosing a strategy", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.goto("/wallets");
+  await card(page, "free", SPARE)
+    .getByRole("button", { name: t("wallets.card.attachAria", { label: SPARE }) })
+    .click();
+  const dialog = page.getByRole("dialog", { name: t("wallets.attach.title", { label: SPARE }) });
+  const submit = dialog.getByRole("button", { name: t("wallets.attach.submit"), exact: true });
+  await expect(dialog.getByText(t("wallets.attach.desc"))).toBeInViewport();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole("radio").last().click();
+  await expect(submit).toBeEnabled();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+});

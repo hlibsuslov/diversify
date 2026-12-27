@@ -3,6 +3,7 @@ import { CirclePlayIcon, PauseCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Notice } from "@/components/common/notice";
+import { says } from "@/features/live/toast-mood";
 import { useCancelHeld, useReleaseAll } from "@/hooks/use-activity";
 import { useT } from "@/lib/i18n";
 import { toast } from "sonner";
@@ -46,7 +47,7 @@ export function HeldCallout({ held, killSwitch, live }: { held: number; killSwit
         pending={release.isPending}
         onConfirm={async () => {
           const { count } = await release.mutateAsync();
-          toast.success(t.plural("home.held.released", count));
+          toast.success(t.plural("home.held.released", count), says("resume"));
         }}
       />
       <ConfirmDialog

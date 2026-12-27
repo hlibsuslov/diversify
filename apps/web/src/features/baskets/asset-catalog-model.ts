@@ -41,7 +41,27 @@ export function minBuyShown(r: AssetCatalogRow, buyUsd: number): number | null {
 export const followsName = (r: Pick<AssetCatalogRow, "underlying" | "underlyingName">, locale: Locale): string =>
   locale === "uk" && Object.hasOwn(UNDERLYINGS_UK, r.underlying) ? UNDERLYINGS_UK[r.underlying as UnderlyingKey] : r.underlyingName;
 
-export function matchesSearch(r: AssetCatalogRow, search: string, locale: Locale = "en"): boolean {
+/** What a search in the panel's language names: the server knows the English names only. */
+export function underlyingsNamed(search: string, locale: Locale): UnderlyingKey[] {
   const q = search.trim().toLowerCase();
-  return [r.ticker, r.name, r.underlyingName, followsName(r, locale), rowOption(r)?.symbol ?? ""].some((s) => s.toLowerCase().includes(q));
+  if (locale !== "uk" || q.length < 2) return [];
+  return (Object.keys(UNDERLYINGS_UK) as UnderlyingKey[]).filter((k) => UNDERLYINGS_UK[k].toLowerCase().includes(q));
+}
+
+/** Whether this buy can be spent on it, in a word; the reason in full is `whyText`'s. */
+export type Availability =
+  | { kind: "yes" }
+  /** From this much a buy it can. */
+  | { kind: "from"; usd: number }
+  | { kind: "closed" | "measuring" | "unmeasured" | "no" };
+
+export function availability(r: AssetCatalogRow, buyUsd: number): Availability {
+  const min = minBuyShown(r, buyUsd);
+  if (min !== null) return { kind: "from", usd: min };
+  const status = catalogStatus(r);
+  if (status.kind === "fine") return { kind: "yes" };
+  if (status.kind === "queued") return { kind: "measuring" };
+  if (status.kind !== "blocked") return { kind: status.kind };
+  const { code, usd } = status.why;
+  return (code === "network_fee" || code === "below_minimum") && usd !== null && usd > buyUsd ? { kind: "from", usd } : { kind: "no" };
 }

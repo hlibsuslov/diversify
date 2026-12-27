@@ -134,6 +134,12 @@
       }
     },
     {
+      // The asset finder is a table whose rows are grids: two lines in a narrow window, columns in a wide one. A browser drops the table
+      // semantics of a <tr> laid out as a grid, so the roles say them. Focus is on the one button of a row, not on its cells.
+      "includes": ["apps/web/src/features/baskets/asset-finder-list.tsx", "apps/web/src/features/baskets/asset-finder-row.tsx"],
+      "linter": { "rules": { "a11y": { "useSemanticElements": "off", "useFocusableInteractive": "off" } } }
+    },
+    {
       // The listed dependencies decide when these effects run (reset scroll on a new query, and so on); adding or
       // removing one changes behaviour.
       "includes": [

@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { CopyButton } from "@/components/common/copy-button";
+import { FigureHeader, SecretMade } from "@/components/common/secret-header";
+import { QUIET_FOOTER, writingMood } from "@/components/common/window-form";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { useCreateApiKey } from "@/hooks/use-api-keys";
 import { useT } from "@/lib/i18n";
 import type { ApiKeyCreated, ApiKeyScope } from "@/lib/types";
-import { BoundsBlock, QUIET_FOOTER, toInvalidField, useBoundRows } from "./bounds-block";
+import { BoundsBlock, toInvalidField, useBoundRows } from "./bounds-block";
 import { needsConfirmation } from "./integrations-model";
 import { KeyBoundsFields } from "./key-bounds-fields";
 import { type BoundsErrors, chosenBounds, NO_BOUNDS_DRAFT, summaryOf } from "./key-bounds-model";
@@ -78,10 +80,9 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         }}
       >
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t("settings.shell.newKey.title")}</DialogTitle>
-            <DialogDescription>{t("settings.shell.newKey.desc")}</DialogDescription>
-          </DialogHeader>
+          <FigureHeader mood={writingMood(name)} title={t("settings.shell.newKey.title")}>
+            {t("settings.shell.newKey.desc")}
+          </FigureHeader>
           <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
             <Field className="gap-1.5">
               <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
@@ -113,6 +114,7 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
       </Dialog>
 
       <MasterPasswordDialog
+        aboutMoney
         open={confirming === "full"}
         title={t("settings.keys.createConfirmTitle", { scope: scopeLabel("full") })}
         description={
@@ -142,10 +144,7 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
       <Dialog open={created !== null} onOpenChange={(o) => !o && closeSecret()}>
         {/* Closes only on purpose (the button, the cross or Escape): a stray click outside would lose the only copy. */}
         <DialogContent className="sm:max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
-          <DialogHeader>
-            <DialogTitle>{t("settings.keys.copyTitle")}</DialogTitle>
-            <DialogDescription>{t("settings.keys.copyDesc")}</DialogDescription>
-          </DialogHeader>
+          <SecretMade title={t("settings.keys.copyTitle")}>{t("settings.keys.copyDesc")}</SecretMade>
           {created && (
             <Field>
               <FieldLabel htmlFor="key-secret">{created.name}</FieldLabel>

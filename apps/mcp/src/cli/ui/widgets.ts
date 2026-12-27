@@ -1,5 +1,5 @@
 import { edit, EMPTY, layout, lineOf, type Line } from "./editor.ts";
-import type { Mood } from "./mascot.ts";
+import type { Mood } from "@diversify/shared/mascot";
 import type { Key, View } from "./screen.ts";
 import { REAL } from "../consent.ts";
 import { box, cut, shimmer, width, wrap, type Theme } from "./text.ts";

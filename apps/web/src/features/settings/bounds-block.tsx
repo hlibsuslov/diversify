@@ -5,9 +5,6 @@ import { useT, type Translate } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { SummaryValue } from "./key-bounds-model";
 
-/** A key dialog's footer: the buttons alone, without the band that would set them apart from the form. */
-export const QUIET_FOOTER = "mx-0 mb-0 rounded-none border-0 bg-transparent p-0";
-
 export interface SummaryRow {
   label: string;
   value: ReactNode;

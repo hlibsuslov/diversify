@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { SectionHead } from "@/components/common/section";
-import { ErrorState } from "@/components/common/states";
+import { ErrorPage, ErrorState } from "@/components/common/states";
 import { useAddressBook } from "@/hooks/use-address-book";
 import { useOverview } from "@/hooks/use-overview";
 import { useArchivedStrategies, useStrategies } from "@/hooks/use-strategies";
@@ -125,7 +125,7 @@ export default function WalletsPage() {
     <div className={PAGE.wide}>
       <PageTitle>{t("nav.wallets")}</PageTitle>
       {failed ? (
-        <ErrorState error={failed.error} onRetry={() => void failed.refetch()} className="rounded-3xl" />
+        <ErrorPage error={failed.error} onRetry={() => void failed.refetch()} />
       ) : !wallets.data || !strategies.data || overview.isPending ? (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2 lg:gap-8" role="status" aria-label={t("wallets.page.loading")}>
           <Skeleton className="h-[26rem] rounded-3xl" />

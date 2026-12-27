@@ -3,114 +3,136 @@ import { dash, formatUsd } from "@/lib/format";
 import { getLocale, INTL_TAG } from "@/lib/i18n";
 
 /**
- * The figures of Home's "Status and numbers" block, from what the server already sends: the 30-day analytics (daily
- * rows and totals) and the deposits list. Nothing is estimated or rounded before it is divided.
+ * The figures of Home's "Status and numbers" block, from what the server already sends: the daily rows of the analytics since the first buy, and
+ * the deposits list. Every figure of a period is summed from the same days as its bars. Nothing is estimated or rounded before it is divided.
  */
 
 const DAY_MS = 86_400_000;
-export const PERIOD_DAYS = 30;
+
+export const PERIODS = ["7", "30", "90", "365", "all"] as const;
+export type Period = (typeof PERIODS)[number];
+
+type Daily = Analytics["daily"];
+
+/** A day as the server names its daily rows: the UTC calendar day of `created_at`. */
+export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+const msOf = (day: string): number => Date.parse(`${day}T00:00:00Z`);
+const plusDays = (day: string, n: number): string => utcDay(msOf(day) + n * DAY_MS);
+const daysBetween = (from: string, to: string): number => Math.round((msOf(to) - msOf(from)) / DAY_MS) + 1;
+
+export type BarUnit = "day" | "week" | "month";
+
+export interface PurchaseBar {
+  /** The first and the last day it sums. */
+  from: string;
+  to: string;
+  /** Bought in it. */
+  usd: number;
+  /** Bought from the first buy to its end: the last bar has the all-time total. */
+  total: number;
+}
 
 export interface PeriodStats {
+  /** The first day of the period; of all time, the first one with a buy or a try. */
+  from: string;
   buys: number;
   failed: number;
   volumeUsd: number;
-  /** The server's own rate: confirmed buys over confirmed plus failed. Null when nothing was tried. */
-  successRate: number | null;
-  /** Whole percent to show; never 100 while something failed, never a number when nothing was tried. */
+  /** Percent of the finished buys that went through; null when nothing was tried. */
   successPct: number | null;
   avgFeeUsd: number | null;
   feeSharePct: number | null;
 }
 
-/** Whole percent of a 0–1 rate. 99.6% with a failure reads 99%, not 100%: rounding must not hide a failure. */
+/** Percent of a 0 to 1 rate, to a tenth. 99.97% with a failure reads 99.9%, not 100%: rounding must not hide a failure. */
 export function successPercent(rate: number | null, failed: number): number | null {
   if (rate === null || !Number.isFinite(rate)) return null;
-  const pct = Math.round(rate * 100);
-  return pct === 100 && failed > 0 ? 99 : pct;
+  const pct = Math.round(rate * 1000) / 10;
+  return pct === 100 && failed > 0 ? 99.9 : pct;
 }
 
-export function periodStats(a: Analytics): PeriodStats {
-  const sums = a.daily.reduce((n, d) => ({ buys: n.buys + d.buys, volume: n.volume + d.volumeUsd, failed: n.failed + d.failed }), {
-    buys: 0,
-    volume: 0,
-    failed: 0,
-  });
+/** The first and the last day of a period. The last is today, or later when the server's clock is ahead: nothing that was bought is left out. */
+export function periodDays(daily: Daily, period: Period, now: number): { from: string; to: string } {
+  const days = daily.map((d) => d.day);
+  const to = days.reduce((last, day) => (day > last ? day : last), utcDay(now));
+  if (period !== "all") return { from: plusDays(to, 1 - Number(period)), to };
+  return { from: daily.filter((d) => d.buys + d.failed > 0).reduce((first, d) => (d.day < first ? d.day : first), to), to };
+}
+
+export function periodStats(daily: Daily, { from, to }: { from: string; to: string }): PeriodStats {
+  const sum = { buys: 0, failed: 0, volume: 0, fees: 0 };
+  for (const d of daily) {
+    if (d.day < from || d.day > to) continue;
+    sum.buys += d.buys;
+    sum.failed += d.failed;
+    sum.volume += d.volumeUsd;
+    sum.fees += d.feesUsd;
+  }
+  const tries = sum.buys + sum.failed;
   return {
-    buys: sums.buys,
-    failed: sums.failed,
-    volumeUsd: sums.volume,
-    successRate: a.totals.successRate,
-    successPct: successPercent(a.totals.successRate, sums.failed),
-    avgFeeUsd: sums.buys > 0 ? a.totals.feesUsd / sums.buys : null,
-    feeSharePct: sums.volume > 0 ? (a.totals.feesUsd / sums.volume) * 100 : null,
+    from,
+    buys: sum.buys,
+    failed: sum.failed,
+    volumeUsd: sum.volume,
+    successPct: successPercent(tries > 0 ? sum.buys / tries : null, sum.failed),
+    avgFeeUsd: sum.buys > 0 ? sum.fees / sum.buys : null,
+    feeSharePct: sum.volume > 0 ? (sum.fees / sum.volume) * 100 : null,
   };
+}
+
+/** A month of days one by one, half a year by weeks, longer by months. */
+const unitFor = (days: number): BarUnit => (days <= 31 ? "day" : days <= 182 ? "week" : "month");
+
+/** The end of the bar that starts on `from`: weeks are counted back from the last day, so that only the first one can be short. */
+function barEnd(from: string, last: string, unit: BarUnit): string {
+  if (unit === "day") return from;
+  if (unit === "week") return plusDays(from, (daysBetween(from, last) - 1) % 7);
+  const [year, month] = from.split("-").map(Number) as [number, number];
+  const end = utcDay(Date.UTC(year, month, 0));
+  return end < last ? end : last;
+}
+
+/** What was bought in each day, week or month of the period. The server sends only days with executions: the others are bars of zero. */
+export function purchaseBars(daily: Daily, days: { from: string; to: string }): { unit: BarUnit; bars: PurchaseBar[] } {
+  // A history of a day or two is shown in its week, not as one wide bar.
+  const week = plusDays(days.to, -6);
+  const start = days.from < week ? days.from : week;
+  const unit = unitFor(daysBetween(start, days.to));
+  let total = daily.reduce((n, d) => (d.day < start ? n + d.volumeUsd : n), 0);
+  const bars: PurchaseBar[] = [];
+  for (let from = start; from <= days.to; ) {
+    const to = barEnd(from, days.to, unit);
+    const usd = daily.reduce((n, d) => (d.day >= from && d.day <= to ? n + d.volumeUsd : n), 0);
+    total += usd;
+    bars.push({ from, to, usd, total });
+    from = plusDays(to, 1);
+  }
+  return { unit, bars };
 }
 
 export interface PeriodDeposits {
   count: number;
   usd: number;
-  /** The list the server sent is capped and full of recent rows: the count is a floor. */
+  /** The list the server sent is capped and ends inside the period: both are floors. */
   more: boolean;
 }
 
-export function periodDeposits(list: { items: Pick<Deposit, "status" | "detectedAt" | "usdValue" | "lane">[]; total: number }, now: number): PeriodDeposits {
-  const since = now - PERIOD_DAYS * DAY_MS;
-  const recent = list.items.filter((d) => d.status !== "ignored" && !d.lane && Date.parse(d.detectedAt) >= since);
+/** The owner's deposits since the start of the day `from`; null: all of them. */
+export function periodDeposits(
+  list: { items: Pick<Deposit, "status" | "detectedAt" | "usdValue" | "lane">[]; total: number },
+  from: string | null,
+): PeriodDeposits {
+  const since = from === null ? Number.NEGATIVE_INFINITY : msOf(from);
+  const inside = list.items.filter((d) => Date.parse(d.detectedAt) >= since);
+  const own = inside.filter((d) => d.status !== "ignored" && !d.lane);
   return {
-    count: recent.length,
-    usd: recent.reduce((n, d) => n + (d.usdValue ?? 0), 0),
-    more: list.total > list.items.length && recent.length === list.items.length,
+    count: own.length,
+    usd: own.reduce((n, d) => n + (d.usdValue ?? 0), 0),
+    more: list.total > list.items.length && inside.length === list.items.length,
   };
 }
 
-// ---------- the hero chart, the fee bars, the strategies ----------
-
-/** Today as the server names its daily rows: the UTC calendar day of `created_at`. */
-export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-
-/** The `days` calendar days that end on `today`, oldest first ("2026-12-01" …). */
-export function lastDays(today: string, days: number = PERIOD_DAYS): string[] {
-  const end = Date.parse(`${today}T00:00:00Z`);
-  return Array.from({ length: days }, (_, i) => utcDay(end - (days - 1 - i) * DAY_MS));
-}
-
-export interface BoughtPoint {
-  day: string;
-  /** Bought on that day. */
-  usd: number;
-  /** Bought from the first buy to the end of that day: the last point is the all-time total. */
-  total: number;
-}
-
-/**
- * The running total of everything bought, one point per day for the last `days` days. The server only sends days that
- * had executions, so the days in between are filled in as zero; what was bought before the window is the starting level.
- */
-export function boughtSeries(daily: Analytics["daily"], today: string, days: number = PERIOD_DAYS): BoughtPoint[] {
-  const window = lastDays(today, days);
-  const first = window[0] ?? today;
-  const byDay = new Map<string, number>();
-  let total = 0;
-  for (const d of daily) {
-    if (d.day > today) continue;
-    if (d.day < first) total += d.volumeUsd;
-    else byDay.set(d.day, (byDay.get(d.day) ?? 0) + d.volumeUsd);
-  }
-  return window.map((day) => {
-    const usd = byDay.get(day) ?? 0;
-    total += usd;
-    return { day, usd, total };
-  });
-}
-
-/** Network fee per confirmed buy for each of the last `days` days; null on a day without buys (nothing to average). */
-export function feePerBuySeries(daily: Analytics["daily"], today: string, days: number = PERIOD_DAYS): (number | null)[] {
-  const byDay = new Map(daily.map((d) => [d.day, d]));
-  return lastDays(today, days).map((day) => {
-    const d = byDay.get(day);
-    return d && d.buys > 0 ? d.feesUsd / d.buys : null;
-  });
-}
+// ---------- the fee, the strategies ----------
 
 /**
  * A fee per buy is usually a fraction of a cent, so below a dollar it is written in cents: "12¢", "0.4¢", "< 0.1¢".

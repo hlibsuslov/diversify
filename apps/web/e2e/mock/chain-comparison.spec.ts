@@ -10,8 +10,9 @@ test("basket: one line says which chains the money goes to and what limits it; a
   const dialog = page.getByRole("dialog", { name: t("baskets.dialog.editTitle") });
   // The basket's chains and what limits the batch: the rail's lines (one line in the window before the rail).
   const chains = dialog.getByTestId("basket-chains").or(dialog.getByTestId("basket-places"));
-  await expect(chains).toContainText(/Ethereum\D*55%/);
-  await expect(chains).toContainText(/Solana\D*30%/);
+  // What moving a share costs comes a moment later, between the chain and its share.
+  await expect(chains).toContainText(/Ethereum.*?55%/);
+  await expect(chains).toContainText(/Solana.*?30%/);
   await expect(dialog.getByTestId("basket-limit").or(dialog.getByTestId("basket-places"))).toContainText("1 token not measured yet");
 
   await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("200");

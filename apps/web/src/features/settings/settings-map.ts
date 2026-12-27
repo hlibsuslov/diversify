@@ -12,6 +12,7 @@ import {
   ShieldCheckIcon,
   UserRoundIcon,
 } from "lucide-react";
+import type { Figure } from "@/components/common/mascot-play";
 import type { MessageKey } from "@/lib/i18n";
 
 /**
@@ -37,8 +38,11 @@ export interface SettingsPageDef {
   label: MessageKey;
   /** The page's own heading when it differs from its name in the sidebar: the overview is "Settings" where it stands alone. */
   title?: MessageKey;
-  description: MessageKey;
+  /** One line under the title. None on the overview, which says how things stand instead. */
+  description?: MessageKey;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
+  /** What the mascot does beside the title, once, when you come. */
+  mood: Figure;
   group: SettingsGroupId | null;
   sections: readonly SettingsAnchor[];
   words?: string;
@@ -56,8 +60,8 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     to: "/settings",
     label: "settings.shell.pages.overview",
     title: "nav.settings",
-    description: "settings.shell.desc.overview",
     icon: LayoutGridIcon,
+    mood: "rest",
     group: null,
     sections: [],
   },
@@ -67,6 +71,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.shell.pages.trading",
     description: "settings.shell.desc.trading",
     icon: GaugeIcon,
+    mood: "check",
     group: "trading",
     sections: [
       { id: "trading-mode", label: "settings.mode.title", words: "paper live real simulation режим папір наживо" },
@@ -87,6 +92,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.shell.pages.buying",
     description: "settings.shell.desc.buying",
     icon: ChartCandlestickIcon,
+    mood: "send",
     group: "trading",
     sections: [
       { id: "stock-buying", label: "settings.pricing.title", words: "stocks market hours premium price policy акції ринок" },
@@ -99,6 +105,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.shell.pages.crossChain",
     description: "settings.shell.desc.crossChain",
     icon: RouteIcon,
+    mood: "connect",
     group: "trading",
     sections: [{ id: "cross-chain", label: "settings.crossChain.title", words: "bridge lanes transfer usdc usdt міст мережі переказ" }],
   },
@@ -108,6 +115,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.shell.pages.deposits",
     description: "settings.shell.desc.deposits",
     icon: ArrowDownToLineIcon,
+    mood: "resume",
     group: "trading",
     sections: [
       { id: "deposits", label: "settings.form.depositsTitle", words: "age old ignore депозит вік" },
@@ -121,11 +129,12 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.nav.account",
     description: "settings.pages.account",
     icon: UserRoundIcon,
+    mood: "hello",
     group: "access",
     sections: [
       { id: "identity", label: "settings.account.identityTitle", words: "address wallet адреса" },
       { id: "sign-in-wallets", label: "account.signInWallets", words: "login вхід гаманці" },
-      { id: "appearance", label: "settings.account.appearanceTitle", words: "theme dark light language тема мова" },
+      { id: "appearance", label: "settings.account.appearanceTitle", words: "theme dark light language mascot тема мова маскот" },
       { id: "terminal", label: "settings.terminal.title", words: "cli command line code термінал" },
       { id: "sessions", label: "settings.account.sessionTitle", words: "sign out browsers вийти сеанси" },
     ],
@@ -136,6 +145,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.nav.security",
     description: "wallets.security.intro",
     icon: ShieldCheckIcon,
+    mood: "shy",
     group: "access",
     sections: [
       { id: "vault-access", label: "wallets.security.accessTitle", words: "lock vault сховище" },
@@ -149,6 +159,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.shell.pages.integrations",
     description: "settings.shell.desc.integrations",
     icon: BotIcon,
+    mood: "sign",
     group: "access",
     words: "integrations mcp інтеграції",
     sections: [
@@ -167,6 +178,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.nav.notifications",
     description: "settings.pages.notifications",
     icon: BellIcon,
+    mood: "login",
     group: "connections",
     sections: [
       { id: "telegram", label: "settings.telegram.title", words: "bot botfather бот телеграм" },
@@ -179,6 +191,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.shell.pages.connections",
     description: "settings.connections.description",
     icon: ServerIcon,
+    mood: "look",
     group: "connections",
     words: "connections підключення",
     sections: [
@@ -192,6 +205,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     label: "settings.sources.nav",
     description: "settings.sources.description",
     icon: DatabaseIcon,
+    mood: "read",
     group: "connections",
     sections: [
       { id: "explorers", label: "settings.sources.explorersTitle", words: "etherscan solscan explorer оглядач" },

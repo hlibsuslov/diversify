@@ -1,9 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ChartNoAxesCombinedIcon } from "lucide-react";
 import { BY_HAND, periodResult, type Portfolio, PortfolioMode, rollup } from "@diversify/shared";
 import { Surface } from "@/components/common/section";
-import { EmptyState, ErrorState } from "@/components/common/states";
+import { EmptyPage, EmptyState, ErrorPage } from "@/components/common/states";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { AssetTable } from "./asset-table";
 import { Breakdown, Movers } from "./breakdown";
 import { type ChartView, PortfolioChart } from "./portfolio-chart";
+import { PortfolioMascot } from "./portfolio-mascot";
 import { assetRows, inRange, type Range, RANGES, rangeDays, signedUsd, toneOf } from "./portfolio-model";
 
 const ANY = "any";
@@ -82,7 +82,7 @@ function Summary({ portfolio }: { portfolio: Portfolio }) {
           />
         </dl>
       </div>
-      <div className="flex flex-col gap-4 border-t pt-5">
+      <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SegmentedControl
             size="sm"
@@ -160,7 +160,7 @@ export default function PortfolioPage() {
     return (
       <div className={PAGE.wide}>
         <PageTitle>{t("nav.portfolio")}</PageTitle>
-        <ErrorState error={q.error} onRetry={() => void q.refetch()} />
+        <ErrorPage error={q.error} onRetry={() => void q.refetch()} />
       </div>
     );
 
@@ -174,8 +174,7 @@ export default function PortfolioPage() {
     <div className={PAGE.wide}>
       <PageTitle>{t("nav.portfolio")}</PageTitle>
       {nothing ? (
-        <EmptyState
-          icon={ChartNoAxesCombinedIcon}
+        <EmptyPage
           title={t("portfolio.emptyTitle")}
           description={t("portfolio.emptyDesc")}
           action={
@@ -186,7 +185,7 @@ export default function PortfolioPage() {
         />
       ) : (
         <>
-          <div className="-mb-2 flex flex-wrap items-center gap-2">
+          <div className="relative -mb-2 flex flex-wrap items-center gap-2">
             <Select value={picked} onValueChange={(v) => setParam({ strategy: v === ANY ? null : v })}>
               <SelectTrigger className="w-72 max-w-full" aria-label={t("portfolio.strategyLabel")}>
                 <SelectValue />
@@ -219,9 +218,10 @@ export default function PortfolioPage() {
             ) : (
               q.data.mode === "paper" && <span className="text-sm text-muted-foreground sm:ml-auto">{t("portfolio.paperOnly")}</span>
             )}
+            <PortfolioMascot scope={`${picked} ${mode.data ?? ""}`} empty={q.data.positions.length === 0} loading={q.isPlaceholderData} />
           </div>
           {q.data.positions.length === 0 ? (
-            <EmptyState icon={ChartNoAxesCombinedIcon} title={t("portfolio.emptyScope")} />
+            <EmptyState title={t("portfolio.emptyScope")} />
           ) : (
             <div className={cn("flex flex-col gap-8 transition-opacity", q.isPlaceholderData && "opacity-60")}>
               <Summary portfolio={q.data} />

@@ -11,6 +11,7 @@ import { FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { saysStarted } from "@/features/live/toast-mood";
 import { useFundStrategy, useFunding } from "@/hooks/use-strategies";
 import { formatUsd, normalizeDecimal } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -67,9 +68,8 @@ export function FundDialog({ strategy, live, onClose }: Props) {
     }
     try {
       const res = await fund.mutateAsync({ id: strategy.id, asset: selected.asset, amount: max ? "max" : base, runNow });
-      toast.success(t(res.executions ? "strategies.fund.buying" : "strategies.fund.added"), {
-        description: res.executions ? t("strategies.list.followInActivity") : (serverText(res.waitingReason) ?? undefined),
-      });
+      if (res.executions) saysStarted(strategy.id, t("strategies.fund.buying"));
+      else toast.success(t("strategies.fund.added"), { description: serverText(res.waitingReason) ?? undefined });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

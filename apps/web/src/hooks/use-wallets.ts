@@ -59,18 +59,22 @@ export function useEmptyUnused(wallets: Wallet[]): Set<string> {
   );
 }
 
+/** The variables may hold a private key: not kept once the window is closed. */
 export function useCreateWallet() {
   const qc = useQueryClient();
   return useMutation({
     meta: { silent: true },
+    gcTime: 0,
     mutationFn: (input: WalletCreate) => api.post<Wallet>("/wallets", input),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.wallets }),
   });
 }
 
-export function useUpdateWallet() {
+/** `silent`: the caller shows a refusal itself. */
+export function useUpdateWallet({ silent = false } = {}) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { silent },
     mutationFn: ({ id, ...patch }: { id: string; label?: string; enabled?: boolean }) => api.patch<Wallet>(`/wallets/${id}`, patch),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.wallets }),
   });

@@ -13,7 +13,7 @@ export function useCreateApiKey({ silent = false } = {}) {
   const qc = useQueryClient();
   return useMutation({
     gcTime: 0,
-    meta: { silent },
+    meta: { silent, answers: "shy" },
     mutationFn: (v: { name: string; scope: ApiKeyScope; bounds?: KeyBoundsInput; password?: string }) => api.post<ApiKeyCreated>("/api-keys", v),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });
@@ -23,7 +23,7 @@ export function useSetKeyBounds({ silent = false } = {}) {
   const qc = useQueryClient();
   return useMutation({
     gcTime: 0,
-    meta: { silent },
+    meta: { silent, answers: "nod" },
     mutationFn: ({ id, ...body }: { id: string; bounds: KeyBoundsInput; password?: string }) => api.patch<ApiKey>(`/api-keys/${id}`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });
@@ -32,6 +32,7 @@ export function useSetKeyBounds({ silent = false } = {}) {
 export function useDeleteApiKey() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "shrug" },
     mutationFn: (id: string) => api.delete<void>(`/api-keys/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });

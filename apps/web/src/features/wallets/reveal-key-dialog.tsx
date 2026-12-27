@@ -3,7 +3,8 @@ import { EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react";
 import type { Wallet } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SecretHeader } from "@/components/common/secret-header";
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -62,12 +63,9 @@ function RevealForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t("wallets.reveal.title")}</DialogTitle>
-        <DialogDescription>
-          {t(wallet.keySource === "seed" ? "wallets.reveal.fromPhrase" : "wallets.reveal.standalone", { label: wallet.label })}
-        </DialogDescription>
-      </DialogHeader>
+      <SecretHeader typed={password !== "" || secret !== null} error={reveal.error} small title={t("wallets.reveal.title")}>
+        {t(wallet.keySource === "seed" ? "wallets.reveal.fromPhrase" : "wallets.reveal.standalone", { label: wallet.label })}
+      </SecretHeader>
       <Alert variant="warning" icon={<TriangleAlertIcon />}>
         <AlertDescription>{t("wallets.reveal.warning", { seconds: VISIBLE_SECONDS })}</AlertDescription>
       </Alert>

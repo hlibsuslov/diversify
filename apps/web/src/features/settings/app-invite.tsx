@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { HOSTED_CLIENTS, type HostedInvited, type Settings } from "@diversify/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CopyButton } from "@/components/common/copy-button";
+import { SecretMade } from "@/components/common/secret-header";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
@@ -44,7 +45,7 @@ function Invite({ choice, mcpUrl, settings, onClose, onGiven }: Omit<Props, "ope
   // Without a public address there is no page to paste a code on: the app gets a key.
   const app = mcpUrl === null ? undefined : HOSTED_CLIENTS.find((c) => c.id === choice);
   const invite = useMutation({
-    meta: { silent: true },
+    meta: { silent: true, answers: "shy" },
     // The variables hold the password and the answer a secret: not kept once the dialog is closed.
     gcTime: 0,
     mutationFn: async ({ password, ...key }: Granted): Promise<Given> => {
@@ -90,10 +91,9 @@ function Handover({ given, app, mcpUrl, onClose }: { given: Given; app: string |
   const code = given.kind === "code";
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{app ? t("settings.hosted.connect", { app }) : t("settings.keys.copyTitle")}</DialogTitle>
-        <DialogDescription>{t(code ? "settings.hosted.twoSteps" : "settings.keys.copyDesc")}</DialogDescription>
-      </DialogHeader>
+      <SecretMade title={app ? t("settings.hosted.connect", { app }) : t("settings.keys.copyTitle")}>
+        {t(code ? "settings.hosted.twoSteps" : "settings.keys.copyDesc")}
+      </SecretMade>
       <ol className="flex min-w-0 flex-col gap-5">
         {(code || mcpUrl) && (
           <Handed label={code ? t("settings.hosted.stepAddress", { app: app ?? "" }) : t("settings.hosted.address")}>

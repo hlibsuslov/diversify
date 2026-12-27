@@ -13,7 +13,7 @@ import { hideWidget, moveWidgetTo, placements, resizeWidget, sizesOf, type HomeL
 import { WidgetThumb } from "./widget-thumbs";
 
 const SIZE_ICONS = { compact: Columns2Icon, wide: RectangleHorizontalIcon } as const;
-const CARD = "flex min-w-0 origin-top-left flex-col gap-2 rounded-xl border border-border p-2.5 sm:p-3";
+const CARD = "flex min-w-0 origin-top-left flex-col gap-2 rounded-2xl bg-card shadow-xs p-2.5 sm:p-3";
 const HEADER = "flex min-w-0 items-center gap-1.5";
 const ICON_CONTROL = "flex size-7 shrink-0 items-center justify-center rounded-md";
 
@@ -69,7 +69,7 @@ function DragOverlay({
         <span className={ICON_CONTROL}>
           <GripVerticalIcon className="size-4" />
         </span>
-        <p className="min-w-0 flex-1 truncate font-semibold">{name}</p>
+        <p className="min-w-0 flex-1 font-semibold leading-tight wrap-anywhere">{name}</p>
         {sizesOf(lift.id).length > 1 ? (
           <WidthSwitch name={name} size={lift.size} />
         ) : (
@@ -180,7 +180,11 @@ export function CustomizeCanvas({
               data-tile={id}
               data-place={where}
               data-drop-slot={isDropSlot ? "" : undefined}
-              className={cn(CARD, where === "full" && "@xl:col-span-2", isDropSlot && "border-primary/75 border-dashed bg-primary/4")}
+              className={cn(
+                CARD,
+                where === "full" && "@xl:col-span-2",
+                isDropSlot && "outline-2 -outline-offset-2 outline-dashed outline-primary/60 bg-primary/5",
+              )}
             >
               <div className={cn(HEADER, isLifted && "opacity-0")}>
                 <Popover>
@@ -189,7 +193,7 @@ export function CustomizeCanvas({
                       variant="ghost"
                       size="icon-sm"
                       data-act="grip"
-                      className="size-7 cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
+                      className="size-7 pointer-coarse:size-9 cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
                       aria-label={t("home.customize.grip", { name })}
                       title={t("home.customize.gripHint")}
                       onPointerDown={(e) => start(e, id)}
@@ -220,7 +224,7 @@ export function CustomizeCanvas({
                     ))}
                   </PopoverContent>
                 </Popover>
-                <p className="min-w-0 flex-1 truncate font-semibold" title={name}>
+                <p className="min-w-0 flex-1 font-semibold leading-tight wrap-anywhere" title={name}>
                   {name}
                 </p>
                 {sizesOf(id).length > 1 ? (
@@ -234,7 +238,7 @@ export function CustomizeCanvas({
                   variant="ghost"
                   size="icon-sm"
                   data-act="hide"
-                  className="size-7"
+                  className="size-7 pointer-coarse:size-9"
                   aria-label={t("home.customize.hide", { name })}
                   title={t("home.customize.hide", { name })}
                   onClick={() => {

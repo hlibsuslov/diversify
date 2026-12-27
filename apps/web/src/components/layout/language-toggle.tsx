@@ -4,7 +4,7 @@ import { LOCALE_NAME, LOCALES, useLocale, useT } from "@/lib/i18n";
 
 /**
  * One tap to the other language on the screens before the app opens; it names the language it switches to, in that
- * language. Inside the app the same switch is a row of the account menu.
+ * language. Inside the app the same switch is in Settings, Account.
  */
 export function LanguageToggle() {
   const { locale, setLocale } = useLocale();

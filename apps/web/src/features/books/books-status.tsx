@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { NATIVE, type BooksMismatch, type BooksReport, type ChainKey, type StuckOperation } from "@diversify/shared";
 import { Address } from "@/components/common/address";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { Notice } from "@/components/common/notice";
 import { TokenAmount } from "@/components/common/token-amount";
@@ -84,7 +85,14 @@ function BooksDialog({ report, open, onOpenChange }: { report: BooksReport; open
   const close = () => onOpenChange(false);
   return (
     <>
-      <Modal open={open} onOpenChange={onOpenChange} size="md" title={t("books.title")} description={`${verdict} · ${timeAgo(report.checkedAt)}`}>
+      <Modal
+        open={open}
+        onOpenChange={onOpenChange}
+        size="md"
+        figure={<Mascot mood="check" live="once" className="size-14" />}
+        title={t("books.title")}
+        description={`${verdict} · ${timeAgo(report.checkedAt)}`}
+      >
         <div className="flex flex-col gap-4">
           {needsAttention(report) && (
             <ul className="divide-y divide-border/70">

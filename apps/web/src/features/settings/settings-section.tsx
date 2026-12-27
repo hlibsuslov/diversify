@@ -6,6 +6,8 @@
  *   Below lg there is no sidebar: `/settings` is the index and a page starts with the way back to it.
  * - `SettingsPage` = one reading column (46rem): the group, h1 and one line, then the cards; at xl the "On this page" rail.
  *   Its title, description and rail come from the map (settings-map.ts): a page is added there first.
+ *   The mascot beside the title answers what is done on the page: a request says how in its `meta.answers` (settings-figure.tsx).
+ * - The overview is the exception: no cards, one flat sheet of lines grouped by question (overview-sheet.tsx).
  * - `SettingsSection` = a card: head (small icon, title, optional status badge, one quiet line, an optional `action`), the
  *   rows edge to edge, and the save foot of a group saved together. No side column of explanations: a single setting does not
  *   repeat its section's description, and secondary detail goes in a `SettingsNote` or a hint, not in the row help.
@@ -35,6 +37,8 @@ import { formatClock } from "@/lib/format";
 import { useEffect, useId, useRef, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { Link, useLocation } from "react-router";
 import { CheckIcon, ChevronLeftIcon } from "lucide-react";
+import type { Figure } from "@/components/common/mascot-play";
+import { play } from "@/components/common/mascot-stage";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { useT } from "@/lib/i18n";
@@ -42,6 +46,7 @@ import { cn } from "@/lib/utils";
 import { useUnsavedChanges } from "./leave-guard";
 import { PageRail, useHashScroll } from "./page-rail";
 import { useSavedAt } from "./saved-marks";
+import { SettingsFigure } from "./settings-figure";
 import { SETTINGS_GROUPS, settingsPage, type SettingsPageId } from "./settings-map";
 
 type IconSource = ComponentType<SVGProps<SVGSVGElement>> | string;
@@ -80,9 +85,10 @@ export function SettingsIcon({
 
 /**
  * One settings page inside the shell: on a phone the way back to the index, then the group it belongs to, the title and one
- * line of description, the sections, and on a wide screen the "On this page" rail. The title and the rail come from the map.
+ * line of description (`lead` in its place, on the overview) with the mascot beside them, the sections, and on a wide screen the "On this page"
+ * rail. All but the sections comes from the map.
  */
-export function SettingsPage({ page, action, children }: { page: SettingsPageId; action?: ReactNode; children: ReactNode }) {
+export function SettingsPage({ page, lead, mood, children }: { page: SettingsPageId; lead?: ReactNode; mood?: Figure; children: ReactNode }) {
   const t = useT();
   const def = settingsPage(page);
   const group = SETTINGS_GROUPS.find((g) => g.id === def.group);
@@ -118,15 +124,15 @@ export function SettingsPage({ page, action, children }: { page: SettingsPageId;
             </Link>
           )}
           {group && <p className="hidden text-xs font-medium tracking-wide text-muted-foreground uppercase lg:block">{t(group.label)}</p>}
-          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+          <div className="flex items-end justify-between gap-x-4">
             <div className="flex min-w-0 flex-col gap-1">
               <h1 ref={title} tabIndex={-1} className="text-2xl leading-tight font-semibold tracking-tight text-balance outline-none md:text-[1.75rem]">
                 {t(def.title ?? def.label)}
               </h1>
               {/* On a phone the first card says it again right below. */}
-              <p className={cn("text-sm text-muted-foreground md:text-base", page !== "overview" && "max-md:hidden")}>{t(def.description)}</p>
+              {lead ?? (def.description && <p className="text-sm text-muted-foreground max-md:hidden md:text-base">{t(def.description)}</p>)}
             </div>
-            {action && <div className="flex shrink-0 items-center gap-2 pb-0.5">{action}</div>}
+            <SettingsFigure mood={mood ?? def.mood} />
           </div>
         </header>
         {children}
@@ -326,6 +332,16 @@ export function SettingsSaveBar({
   const t = useT();
   const savedAt = useSavedAt(savedKey);
   useUnsavedChanges(dirty);
+  const before = useRef(dirty);
+  useEffect(() => {
+    // You have begun to change something. Not what was filled in when the page opened.
+    if (dirty && !before.current) play("think");
+    before.current = dirty;
+  }, [dirty]);
+  const discard = () => {
+    onDiscard();
+    play("shrug");
+  };
   if (!dirty) {
     return savedAt === undefined ? null : (
       <p role="status" className={cn(FOOT, "justify-end gap-1.5 bg-card py-2.5 text-xs text-success in-data-card:bg-transparent")}>
@@ -348,7 +364,7 @@ export function SettingsSaveBar({
         <span className="min-w-0 sm:truncate">{scope ? t("settings.save.unsavedIn", { scope }) : t("settings.form.unsaved")}</span>
       </p>
       <div className="flex shrink-0 items-center gap-2 max-sm:order-3 max-sm:grid max-sm:w-full max-sm:grid-cols-2">
-        <Button variant="ghost" size="lg" className="max-sm:bg-foreground/5" disabled={pending} onClick={onDiscard}>
+        <Button variant="ghost" size="lg" className="max-sm:bg-foreground/5" disabled={pending} onClick={discard}>
           {t("settings.form.discard")}
         </Button>
         <Button size="lg" loading={pending} onClick={onSave}>

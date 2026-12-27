@@ -12,104 +12,124 @@ import { HoldingsMix } from "../src/features/home/holdings-mix.tsx";
 import { I18nProvider } from "../src/lib/i18n/provider.tsx";
 import { setLocale } from "../src/lib/i18n/index.ts";
 import {
-  boughtSeries,
-  feePerBuySeries,
   formatFeeCents,
   heldTokens,
   orderStrategies,
+  periodDays,
   periodDeposits,
   periodStats,
+  purchaseBars,
   soonestBuy,
   successPercent,
 } from "../src/features/home/home-stats-model.ts";
 
-const day = (buys: number, volumeUsd: number, feesUsd: number, failed: number) => ({ day: "2026-12-01", buys, volumeUsd, feesUsd, failed });
+const row = (day: string, volumeUsd: number, buys = 1, failed = 0, feesUsd = 0.01 * buys) => ({ day, buys, volumeUsd, feesUsd, failed });
+/** Late in the evening in UTC: the day does not follow the viewer's clock. */
+const NOW = Date.parse("2026-12-16T23:30:00Z");
+const sum = (list: readonly { usd: number }[]) => list.reduce((n, b) => n + b.usd, 0);
 
-function analytics(daily: Analytics["daily"], successRate: number | null): Analytics {
-  return {
-    range: "30d",
-    includePaper: true,
-    daily,
-    strategies: [],
-    totals: { investedUsd: 0, currentValueUsd: null, pnlUsd: null, feesUsd: daily.reduce((n, d) => n + d.feesUsd, 0), successRate },
-  };
-}
+describe("the figures of a period", () => {
+  const daily: Analytics["daily"] = [
+    row("2026-11-16", 100, 9, 9, 5),
+    row("2026-11-17", 30.5, 2, 0, 0.61),
+    row("2026-12-01", 0, 0, 1, 0),
+    row("2026-12-16", 41.25, 3, 0, 0.92),
+  ];
 
-describe("period figures", () => {
-  it("match the formulas the block used before", () => {
-    const a = analytics([day(2, 30.5, 0.61, 0), day(0, 0, 0, 1), day(3, 41.25, 0.92, 0)], 5 / 6);
-    const s = periodStats(a);
-    // Old block: sums of the daily rows, round(rate*100), fees over buys, fees over volume.
-    const old = {
-      volume: a.daily.reduce((n, d) => n + d.volumeUsd, 0),
-      buys: a.daily.reduce((n, d) => n + d.buys, 0),
-      failed: a.daily.reduce((n, d) => n + d.failed, 0),
-    };
-    expect(s.volumeUsd).toBe(old.volume);
-    expect(s.buys).toBe(old.buys);
-    expect(s.failed).toBe(old.failed);
-    expect(s.successPct).toBe(Math.round((a.totals.successRate ?? 0) * 100));
-    expect(s.avgFeeUsd).toBe(a.totals.feesUsd / old.buys);
-    expect(s.feeSharePct).toBe((a.totals.feesUsd / old.volume) * 100);
+  it("sum its own days: today and the 29 before it", () => {
+    const days = periodDays(daily, "30", NOW);
+    expect(days).toEqual({ from: "2026-11-17", to: "2026-12-16" });
+    const s = periodStats(daily, days);
+    expect(s).toMatchObject({ buys: 5, failed: 1, volumeUsd: 71.75, successPct: 83.3 });
+    expect(s.avgFeeUsd).toBeCloseTo(1.53 / 5);
+    expect(s.feeSharePct).toBeCloseTo((1.53 / 71.75) * 100);
   });
 
-  it("has no rate, fee or share when nothing was bought (no NaN, no invented 100%)", () => {
-    const s = periodStats(analytics([day(0, 0, 0, 0), day(0, 0, 0, 0)], null));
-    expect(s).toMatchObject({ buys: 0, failed: 0, volumeUsd: 0, successRate: null, successPct: null, avgFeeUsd: null, feeSharePct: null });
+  it("have no rate, fee or share when nothing was bought (no NaN, no invented 100%)", () => {
+    expect(periodStats([], periodDays([], "7", NOW))).toEqual({
+      from: "2026-12-10",
+      buys: 0,
+      failed: 0,
+      volumeUsd: 0,
+      successPct: null,
+      avgFeeUsd: null,
+      feeSharePct: null,
+    });
   });
 
-  it("shows 0% when every try failed", () => {
-    expect(periodStats(analytics([day(0, 0, 0, 3)], 0)).successPct).toBe(0);
-  });
-
-  it("never rounds a failure away", () => {
-    expect(successPercent(0.996, 1)).toBe(99);
+  it("show 0% when every try failed, and never round a failure away", () => {
+    expect(successPercent(0, 3)).toBe(0);
+    expect(successPercent(226 / 228, 2)).toBe(99.1);
+    expect(successPercent(0.9997, 1)).toBe(99.9);
     expect(successPercent(1, 0)).toBe(100);
-    expect(successPercent(0.984, 1)).toBe(98);
     expect(successPercent(Number.NaN, 0)).toBeNull();
+  });
+
+  it("of all time start with the first buy or try, and leave nothing out when the server's day is ahead", () => {
+    const days = periodDays([row("2026-01-01", 0, 0), row("2026-03-05", 5), row("2026-12-17", 7)], "all", NOW);
+    expect(days).toEqual({ from: "2026-03-05", to: "2026-12-17" });
   });
 });
 
 describe("deposits of the period", () => {
-  const NOW = Date.parse("2026-12-16T12:00:00Z");
-  const dep = (daysAgo: number, usd: number | null, status: "confirmed" | "ignored" = "confirmed") => ({
-    status,
-    detectedAt: new Date(NOW - daysAgo * 86_400_000).toISOString(),
-    usdValue: usd,
+  const dep = (detectedAt: string, usdValue: number | null, status: "confirmed" | "ignored" = "confirmed") => ({ status, detectedAt, usdValue });
+
+  it("counts from the start of its first day, without the ignored ones", () => {
+    const items = [
+      dep("2026-12-15T10:00:00Z", 10),
+      dep("2026-11-17T00:00:00Z", 5.5),
+      dep("2026-11-16T23:59:59Z", 100),
+      dep("2026-12-14T00:00:00Z", 7, "ignored"),
+    ];
+    expect(periodDeposits({ items: [...items, dep("2026-12-13T00:00:00Z", null)], total: 5 }, "2026-11-17")).toEqual({ count: 3, usd: 15.5, more: false });
+    expect(periodDeposits({ items, total: 4 }, null)).toMatchObject({ count: 3, usd: 115.5 });
   });
 
-  it("counts the last 30 days, leaves out ignored ones and older ones", () => {
-    const r = periodDeposits({ items: [dep(1, 10), dep(29, 5.5), dep(31, 100), dep(2, 7, "ignored"), dep(3, null)], total: 5 }, NOW);
-    expect(r).toEqual({ count: 3, usd: 15.5, more: false });
-  });
-
-  it("says the count is a floor when the capped list is all recent", () => {
-    expect(periodDeposits({ items: [dep(1, 1), dep(2, 1)], total: 40 }, NOW).more).toBe(true);
+  it("says it is a floor when the capped list ends inside the period, ignored ones or not", () => {
+    const items = [dep("2026-12-15T00:00:00Z", 1), dep("2026-12-14T00:00:00Z", 1, "ignored")];
+    expect(periodDeposits({ items, total: 40 }, "2026-12-01").more).toBe(true);
+    expect(periodDeposits({ items, total: 40 }, "2026-12-15").more).toBe(false);
   });
 });
 
-describe("the hero chart: running total of what was bought", () => {
-  const row = (d: string, volumeUsd: number, buys = 1) => ({ day: d, buys, volumeUsd, feesUsd: 0.01 * buys, failed: 0 });
+describe("the bars: what was bought in each day, week or month", () => {
+  const history = [row("2025-10-01", 100), row("2026-02-28", 20), row("2026-12-03", 10), row("2026-12-14", 4.5), row("2026-12-16", 5.5)];
+  const barsOf = (period: Parameters<typeof periodDays>[1], daily: Analytics["daily"] = history) => purchaseBars(daily, periodDays(daily, period, NOW));
 
-  it("fills the days without buys, starts from what was bought before the window and ends on the all-time total", () => {
-    const s = boughtSeries([row("2026-10-01", 100), row("2026-12-14", 10), row("2026-12-16", 5.5)], "2026-12-16", 3);
-    expect(s).toEqual([
-      { day: "2026-12-14", usd: 10, total: 110 },
-      { day: "2026-12-15", usd: 0, total: 110 },
-      { day: "2026-12-16", usd: 5.5, total: 115.5 },
-    ]);
+  it("a day without buys keeps its place, and the last bar has the all-time total", () => {
+    const { unit, bars } = barsOf("7");
+    expect(unit).toBe("day");
+    expect(bars.map((b) => b.usd)).toEqual([0, 0, 0, 0, 4.5, 0, 5.5]);
+    expect(bars[0]).toEqual({ from: "2026-12-10", to: "2026-12-10", usd: 0, total: 130 });
+    expect(bars.at(-1)?.total).toBe(140);
   });
 
-  it("has 30 days by default, crosses month ends and ignores rows after today", () => {
-    const s = boughtSeries([row("2026-12-17", 99)], "2026-12-01");
-    expect(s).toHaveLength(30);
-    expect(s[0]?.day).toBe("2026-11-02");
-    expect(s.at(-1)).toEqual({ day: "2026-12-01", usd: 0, total: 0 });
+  it("90 days are weeks up to today, only the first one short", () => {
+    const { unit, bars } = barsOf("90");
+    expect(unit).toBe("week");
+    expect(bars).toHaveLength(13);
+    expect(bars[0]).toMatchObject({ from: "2026-09-18", to: "2026-09-23" });
+    expect(bars.at(-1)).toEqual({ from: "2026-12-10", to: "2026-12-16", usd: 10, total: 140 });
   });
 
-  it("averages the fee per buy per day, nothing on a day without buys", () => {
-    const fees = feePerBuySeries([row("2026-12-15", 10, 4), { ...row("2026-12-16", 0, 0), failed: 2, feesUsd: 0.02 }], "2026-12-16", 3);
-    expect(fees).toEqual([null, 0.01, null]);
+  it("a year is calendar months, cut at both ends of the period", () => {
+    const { unit, bars } = barsOf("365");
+    expect(unit).toBe("month");
+    expect(bars[0]).toMatchObject({ from: "2025-12-17", to: "2025-12-31" });
+    expect(bars.find((b) => b.from === "2026-02-01")).toMatchObject({ to: "2026-02-28", usd: 20, total: 120 });
+    expect(bars.at(-1)).toMatchObject({ from: "2026-12-01", to: "2026-12-16", usd: 20 });
+  });
+
+  it("a history of two days is shown in its week", () => {
+    expect(barsOf("all", [row("2026-12-15", 3), row("2026-12-16", 4)]).bars).toHaveLength(7);
+  });
+
+  it("add up to the period's figure, whatever the period", () => {
+    for (const period of ["7", "30", "90", "365", "all"] as const) {
+      const days = periodDays(history, period, NOW);
+      expect(sum(purchaseBars(history, days).bars)).toBe(periodStats(history, days).volumeUsd);
+    }
+    expect(sum(barsOf("all").bars)).toBe(140);
   });
 });
 
@@ -165,7 +185,7 @@ describe("money from the strategy's own other chain", () => {
       { status: "ignored" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: "m1" } },
       { status: "pending" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: null } },
     ];
-    expect(periodDeposits({ items, total: 3 }, Date.now())).toMatchObject({ count: 1, usd: 5 });
+    expect(periodDeposits({ items, total: 3 }, null)).toMatchObject({ count: 1, usd: 5 });
   });
 });
 
@@ -226,7 +246,6 @@ describe("what is held", () => {
   it("is what Home shows, not the buys of the last 30 days", () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } } });
     client.setQueryData(["analytics", "portfolio", {}], portfolio);
-    client.setQueryData(["analytics", { range: "30d", includePaper: true }], analytics([], null));
     const tree = createElement(QueryClientProvider, { client }, createElement(I18nProvider, null, createElement(HoldingsMix)));
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, tree));
     expect(html).toContain("cbBTC");

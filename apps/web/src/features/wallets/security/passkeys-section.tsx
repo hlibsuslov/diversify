@@ -1,11 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Notice } from "@/components/common/notice";
 import { FingerprintIcon, KeyRoundIcon, PlusIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { play } from "@/components/common/mascot-stage";
+import { isWrongPassword } from "@/components/common/secret-header";
+import { FORM_WINDOW, WindowForm, writingMood } from "@/components/common/window-form";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -113,6 +116,7 @@ function RemovePasskeyDialog({ passkey, others, onClose }: { passkey: Passkey | 
     <ConfirmDialog
       open={passkey !== null}
       onOpenChange={(o) => !o && onClose()}
+      figure="guest"
       title={t("security.passkeys.removeTitle", { name: passkey?.name ?? "" })}
       description={
         passkey && (
@@ -137,7 +141,9 @@ function RemovePasskeyDialog({ passkey, others, onClose }: { passkey: Passkey | 
 function AddPasskeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">{open && <AddForm onClose={() => onOpenChange(false)} />}</DialogContent>
+      <DialogContent className={FORM_WINDOW}>
+        <AddForm onClose={() => onOpenChange(false)} />
+      </DialogContent>
     </Dialog>
   );
 }
@@ -147,73 +153,70 @@ function AddForm({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const register = useRegisterPasskey();
-  const valid = name.trim().length > 0 && password.length > 0;
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!valid) return;
+  const add = () =>
     register.mutate(
       { name: name.trim(), password },
       {
         onSuccess: () => {
           toast.success(t("security.passkeys.addedToast"));
+          play("glad");
           onClose();
         },
       },
     );
-  }
 
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>{t("security.passkeys.addTitle")}</DialogTitle>
-        <DialogDescription>{t("security.passkeys.addDesc")}</DialogDescription>
-      </DialogHeader>
-      <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="passkey-name">{t("security.passkeys.name")}</FieldLabel>
-            <Input
-              id="passkey-name"
-              size="xl"
-              maxLength={64}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t("security.passkeys.namePlaceholder")}
-              aria-describedby="passkey-name-help"
-              autoFocus
-            />
-            <FieldDescription id="passkey-name-help">{t("security.passkeys.nameHelp")}</FieldDescription>
-          </Field>
-          <Field data-invalid={register.isError || undefined}>
-            <FieldLabel htmlFor="passkey-password">{t("auth.vault.masterPassword")}</FieldLabel>
-            <Input
-              id="passkey-password"
-              size="xl"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-invalid={register.isError}
-              aria-describedby="passkey-password-help"
-            />
-            {register.isError ? (
-              <FieldError id="passkey-password-help">{register.error.message}</FieldError>
-            ) : (
-              <FieldDescription id="passkey-password-help">{t("security.passkeys.addHelp")}</FieldDescription>
-            )}
-          </Field>
-        </FieldGroup>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="submit" disabled={!valid} loading={register.isPending}>
-            <FingerprintIcon data-icon="inline-start" />
-            {t("security.passkeys.addSubmit")}
-          </Button>
-        </DialogFooter>
-      </form>
-    </>
+    <WindowForm
+      mood={writingMood(name, password)}
+      refused={isWrongPassword(register.error)}
+      title={t("security.passkeys.addTitle")}
+      description={t("security.passkeys.addDesc")}
+      submitLabel={
+        <>
+          <FingerprintIcon data-icon="inline-start" />
+          {t("security.passkeys.addSubmit")}
+        </>
+      }
+      ready={Boolean(name.trim() && password)}
+      pending={register.isPending}
+      onSubmit={add}
+      onCancel={onClose}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="passkey-name">{t("security.passkeys.name")}</FieldLabel>
+          <Input
+            id="passkey-name"
+            size="xl"
+            maxLength={64}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={t("security.passkeys.namePlaceholder")}
+            aria-describedby="passkey-name-help"
+            autoFocus
+          />
+          <FieldDescription id="passkey-name-help">{t("security.passkeys.nameHelp")}</FieldDescription>
+        </Field>
+        <Field data-invalid={register.isError || undefined}>
+          <FieldLabel htmlFor="passkey-password">{t("auth.vault.masterPassword")}</FieldLabel>
+          <Input
+            id="passkey-password"
+            size="xl"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={register.isError}
+            aria-describedby="passkey-password-help"
+          />
+          {register.isError ? (
+            <FieldError id="passkey-password-help">{register.error.message}</FieldError>
+          ) : (
+            <FieldDescription id="passkey-password-help">{t("security.passkeys.addHelp")}</FieldDescription>
+          )}
+        </Field>
+      </FieldGroup>
+    </WindowForm>
   );
 }

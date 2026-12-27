@@ -13,6 +13,7 @@ export function ExpandableDetails({
   defaultOpen = false,
   className,
   summaryClassName,
+  contentClassName,
 }: {
   summary: ReactNode;
   /** Something on the right of the summary line, such as a count. */
@@ -21,6 +22,7 @@ export function ExpandableDetails({
   defaultOpen?: boolean;
   className?: string;
   summaryClassName?: string;
+  contentClassName?: string;
 }) {
   return (
     <details open={defaultOpen} className={cn("details-glide group/details", className)}>
@@ -37,7 +39,7 @@ export function ExpandableDetails({
           className="size-4 shrink-0 transition-transform duration-200 group-open/details:rotate-180 motion-reduce:transition-none"
         />
       </summary>
-      <div className="pt-3">{children}</div>
+      <div className={cn("pt-3", contentClassName)}>{children}</div>
     </details>
   );
 }

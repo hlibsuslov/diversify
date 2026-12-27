@@ -25,7 +25,7 @@ import { covers, summaryLine, targetOf, waitOf, type Live, type LiveItem, type T
 import { exitOf, followLive, startedBy, targetFor, wellFor } from "../watch.ts";
 import { newsOf } from "./news.ts";
 import { itemView, liveView, liveWidget, moodOf, roomForMascot, type Scene } from "./live-view.ts";
-import { director, lengthOf, type Mood } from "./mascot.ts";
+import { director, lengthOf, type Mood } from "@diversify/shared/mascot";
 import { tableView } from "./tables.ts";
 import { prompt } from "./prompt.ts";
 import { Screen, type Key, type Tty, type View } from "./screen.ts";

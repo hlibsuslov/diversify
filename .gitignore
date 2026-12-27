@@ -49,3 +49,6 @@ secrets/
 
 # Raw captures of the README pictures: scripts/capture-screens.mjs takes them, docs/media/framed is what is shown
 docs/media/screens/
+
+# The mascot's originals at full size (scripts/mascot)
+scripts/mascot/raw/

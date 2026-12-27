@@ -1,6 +1,7 @@
 import { markOwn } from "@/features/live/own-actions";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ActivityTrace, Deposit, DepositSplit, Execution, ExecutionStatus, ChainKey } from "@diversify/shared";
+import type { Answers } from "@/components/common/mascot-answers";
 import { api } from "@/lib/api";
 import { qk } from "@/lib/query-keys";
 import type { ExecutionKind, Page } from "@/lib/types";
@@ -40,9 +41,10 @@ export function useExecutions(filters: ExecutionFilters, opts: { enabled?: boole
   });
 }
 
-function useExecutionsMutation<V, R>(fn: (v: V) => Promise<R>) {
+function useExecutionsMutation<V, R>(fn: (v: V) => Promise<R>, answers?: Answers<V>) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { ...(answers && { answers: answers as Answers }) },
     mutationFn: fn,
     onSuccess: () =>
       Promise.all([
@@ -56,7 +58,12 @@ function useExecutionsMutation<V, R>(fn: (v: V) => Promise<R>) {
 }
 
 export type ExecutionAction = "retry" | "cancel" | "release";
-export const useExecutionAction = () => useExecutionsMutation((v: { id: string; action: ExecutionAction }) => api.post(`/executions/${v.id}/${v.action}`));
+/** Money sent on gets no applause: the pop-up says that it goes on. */
+export const useExecutionAction = () =>
+  useExecutionsMutation(
+    (v: { id: string; action: ExecutionAction }) => api.post(`/executions/${v.id}/${v.action}`),
+    ({ action }) => (action === "cancel" ? "shrug" : null),
+  );
 export const useReleaseAll = () => useExecutionsMutation(() => api.post<{ count: number }>("/executions/release-all"));
 export const useCancelHeld = () => useExecutionsMutation(() => api.post<{ count: number }>("/executions/cancel-held"));
 

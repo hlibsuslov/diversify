@@ -19,7 +19,7 @@ async function start() {
   );
 }
 
-/** Keep the brand animation up for at least one full loop and a little more, then fade it out. */
+/** Keep the mascot up long enough to be seen, then fade it out. */
 const SPLASH_MIN_MS = 2000;
 
 function hideSplash() {

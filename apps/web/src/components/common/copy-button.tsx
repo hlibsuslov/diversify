@@ -29,12 +29,14 @@ export function CopyTextButton({
   size = "lg",
   variant = "default",
   className,
+  onCopied,
 }: {
   value: string;
   children?: string;
   size?: "default" | "lg";
   variant?: "default" | "outline" | "secondary";
   className?: string;
+  onCopied?: () => void;
 }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -44,6 +46,7 @@ export function CopyTextButton({
     try {
       await writeClipboard(value);
       setCopied(true);
+      onCopied?.();
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 1500);
     } catch {

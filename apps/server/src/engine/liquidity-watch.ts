@@ -165,20 +165,20 @@ export class LiquidityWatch {
   }
 
   /** The token's place in the queue (1: next), or null when it doesn't wait. */
-  position(chain: ChainKey, address: string): number | null {
+  position(chain: ChainKey, address: string, waiting = this.waiting()): number | null {
     const token = normalizeAsset(chain, address);
-    const at = this.waiting().findIndex((r) => r.chain === chain && r.token === token);
+    const at = waiting.findIndex((r) => r.chain === chain && r.token === token);
     return at === -1 ? null : at + 1;
   }
 
   /** What keeps the token from being measured, beyond its turn in the queue; null when nothing does. */
-  waitOf(chain: ChainKey, address: string): MeasureWait | null {
+  waitOf(chain: ChainKey, address: string, waiting?: Row[]): MeasureWait | null {
     const token = normalizeAsset(chain, address);
     const now = this.now().getTime();
     const until = (ms: number) => new Date(ms).toISOString();
     const row = this.row(chain, token);
     if (!row) {
-      const full = this.waiting().filter((r) => r.priority === PRIORITY.looked).length >= MAX_LOOKED;
+      const full = (waiting ?? this.waiting()).filter((r) => r.priority === PRIORITY.looked).length >= MAX_LOOKED;
       return full && lastTradability(this.deps.store, chain, token) === null ? { why: "queue_full", until: null } : null;
     }
     if (row.cooldown_until > now) return { why: "cooldown", until: until(row.cooldown_until) };
@@ -187,6 +187,12 @@ export class LiquidityWatch {
     if (spent) return { why: "budget", until: until(spent) };
     if (row.not_before > now) return { why: "retry", until: until(row.not_before) };
     return this.deps.buysDue() && this.running !== `${chain}:${token}` ? { why: "buys", until: null } : null;
+  }
+
+  /** `position` and `waitOf` for many tokens at once, by the queue as it is now: each of them alone reads all of it. */
+  glance(): Pick<LiquidityWatch, "position" | "waitOf"> {
+    const waiting = this.waiting();
+    return { position: (chain, address) => this.position(chain, address, waiting), waitOf: (chain, address) => this.waitOf(chain, address, waiting) };
   }
 
   /**

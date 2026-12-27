@@ -34,9 +34,11 @@ interface FilterPanelProps {
   footer: ReactNode;
   children: ReactNode;
   triggerRef?: React.Ref<HTMLButtonElement>;
+  /** The button's edge the panel keeps to. */
+  align?: "start" | "end";
 }
 
-export function FilterPanel({ title, count, open, onOpenChange, onReset, footer, children, triggerRef }: FilterPanelProps) {
+export function FilterPanel({ title, count, open, onOpenChange, onReset, footer, children, triggerRef, align = "start" }: FilterPanelProps) {
   const t = useT();
   const roomy = useMediaQuery(ROOMY);
   const trigger = (
@@ -80,7 +82,7 @@ export function FilterPanel({ title, count, open, onOpenChange, onReset, footer,
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
-        align="start"
+        align={align}
         collisionPadding={12}
         className="max-h-(--radix-popover-content-available-height) w-[min(27rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0"
         aria-label={title}

@@ -201,6 +201,8 @@ test("basket: every row of a basket across chains names its chain and why; a tok
         .getByRole("dialog", { name: t("baskets.finder.title") })
         .getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · BNB Smart Chain" }) }),
     ).toBeDisabled();
+    // The asset first, then the window.
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
 
     // NVDA's only token on this basket's chain is halted: nothing is suggested in its place.
@@ -316,7 +318,7 @@ async function pickFamilyAddresses(page: Page, dialog: Locator): Promise<void> {
   await add.getByLabel(t("wallets.addDest.address"), { exact: true }).fill(COLD);
   await add.getByLabel(t("wallets.addDest.confirmLabel"), { exact: true }).fill(COLD.slice(-4));
   await add.getByLabel(t("wallets.addDest.password"), { exact: true }).fill("a master password");
-  await add.getByRole("button", { name: t("wallets.addDest.title") }).click();
+  await add.getByRole("button", { name: t("common.add"), exact: true }).click();
   await expect(add).toBeHidden();
   await expect(dialog.getByRole("button", { name: t("strategies.destination.addFor", { chain: "BNB Smart Chain" }) })).toHaveCount(0);
 
@@ -419,7 +421,7 @@ test("basket: a token on a second chain is answered with the same company on the
   await finder.getByLabel(t("baskets.finder.searchLabel")).fill("TSLA");
   await finder.getByRole("button", { name: /^TSLA/ }).first().click();
   // The finder opens at the row's own $2.50, where Ethereum's fee rules it out; at $10 it can be added.
-  await finder.getByLabel(t("baskets.finder.buy")).fill("10");
+  await finder.getByLabel(t("baskets.finder.amount")).fill("10");
   await finder.getByRole("button", { name: t("baskets.finder.addLabel", { name: "xStocks · Ethereum" }) }).click();
 
   const added = basketRow(dialog, 3);

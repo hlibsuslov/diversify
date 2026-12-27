@@ -1,11 +1,10 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { FuelIcon, QrCodeIcon, TriangleAlertIcon } from "lucide-react";
 import { CHAINS, formatUnits, type Wallet } from "@diversify/shared";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CopyButton, CopyTextButton } from "@/components/common/copy-button";
-import { Modal } from "@/components/common/modal";
-import { chainShortName } from "@/features/wallets/chain-names";
-import { QrCode } from "@/features/wallets/qr-code";
+import { CopyButton } from "@/components/common/copy-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AddressWindow, type AddressWindowProps } from "@/features/wallets/address-window";
 import { useWalletGas } from "@/hooks/use-wallets";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -13,9 +12,23 @@ import { cn } from "@/lib/utils";
 
 /**
  * A deposit address in one line: the short address opens its QR code, the icon next to it copies it.
- * `name` titles the QR dialog (the strategy the address belongs to), `note` adds a line under the QR.
+ * `name` says whose it is (its strategy) and titles the window with the code, unless `title` does; the rest of it: address-window.tsx. `chains`, `wallets`: when the
+ * address is that of more than one wallet, on several chains. `quiet`: a line of text with bare icons for a list of
+ * addresses, the whole address in a tooltip; on touch the targets grow to 44 px upwards, away from the line under it.
  */
-export function WalletAddress({ wallet, name, note, className }: { wallet: Wallet; name: string; note?: ReactNode; className?: string }) {
+export function WalletAddress({
+  wallet,
+  name,
+  title = name,
+  chains = [wallet.chain],
+  wallets = [wallet.id],
+  assets,
+  note,
+  className,
+  quiet = false,
+}: { wallet: Wallet; name: string; title?: string; className?: string; quiet?: boolean } & Partial<
+  Pick<AddressWindowProps, "chains" | "wallets" | "assets" | "note">
+>) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -25,41 +38,62 @@ export function WalletAddress({ wallet, name, note, className }: { wallet: Walle
     setOpen(next);
     if (!next) requestAnimationFrame(() => trigger.current?.focus());
   };
+  const show = (
+    <button
+      ref={trigger}
+      type="button"
+      onClick={() => setOpen(true)}
+      // Only the keyboard opens the tooltip on focus: the focus the closing window hands back must not pop it up after a click.
+      onFocus={(event) => {
+        if (quiet && !event.currentTarget.matches(":focus-visible")) event.preventDefault();
+      }}
+      title={quiet ? undefined : wallet.address}
+      aria-label={t("home.addresses.showQr", { name })}
+      className={cn(
+        "inline-flex min-w-0 items-center gap-1.5 rounded-md font-mono text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+        quiet
+          ? "relative h-[22px] text-[13px] hover:text-primary pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:bottom-0 pointer-coarse:after:-top-[22px]"
+          : "px-1.5 py-1 text-sm hover:bg-muted focus-visible:bg-muted",
+      )}
+    >
+      <span className="truncate">{shortMiddle(wallet.address, 6, 5)}</span>
+      <QrCodeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </button>
+  );
   return (
     <>
-      <span className={cn("inline-flex min-w-0 items-center gap-0.5", className)}>
-        <button
-          ref={trigger}
-          type="button"
-          onClick={() => setOpen(true)}
-          title={wallet.address}
-          aria-label={t("home.addresses.showQr", { name })}
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-sm text-foreground outline-none transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <span className="truncate">{shortMiddle(wallet.address, 6, 5)}</span>
-          <QrCodeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </button>
-        <CopyButton value={wallet.address} label={t("home.deposit.copy", { chain: chain.name })} className="size-8 [&_svg:not([class*='size-'])]:size-4" />
+      <span className={cn("inline-flex min-w-0 items-center", quiet ? "gap-1.5" : "gap-0.5", className)}>
+        {quiet ? (
+          <Tooltip>
+            <TooltipTrigger asChild>{show}</TooltipTrigger>
+            <TooltipContent data-private className="max-w-[min(20rem,90vw)] font-mono wrap-anywhere">
+              {wallet.address}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          show
+        )}
+        <CopyButton
+          value={wallet.address}
+          label={t("home.deposit.copy", { chain: chain.name })}
+          className={cn(
+            "size-8 [&_svg:not([class*='size-'])]:size-4",
+            // The negative margins leave the icon on the column's edge and the line at its own height.
+            quiet &&
+              "relative -my-[5px] -mr-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1.5 pointer-coarse:after:-top-4 pointer-coarse:after:bottom-1.5",
+          )}
+        />
       </span>
-      <Modal
+      <AddressWindow
         open={open}
         onOpenChange={onOpenChange}
-        title={name}
-        description={t("strategies.deposit.onlyChain", { chain: chainShortName(wallet.chain) })}
-        size="sm"
-        bodyClassName="p-6"
-      >
-        <div className="flex flex-col items-center gap-5">
-          <div className="w-56 max-w-full">
-            <QrCode value={wallet.address} label={t("strategies.deposit.qr", { chain: chain.name })} className="ring-1 ring-foreground/10" />
-          </div>
-          <p className="w-full text-center font-mono text-sm leading-relaxed break-all select-all">{wallet.address}</p>
-          <CopyTextButton value={wallet.address} variant="outline" className="h-11 w-full rounded-xl text-base">
-            {t("explorer.copyAddress")}
-          </CopyTextButton>
-          {note}
-        </div>
-      </Modal>
+        title={title}
+        address={wallet.address}
+        chains={chains}
+        wallets={wallets}
+        {...(assets && { assets })}
+        note={note}
+      />
     </>
   );
 }

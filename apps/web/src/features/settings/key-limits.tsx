@@ -87,6 +87,7 @@ function LimitForm({ limit, saved }: { limit: keyof typeof LIMITS; saved: number
         }}
       />
       <MasterPasswordDialog
+        aboutMoney
         open={confirming}
         title={t("settings.keys.limitRaise", { usd: formatUsd(dailyUsd) })}
         description={t(text.raise)}

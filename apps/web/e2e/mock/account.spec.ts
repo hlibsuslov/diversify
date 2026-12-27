@@ -1,60 +1,81 @@
-import { expectCurrentPage, goTo, openAccountMenu, openAccountPage } from "../support/app.ts";
+import { expectCurrentPage, openAccountMenu, openAccountPage } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
-test("account menu: compact, Escape gives focus back, the emergency stop is one click away", async ({ page }) => {
+test("account menu: the bar says the mode in words and grows by one line, the emergency stop at its end", async ({ page }) => {
   await page.goto("/");
   await expectCurrentPage(page, "home");
-  // The trigger says the trading state in words, not only with the dot.
+  // The word itself is on the screen; the name says it in full.
   const trigger = page.getByRole("button", { name: new RegExp(t("account.state.paper")) });
-  await expect(trigger).toBeVisible();
+  await expect(trigger).toHaveText(t("mode.paperTag"));
   const menu = await openAccountMenu(page);
-  await expect(menu.getByRole("status", { name: new RegExp(t("account.liveOn")) })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: t("mode.paperLabel") })).toHaveAttribute("href", "/settings/trading#trading-mode");
   const lock = menu.getByRole("menuitem", { name: t("account.lockVault"), exact: true });
   const signOut = menu.getByRole("menuitem", { name: t("account.signOut"), exact: true });
   const stop = menu.getByRole("menuitem", { name: t("killSwitch.stopTitle"), exact: true });
   await expect(lock).toHaveAccessibleDescription(t("account.lockEffect"));
   await expect(signOut).toHaveAccessibleDescription(t("account.signOutEffect"));
   await expect(stop).toHaveAccessibleDescription(t("account.stopEffect"));
-  await lock.hover();
-  const lockBox = (await lock.boundingBox())!;
-  const signOutBox = (await signOut.boundingBox())!;
-  const stopBox = (await stop.boundingBox())!;
-  expect([signOutBox.y, stopBox.y]).toEqual([lockBox.y, lockBox.y]);
-  expect(lockBox.x).toBeLessThan(signOutBox.x);
-  expect(signOutBox.x).toBeLessThan(stopBox.x);
-  await page.keyboard.press("End");
-  await expect(stop).toBeFocused();
-  expect(await stop.boundingBox()).toEqual(stopBox);
-  for (const [action, box] of [
-    [lock, lockBox],
-    [signOut, signOutBox],
-    [stop, stopBox],
-  ] as const) {
-    await action.hover();
-    expect(await action.boundingBox()).toEqual(box);
-  }
+  // It is under the bar, as wide as the bar, and nobody's address is in it.
+  const bar = (await page.locator("header").first().boundingBox())!;
+  const box = (await menu.boundingBox())!;
+  expect(Math.abs(box.y - (bar.y + bar.height))).toBeLessThanOrEqual(1);
+  expect([box.x, box.width]).toEqual([bar.x, bar.width]);
+  await expect(menu).not.toContainText("0x");
+  const [signOutBox, lockBox, stopBox] = [(await signOut.boundingBox())!, (await lock.boundingBox())!, (await stop.boundingBox())!];
+  expect(new Set([signOutBox.y, lockBox.y, stopBox.y]).size, "one line").toBe(1);
+  expect(signOutBox.x).toBeLessThan(lockBox.x);
+  expect(lockBox.x).toBeLessThan(stopBox.x);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
 });
 
-test("account menu: the keyboard copy action copies the full address and leaves the menu open", async ({ context, page }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("account menu: the arrows lead along the line, both ways and around", async ({ page }) => {
   await page.goto("/");
   await expectCurrentPage(page, "home");
-  const trigger = page.getByRole("button", { name: new RegExp(t("account.state.paper")) });
-  const accountLabel = await trigger.getAttribute("aria-label");
-  await trigger.press("ArrowDown");
+  await page.getByRole("button", { name: new RegExp(t("account.state.paper")) }).press("ArrowDown");
   const menu = page.getByRole("menu");
-  const copy = menu.getByRole("menuitem", { name: t("account.copyAddress"), exact: true });
-  await expect(copy).toBeFocused();
-  await copy.press("Enter");
-  await expect(menu.getByRole("menuitem", { name: t("common.copied") })).toBeVisible();
-  await expect(menu).toBeVisible();
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toMatch(/^0x[0-9a-f]{40}$/i);
-  expect(accountLabel).toContain(copied);
+  const mode = menu.getByRole("menuitem", { name: t("mode.paperLabel") });
+  const stop = menu.getByRole("menuitem", { name: t("killSwitch.stopTitle"), exact: true });
+  await expect(mode).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(menu.getByRole("menuitem", { name: t("account.profile"), exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(mode).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(stop).toBeFocused();
+});
+
+test("account menu: live, stopped and a phrase not written down are said in words", async ({ page }) => {
+  await page.goto("/?mock=live,unbacked");
+  const word = page.getByRole("banner").getByRole("button").last();
+  await expect(word).toHaveText(t("mode.liveTag"));
+  const menu = await openAccountMenu(page);
+  await menu.getByRole("menuitem", { name: t("account.backUpPhrase") }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+
+  await page.goto("/?mock=kill");
+  await expect(word).toHaveText(t("account.stoppedTag"));
+  // The mode is still said, inside.
+  await expect((await openAccountMenu(page)).getByRole("menuitem", { name: t("mode.paperLabel") })).toBeVisible();
+});
+
+test("account menu on a phone: one word per line, each a full target", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/");
+  const menu = await openAccountMenu(page);
+  let below = 0;
+  for (const item of await menu.getByRole("menuitem").all()) {
+    const box = (await item.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.y).toBeGreaterThanOrEqual(below);
+    below = box.y + box.height;
+  }
+  await expect(menu.getByRole("menuitem").last()).toHaveAccessibleName(t("killSwitch.stopTitle"));
 });
 
 test("account page: opens from the menu, has its own URL and Back returns", async ({ page }) => {
@@ -85,50 +106,6 @@ test("account page: opens from the menu, has its own URL and Back returns", asyn
 test("account page: a direct link works", async ({ page }) => {
   await page.goto("/settings/account");
   await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account") })).toBeVisible();
-});
-
-test("account menu: each language segment selects its language and keeps the menu open", async ({ page }) => {
-  await page.goto("/");
-  await expectCurrentPage(page, "home");
-  const menu = await openAccountMenu(page);
-  const english = menu.getByRole("menuitemradio", { name: "English" });
-  const ukrainian = menu.getByRole("menuitemradio", { name: "Українська" });
-  await expect(english).toHaveAttribute("aria-checked", "true");
-  await english.click();
-  await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await ukrainian.click();
-  await expect(page.locator("html")).toHaveAttribute("lang", "uk");
-  await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: t("account.signOut", undefined, "uk"), exact: true })).toBeVisible();
-  await expect(ukrainian).toHaveAttribute("aria-checked", "true");
-  await ukrainian.press("ArrowUp");
-  await expect(english).toBeFocused();
-  await english.press("Enter");
-  await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await page.keyboard.press("Escape");
-  await expectCurrentPage(page, "home");
-});
-
-test("account menu: theme in one tap, kept after navigation and on the account page", async ({ page }) => {
-  await page.goto("/");
-  await expectCurrentPage(page, "home");
-  const menu = await openAccountMenu(page);
-  const theme = menu.getByRole("group", { name: t("theme.title") });
-  await theme.getByRole("menuitemradio", { name: t("theme.dark") }).click();
-  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  await expect(theme.getByRole("menuitemradio", { name: t("theme.dark") })).toHaveAttribute("aria-checked", "true");
-  await theme.getByRole("menuitemradio", { name: t("theme.light") }).click();
-  await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
-  await page.keyboard.press("Escape");
-
-  await goTo(page, "wallets");
-  await openAccountPage(page);
-  await expect(
-    page
-      .getByRole("main")
-      .getByRole("radiogroup", { name: t("theme.title") })
-      .getByRole("radio", { name: t("theme.light") }),
-  ).toHaveAttribute("aria-checked", "true");
 });
 
 test("account menu: lock, emergency stop and sign out each do their own thing", async ({ page }) => {

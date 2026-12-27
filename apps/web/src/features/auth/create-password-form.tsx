@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowRightIcon, CheckIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useVaultSetup } from "@/hooks/use-vault";
 import { useT } from "@/lib/i18n";
 import { VaultUsername } from "./auth-layout";
+import type { CoverState } from "./cover-walk";
 import { PasswordStrength } from "./password-strength";
 
 const MIN_LENGTH = 12;
@@ -16,8 +17,9 @@ const MIN_LENGTH = 12;
  * First step of the setup stepper: creates the vault. Only what keeps the owner safe is on the screen: the password,
  * its confirmation and the plain statement that it cannot be recovered, which has to be acknowledged. The vault query
  * flips to initialized afterwards and the stepper moves on.
+ * `onSecret` is told that there is something typed, never what.
  */
-export function CreatePasswordForm() {
+export function CreatePasswordForm({ onSecret }: { onSecret: (state: Pick<CoverState, "typed" | "shown" | "opening">) => void }) {
   const t = useT();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -26,6 +28,8 @@ export function CreatePasswordForm() {
   const [seen, setSeen] = useState({ password: false, confirm: false });
   const [tried, setTried] = useState(false);
   const create = useVaultSetup("init");
+  const typed = password + confirm !== "";
+  useEffect(() => onSecret({ typed, shown: reveal, opening: create.isPending }), [onSecret, typed, reveal, create.isPending]);
   const long = password.length >= MIN_LENGTH;
   const match = confirm.length > 0 && confirm === password;
   // Messages wait until the owner has moved on from a field (or pressed Continue), so nothing is flagged while the first characters go in.

@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SecretHeader } from "@/components/common/secret-header";
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -51,10 +52,9 @@ function Form({ onClose }: { onClose: () => void }) {
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t("wallets.security.password.title")}</DialogTitle>
-        <DialogDescription>{t("wallets.security.password.desc")}</DialogDescription>
-      </DialogHeader>
+      <SecretHeader typed={current + next + confirm !== ""} error={change.error} title={t("wallets.security.password.title")}>
+        {t("wallets.security.password.desc")}
+      </SecretHeader>
       <form onSubmit={submit} className="flex flex-col gap-5" noValidate>
         {passkeys > 0 && (
           <Alert variant="warning" icon={<TriangleAlertIcon />}>

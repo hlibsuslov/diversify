@@ -12,6 +12,8 @@ import type {
   StrategyInput,
   StrategyReadiness,
 } from "@diversify/shared";
+import { turned } from "@/components/common/mascot-answers";
+import { markOwn, runToast } from "@/features/live/own-actions";
 import type { BatchPreview } from "@/lib/types";
 import { api } from "@/lib/api";
 import { qk, refreshAfterRemoval } from "@/lib/query-keys";
@@ -42,6 +44,7 @@ export function useClosePreview(strategyId: string | undefined) {
 export function useCloseStrategy() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "shrug" },
     mutationFn: ({ id, pot }: { id: string; pot: ClosePotAction }) =>
       api.post<StrategyCloseResult>(`/strategies/${id}/close`, { pot, confirm: CLOSE_CONFIRMATION }),
     onSuccess: () =>
@@ -59,7 +62,7 @@ type SaveInput = Omit<StrategyInput, "walletId"> & { walletId?: string; shareWal
 export function useSaveStrategy() {
   const qc = useQueryClient();
   return useMutation({
-    meta: { silent: true },
+    meta: { silent: true, answers: "nod" },
     mutationFn: ({ id, input }: { id?: string | undefined; input: SaveInput }) =>
       id ? api.put<Strategy>(`/strategies/${id}`, input) : api.post<Strategy>("/strategies", input),
     // Switching the basket of a running strategy can cancel unsigned buys and change what its results are compared with.
@@ -78,6 +81,7 @@ export function useSaveStrategy() {
 export function useToggleStrategy() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: (v: { enabled: boolean }) => turned(v.enabled) },
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.patch<Strategy>(`/strategies/${id}`, { enabled }),
     onMutate: ({ id, enabled }) => {
       qc.setQueryData<Strategy[]>(qk.strategies, (old) => old?.map((s) => (s.id === id ? { ...s, enabled } : s)));
@@ -98,6 +102,7 @@ export function useLaneTransfers() {
 export function useDeleteStrategy() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { answers: "shrug" },
     mutationFn: (id: string) => api.delete<void>(`/strategies/${id}`),
     onSuccess: () => refreshAfterRemoval(qc),
   });
@@ -129,7 +134,10 @@ export function useNextSplit(strategyId: string | null, basket?: SplitPreviewReq
 export function useRunNow() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.post<unknown>(`/strategies/${id}/run-now`, {}),
+    mutationFn: (id: string) => {
+      markOwn(runToast(id));
+      return api.post<unknown>(`/strategies/${id}/run-now`, {});
+    },
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.strategies }),
@@ -160,8 +168,10 @@ export function useFunding(strategyId: string | null) {
 export function useFundStrategy() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; asset: string; amount: string; runNow: boolean }) =>
-      api.post<StrategyFundResult>(`/strategies/${id}/fund`, body),
+    mutationFn: ({ id, ...body }: { id: string; asset: string; amount: string; runNow: boolean }) => {
+      markOwn(runToast(id));
+      return api.post<StrategyFundResult>(`/strategies/${id}/fund`, body);
+    },
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.strategies }),

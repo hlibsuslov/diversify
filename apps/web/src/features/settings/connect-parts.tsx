@@ -1,11 +1,12 @@
 import { useId, type ComponentType, type ReactNode, type SVGProps } from "react";
 import type { PasteLine } from "@diversify/shared";
+import type { Mood } from "@diversify/shared/mascot";
 import { CheckIcon } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { CommandLine } from "@/components/common/command-line";
 import { CopyButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
-import { Spinner } from "@/components/ui/spinner";
+import { Mascot } from "@/components/common/mascot";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -96,11 +97,11 @@ export function PasteBlock({ line, label, caption }: { line: PasteLine; label: s
 export const focusStep = () =>
   requestAnimationFrame(() => document.querySelector<HTMLElement>('#connect [aria-current="step"] summary')?.focus({ preventScroll: true }));
 
-/** What is being waited for, in the step that waits. */
-export function Waiting({ children }: { children: ReactNode }) {
+/** What is being waited for, in the step that waits. An address may take hours to answer: `connect` plays one round, then stands. */
+export function Waiting({ mood = "login", children }: { mood?: Mood; children: ReactNode }) {
   return (
-    <p className="flex items-center gap-2 text-sm text-muted-foreground">
-      <Spinner aria-hidden="true" className="shrink-0 motion-reduce:hidden" />
+    <p className="flex items-center gap-3 text-sm text-muted-foreground">
+      <Mascot mood={mood} live={mood === "connect" ? "once" : true} className="-my-1.5 -ml-1 size-12" />
       <span className="min-w-0 wrap-anywhere">{children}</span>
     </p>
   );
@@ -116,9 +117,12 @@ export const Announce = ({ text }: { text: string }) => (
 export function Connected({ name, action }: { name: string; action: ReactNode }) {
   const t = useT();
   return (
-    <div className="flex animate-in flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-success-soft px-4 py-3 fade-in">
-      <CheckIcon className="size-5 shrink-0 text-success" aria-hidden="true" />
-      <p className="min-w-0 flex-1 basis-44 text-sm font-semibold">{t("settings.guide.connected", { client: name })}</p>
+    <div className="flex animate-in flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-muted px-4 py-3 fade-in">
+      <Mascot mood="hello" live className="-my-2 -ml-2 size-18" />
+      <p className="flex min-w-0 flex-1 basis-36 items-center gap-1.5 text-sm font-semibold">
+        <CheckIcon className="size-4 shrink-0 text-success" aria-hidden="true" />
+        <span className="min-w-0 wrap-anywhere">{t("settings.guide.connected", { client: name })}</span>
+      </p>
       {action}
     </div>
   );

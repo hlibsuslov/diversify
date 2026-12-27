@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CopyButton } from "@/components/common/copy-button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
+import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatDateTime } from "@/lib/format";
@@ -291,6 +292,7 @@ function ErrorDetails({
       onOpenChange={onOpenChange}
       returnFocus={returnFocus}
       size="sm"
+      figure={<Mascot mood="read" live="once" className="size-14" />}
       title={
         <span className="flex items-start gap-2">
           <Icon className={cn("mt-1 size-4 shrink-0", color)} aria-hidden="true" />

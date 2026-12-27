@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ExpandableDetails } from "@/components/common/expandable-details";
+import { Mascot } from "@/components/common/mascot";
+import { Notice } from "@/components/common/notice";
 import { SURFACE } from "@/features/settings/settings-section";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { useErrorReport } from "@/hooks/use-errors";
@@ -104,9 +106,7 @@ export function ErrorCodesList() {
       </div>
       {own.length > 0 && <Own codes={own} />}
       {found.length === 0 ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t("help.errors.nothing")}
-        </p>
+        <Notice role="status" figure={<Mascot mood="look" live="once" className="-my-1 size-16" />} title={t("help.errors.nothing")} />
       ) : searching ? (
         <section className="flex flex-col gap-2" aria-label={t("help.errors.results")}>
           <h2 role="status" className="text-base font-semibold tracking-tight">

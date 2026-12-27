@@ -1,68 +1,26 @@
 import type { ReactNode } from "react";
-import { Link, NavLink } from "react-router";
-import { ArrowLeftIcon, type LucideIcon } from "lucide-react";
+import { Link } from "react-router";
+import { ArrowLeftIcon } from "lucide-react";
+import { segment, SegmentedIndicator, segmentedTrack } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 
 export interface SubNavItem {
   to: string;
   label: string;
-  end?: boolean;
-  icon?: LucideIcon;
-  /** Set when the tab depends on more than the path (a view in the query string): the link is current exactly when this is true. */
-  active?: boolean;
+  active: boolean;
 }
 
-const tabClass = (isActive: boolean) =>
-  cn(
-    "relative inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap outline-none transition-colors",
-    "after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors",
-    "focus-visible:after:bg-ring",
-    isActive ? "font-medium text-foreground after:bg-foreground" : "text-muted-foreground after:bg-transparent hover:text-foreground",
-  );
-
-/**
- * Secondary tabs inside a section, for example Strategies, Baskets, Tokens: plain text on the toolbar's bottom line,
- * the current one in full color with a thin bar under it. Put it in a `PageHead`, which draws that line.
- */
-export function SubNav({ items, label }: { items: SubNavItem[]; label: string }) {
+/** The views of a page as a switch, each one a link, so it can be opened on its own. */
+export function SubNav({ items, label, className }: { items: SubNavItem[]; label: string; className?: string }) {
   return (
-    <nav aria-label={label} className="-mb-px flex max-w-full gap-6 overflow-x-auto text-sm [scrollbar-width:none]">
-      {items.map(({ to, label: text, end, icon: Icon, active }) => {
-        const content = (
-          <>
-            {Icon && <Icon className="size-4 opacity-70" aria-hidden="true" />}
-            {text}
-          </>
-        );
-        return active === undefined ? (
-          <NavLink key={to} to={to} end={end} className={({ isActive }) => tabClass(isActive)}>
-            {content}
-          </NavLink>
-        ) : (
-          <Link key={to} to={to} aria-current={active ? "page" : undefined} className={tabClass(active)}>
-            {content}
-          </Link>
-        );
-      })}
+    <nav aria-label={label} className={cn(segmentedTrack(), className)}>
+      <SegmentedIndicator />
+      {items.map(({ to, label: text, active }) => (
+        <Link key={to} to={to} aria-current={active ? "page" : undefined} className={cn(segment({ width: "full" }), "sm:px-4 focus-visible:bg-foreground/8")}>
+          {text}
+        </Link>
+      ))}
     </nav>
-  );
-}
-
-/** Two actions on a phone: equal halves; a long label (Ukrainian) wraps inside its half instead of overflowing it. */
-const PHONE_HALVES =
-  "has-[>:nth-child(2)]:max-sm:grid has-[>:nth-child(2)]:max-sm:grid-cols-2 has-[>:nth-child(2)]:max-sm:*:h-auto has-[>:nth-child(2)]:max-sm:*:min-h-control-regular has-[>:nth-child(2)]:max-sm:*:py-1.5 has-[>:nth-child(2)]:max-sm:*:leading-tight has-[>:nth-child(2)]:max-sm:*:whitespace-normal";
-
-/**
- * The head row of a page with section tabs: tabs on the left on their hairline, the page actions at the right end of the
- * line (primary rightmost, `size="lg"`). On a phone the actions take their own row under the hairline, right-aligned, and two
- * actions become equal halves, so nothing sits between the tabs and their line.
- */
-export function PageHead({ nav, actions }: { nav: ReactNode; actions?: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6 sm:border-b">
-      <div className="min-w-0 border-b sm:border-b-0">{nav}</div>
-      {actions && <div className={cn("flex shrink-0 items-center justify-end gap-2 sm:pb-2", PHONE_HALVES)}>{actions}</div>}
-    </div>
   );
 }
 

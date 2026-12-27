@@ -1,3 +1,4 @@
+import type { Mood } from "@diversify/shared/mascot";
 import { CheckCircle2Icon, CircleDashedIcon, XCircleIcon } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
@@ -14,6 +15,19 @@ export interface CheckResult {
 }
 
 /** The result of a check in words, with an icon that repeats it: never colour alone. */
+/** What the mascot does over a key that is typed and tested. */
+export function testMood(testing: boolean, result: CheckResult | null, typed: boolean): Mood {
+  if (testing) return "check";
+  if (result) return result.ok ? "glad" : "sad";
+  return typed ? "shy" : "rest";
+}
+
+/** Several tested at once: the one that failed stands for all. What is `typed` now may hold a key, whatever was tested before. */
+export function outcomeOf(results: (CheckResult | undefined)[], typed: boolean): CheckResult | null {
+  if (typed) return null;
+  return results.find((r) => r && !r.ok) ?? results.find((r) => r) ?? null;
+}
+
 export function CheckLine({ result, chainName }: { result: CheckResult | null; chainName?: string }) {
   const t = useT();
   if (!result)

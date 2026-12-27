@@ -1,14 +1,19 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { PlayIcon } from "lucide-react";
 import { toast } from "sonner";
+import type { Settings } from "@diversify/shared";
 import { Notice } from "@/components/common/notice";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { react } from "@/features/live/engine-news";
+import { says } from "@/features/live/toast-mood";
 import { useOverview } from "@/hooks/use-overview";
 import { useSetKillSwitch, useSettings } from "@/hooks/use-settings";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { useT } from "@/lib/i18n";
+import { qk } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { FRAME } from "./frame";
 
@@ -21,6 +26,7 @@ import { FRAME } from "./frame";
 export function useKillSwitchDialog() {
   const t = useT();
   const { data, refetch } = useSettings();
+  const qc = useQueryClient();
   const mutation = useSetKillSwitch();
   const [target, setTarget] = useState<boolean | null>(null);
   const [reason, setReason] = useState("");
@@ -28,7 +34,13 @@ export function useKillSwitchDialog() {
   const stopping = target ?? !on;
 
   async function confirm() {
-    const done = () => toast.success(stopping ? t("killSwitch.stopped") : t("killSwitch.resumed"));
+    const done = () => {
+      // The server holds it now, whether or not the settings could be read again: the banner this puts on every page says it.
+      qc.setQueryData<Settings>(qk.settings, (old) => old && { ...old, killSwitch: stopping });
+      if (stopping) return;
+      react("resume");
+      toast.success(t("killSwitch.resumed"), says("resume"));
+    };
     try {
       await mutation.mutateAsync({ on: stopping, ...(reason.trim() && stopping && { reason: reason.trim() }) });
       done();

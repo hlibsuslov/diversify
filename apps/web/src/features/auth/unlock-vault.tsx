@@ -102,6 +102,8 @@ export function UnlockVault() {
   const [password, setPassword] = useState("");
   const [reveal, setReveal] = useState(false);
   const [caps, setCaps] = useState(false);
+  // The field has the focus as soon as the page opens; the mascot wakes when somebody is there.
+  const [touched, setTouched] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const unlock = useVaultSetup("unlock");
   const supported = passkeysSupported();
@@ -138,7 +140,7 @@ export function UnlockVault() {
   }
 
   return (
-    <QuietShell footer={<PausedNote />}>
+    <QuietShell cover={{ touched, typed: password !== "", shown: reveal, wrong, opening: busy, opened }} footer={<PausedNote />}>
       <div className="flex flex-col gap-1">
         <h1 className="text-center text-2xl leading-tight font-semibold tracking-tight text-balance">{t("auth.vault.unlockTitle")}</h1>
         <SignedInAs />
@@ -168,9 +170,16 @@ export function UnlockVault() {
                   setPassword(e.target.value);
                   if (unlock.isError) unlock.reset();
                 }}
-                onKeyDown={watchCaps}
+                onPointerDown={() => setTouched(true)}
+                onKeyDown={(e) => {
+                  setTouched(true);
+                  watchCaps(e);
+                }}
                 onKeyUp={watchCaps}
-                onBlur={() => setCaps(false)}
+                onBlur={() => {
+                  setCaps(false);
+                  setTouched(false);
+                }}
                 aria-invalid={wrong || undefined}
                 aria-describedby="unlock-note"
                 className="h-full px-3.5 text-base"

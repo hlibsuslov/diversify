@@ -72,7 +72,7 @@ describe("a refused request", () => {
   it("says that the server can't be reached when the answer is not its own", async () => {
     setLocale("uk");
     answer(502, "<html>Bad gateway</html>");
-    expect((await failure()).message).toBe("Сервер diversify недоступний.");
+    expect((await failure()).message).toBe("Сервер Diversify недоступний.");
   });
 });
 
