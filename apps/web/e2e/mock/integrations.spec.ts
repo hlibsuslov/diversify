@@ -106,6 +106,12 @@ test("integrations: the guide over SSH leads from the sign-in to a connected cli
     "ssh me@box docker exec -i diversify-on-demand node apps/mcp/src/cli.ts connect --profile codex-laptop --timeout 10m",
   );
 
+  // What the SSH key reaches is said before the first command; narrowing it is one fold away.
+  await expect(guide(page)).toContainText(t("settings.guide.sshReach"));
+  await guide(page).getByText(t("settings.guide.restrict")).click();
+  const restrict = figure(page, t("settings.guide.restrictLabel"));
+  await expect(restrict).toContainText("~/.ssh/authorized_keys");
+  await expect(restrict).toContainText('mcp serve --profile codex-laptop",restrict');
   await approve(page, "codex-laptop@laptop");
   const add = figure(page, t("settings.guide.addLabel", { client: "Codex CLI" }));
   await expect(add).toContainText("config.toml");
@@ -138,6 +144,7 @@ test("integrations: with an https address there is no sign-in to type, and nothi
     "diversify agent setup claude-code --url https://diversify.example.ts.net --profile claude-code-laptop",
   );
   await expect(guide(page).getByLabel(t("settings.guide.ssh"))).toHaveCount(0);
+  await expect(guide(page).getByText(t("settings.guide.sshReach"))).toHaveCount(0);
   await expect(step(page, t("settings.guide.step.add", { client: "Claude Code" }))).toHaveCount(0);
   await approve(page, "claude-code-laptop@laptop");
   await expect(

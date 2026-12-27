@@ -75,7 +75,7 @@ Nothing is published: a small client of OpenAI's calls out from your machine. Op
 1. [platform.openai.com](https://platform.openai.com) → organization settings → *Tunnels*: create a tunnel, linked to your organization **and** your ChatGPT
    workspace. Copy its id.
 2. Make a restricted API key with *Tunnels: Read + Use*.
-3. In diversify: *Settings › Agents & API keys › Apps on the internet › Create a key*.
+3. In diversify: *Settings › Agents & API keys › Connect your AI*, choose the ChatGPT or Claude app and *OpenAI's tunnel*, then *Create a key*.
 4. Both secrets as files only the tunnel's user can read:
 
    ```sh
@@ -88,7 +88,7 @@ Nothing is published: a small client of OpenAI's calls out from your machine. Op
 
 ## 3. Connect the app
 
-**Claude** (web, desktop, phone). In diversify press *Claude* under *Apps on the internet*, choose access and limits, copy the address and the code. In Claude:
+**Claude** (web, desktop, phone). In diversify open *Connect your AI*, choose the ChatGPT or Claude app and *Claude*, press *Get the code*, choose access and limits, copy the address and the code. In Claude:
 *Customize › Connectors › Add custom connector*, paste the address, then *Connect*. A page of **your** address opens: paste the code there.
 
 **ChatGPT, by address.** The same with *ChatGPT*; in ChatGPT on the web: *Plugins › + › Add custom MCP server*, *Server URL*, sign-in *OAuth*.

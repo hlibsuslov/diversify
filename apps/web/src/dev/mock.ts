@@ -499,6 +499,8 @@ route("POST", "/auth/device/invite", ({ body }) => {
   if (!MOCK_DOOR) throw new MockHttpError(409, "no_public_door", "Hosted apps can't reach this engine yet");
   requireMasterPassword(body.password);
   const { name, scope, bounds } = body.key;
+  // Before the key, as on the server: the panel reads from the code's end when it was asked for.
+  const expiresAt = hoursFromNow(1 / 6);
   // The app comes for its key at once: here nobody pastes the code.
   const made = {
     id: seed.newId("k"),
@@ -512,7 +514,7 @@ route("POST", "/auth/device/invite", ({ body }) => {
   };
   db.apiKeys.unshift(made);
   callsLater(made);
-  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt: hoursFromNow(1 / 6) };
+  return { code: "Zm9yLXRoZS1wYWdlLW9mLXRoZS1hcHAtb25seS0xMjM", mcpUrl: MOCK_DOOR, expiresAt };
 });
 route("GET", "/auth/sessions", () => mockSessions);
 /** As the server: one that signed in after this browser takes the master password. */

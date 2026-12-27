@@ -1,6 +1,9 @@
 import { connectLines, type ConnectInfo, type ConnectLines, httpsAddress, MCP_CLIENT_NAMES, profileFor } from "@diversify/shared";
 import type { DeviceWaiting } from "@diversify/shared";
 import { useQuery } from "@tanstack/react-query";
+import { KeyRoundIcon } from "lucide-react";
+import { ExpandableDetails } from "@/components/common/expandable-details";
+import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -111,6 +114,7 @@ export function ComputerGuide({ state, set, info, device }: Props) {
           </Field>
         </div>
       )}
+      {way === "ssh" && <SshKeyReach restrict={lines?.restrict ?? null} />}
       <Announce text={announce} />
       {connected && (
         <Connected
@@ -154,6 +158,24 @@ export function ComputerGuide({ state, set, info, device }: Props) {
         ))}
       </ol>
     </SettingsPanel>
+  );
+}
+
+/** Over SSH the key that carries the AI also reaches the server: said before the first command, with the way to narrow it. */
+function SshKeyReach({ restrict }: { restrict: ConnectLines["restrict"] }) {
+  const t = useT();
+  return (
+    <div className="flex flex-col gap-2">
+      <Notice icon={KeyRoundIcon} title={t("settings.guide.sshReach")} detail={t("settings.guide.sshReachMore")} />
+      {restrict && (
+        <ExpandableDetails summary={t("settings.guide.restrict")}>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted-foreground">{t("settings.guide.restrictHint")}</p>
+            <PasteBlock line={restrict} label={t("settings.guide.restrictLabel")} />
+          </div>
+        </ExpandableDetails>
+      )}
+    </div>
   );
 }
 
