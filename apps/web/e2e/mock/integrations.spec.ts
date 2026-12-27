@@ -146,7 +146,7 @@ test("integrations: with an https address there is no sign-in to type, and nothi
   await expect(guide(page).getByLabel(t("settings.guide.ssh"))).toHaveCount(0);
   await expect(guide(page).getByText(t("settings.guide.sshReach"))).toHaveCount(0);
   await expect(step(page, t("settings.guide.step.add", { client: "Claude Code" }))).toHaveCount(0);
-  await approve(page, "claude-code-laptop@laptop");
+  await approve(page, "claude-code@laptop");
   await expect(
     guide(page)
       .getByText(t("settings.guide.connected", { client: "Claude Code" }))
@@ -512,4 +512,88 @@ test("integrations: without a public address the guide gives the lines that open
       .getByText(t("settings.guide.connected", { client: "ChatGPT" }))
       .last(),
   ).toBeVisible();
+});
+
+test("integrations: a printed link sets the guide to the client that asked", async ({ page }) => {
+  await page.goto("/settings/integrations?where=app&mock=no-https#connect");
+  await choose(page, t("settings.guide.place.computer"));
+  await choose(page, "Codex CLI");
+  await guide(page).getByLabel(t("settings.guide.ssh")).fill("me@box");
+  await approve(page, "codex-laptop@laptop");
+  await choose(page, "Cursor");
+  // The mock's printed code is claude-code's: the guide follows it, not the tile that was chosen.
+  await page.evaluate(() => (location.hash = "#connect=KLMN-PQRS"));
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
+  await dialog.getByRole("button", { name: t("settings.connect.approve"), exact: true }).click();
+  await expect(guide(page).getByRole("radio", { name: "Claude Code" })).toBeChecked();
+  await expect(
+    guide(page)
+      .getByText(t("settings.guide.connected", { client: "Claude Code" }))
+      .last(),
+  ).toBeVisible();
+});
+
+test("integrations: an approval made elsewhere is noticed; another word starts over", async ({ page }) => {
+  await page.goto("/settings/integrations?mock=no-https&ssh=me%40box#connect");
+  await expect(line(page, t("settings.guide.askLabel"))).toBeVisible();
+  await expect(guide(page)).toContainText(t("settings.guide.waitingRequest"));
+  // As another tab's yes would: a key of this line's name appears in the list.
+  await newKey(page);
+  await page.getByLabel(t("settings.keys.name")).fill("claude-code-laptop@elsewhere");
+  await page.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
+  await page.getByRole("button", { name: t("settings.keys.create") }).click();
+  await page.getByRole("button", { name: t("settings.keys.copied") }).click();
+  await expect(page).toHaveURL(/key=claude-code-laptop%40elsewhere/);
+  await expect(step(page, t("settings.guide.step.approve"))).toContainText(t("settings.guide.done"));
+
+  await guide(page).getByLabel(t("settings.guide.machine")).fill("desk");
+  await expect(page).not.toHaveURL(/key=/);
+  await expect(step(page, t("settings.guide.step.approve"))).not.toContainText(t("settings.guide.done"));
+  await expect(line(page, t("settings.guide.askLabel"))).toContainText("--profile claude-code-desk");
+});
+
+test("integrations: another connection starts at the word, and 'Already connected' has its answer", async ({ page }) => {
+  await page.goto("/settings/integrations#connect");
+  await guide(page).getByText(t("settings.guide.stuck")).click();
+  await expect(guide(page)).toContainText(t("settings.guide.trouble.already.sign"));
+  await expect(guide(page)).toContainText(t("settings.guide.trouble.already.answer"));
+  await approve(page, "claude-code@laptop");
+  await guide(page)
+    .getByRole("button", { name: t("settings.guide.again") })
+    .click();
+  await expect(guide(page).getByLabel(t("settings.guide.machine"))).toBeFocused();
+});
+
+test("integrations: a key nobody picked up is said, and the line is offered again", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/settings/integrations?mock=not-collected#connect");
+  await approve(page, "claude-code@laptop");
+  await expect(guide(page).getByText(t("settings.guide.lost")).last()).toBeVisible({ timeout: 30_000 });
+  await expect(guide(page)).not.toContainText(t("settings.guide.stuck"));
+  await guide(page)
+    .getByRole("button", { name: t("settings.guide.askAgain") })
+    .click();
+  await expect(step(page, t("settings.guide.step.ask")).locator("summary")).toBeFocused();
+  await expect(line(page, t("settings.guide.askLabel"))).toBeVisible();
+});
+
+test("integrations: without a wallet sign-in the guide stops asking and points to a new key", async ({ page, consoleGuard }) => {
+  consoleGuard.allow(/403/);
+  await page.goto("/settings/integrations?mock=no-wallet#connect");
+  await expect(guide(page)).toContainText(t("settings.guide.noRequests"));
+});
+
+test("integrations: an amount the level has no use for neither blocks a key nor goes with it", async ({ page }) => {
+  await page.goto("/settings/integrations");
+  const form = await newKey(page);
+  await page.getByLabel(t("settings.keys.name")).fill("E2E hidden");
+  await page.getByText(t("settings.keys.boundsOptional")).click();
+  await page.getByLabel(t("settings.keys.ownBuy")).fill("-5");
+  await form.getByRole("radio", { name: t("settings.keys.scopeRead") }).click();
+  await form.getByRole("button", { name: t("settings.keys.create") }).click();
+  await page.getByRole("button", { name: t("settings.keys.copied") }).click();
+  const row = keysTable(page).getByRole("row").filter({ hasText: "E2E hidden" });
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText("$");
 });

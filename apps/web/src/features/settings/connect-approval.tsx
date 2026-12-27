@@ -10,6 +10,7 @@ import { DEVICE_CODE, typedCode } from "@/lib/code-entry";
 import { timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { qk } from "@/lib/query-keys";
+import { focusStep } from "./connect-parts";
 import type { DeviceAsking, useDeviceCode } from "./device-code";
 import { GrantForm, type Granted } from "./grant-form";
 import { sharedAsOwn } from "./key-bounds-model";
@@ -34,8 +35,14 @@ export function useConnectLink(device: ReturnType<typeof useDeviceCode>) {
   }, [hash, search, device, navigate]);
 }
 
-/** Who asks, what the key may do, and the owner's yes. `onApproved`: the key's name and when it was asked for. */
-export function ApprovalDialog({ device, onApproved }: { device: ReturnType<typeof useDeviceCode>; onApproved: (name: string, since: string) => void }) {
+/** Who asks, what the key may do, and the owner's yes. `onApproved`: the key's name, when it was asked for and by what name. */
+export function ApprovalDialog({
+  device,
+  onApproved,
+}: {
+  device: ReturnType<typeof useDeviceCode>;
+  onApproved: (name: string, since: string, asker: string) => void;
+}) {
   const settings = useSettings().data;
   const approved = useRef(false);
   return (
@@ -52,7 +59,7 @@ export function ApprovalDialog({ device, onApproved }: { device: ReturnType<type
         onCloseAutoFocus={(e) => {
           if (!approved.current) return;
           e.preventDefault();
-          requestAnimationFrame(() => document.querySelector<HTMLElement>('#connect [aria-current="step"] summary')?.focus({ preventScroll: true }));
+          focusStep();
         }}
       >
         {device.asking && settings && (
@@ -62,7 +69,7 @@ export function ApprovalDialog({ device, onApproved }: { device: ReturnType<type
             settings={settings}
             onDone={(name) => {
               approved.current = true;
-              onApproved(name, device.asking?.startedAt ?? "");
+              onApproved(name, device.asking?.startedAt ?? "", device.asking?.name ?? name);
               device.finish(name);
             }}
             onClose={device.close}

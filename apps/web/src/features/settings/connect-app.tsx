@@ -13,7 +13,7 @@ import { qk } from "@/lib/query-keys";
 import type { ApiKey } from "@/lib/types";
 import { InviteDialog } from "./app-invite";
 import { appSteps, connectedKey, type GuideState } from "./connect-model";
-import { Announce, Choices, Connected, NothingHappens, PasteBlock, Waiting } from "./connect-parts";
+import { Announce, Choices, Connected, focusStep, NothingHappens, PasteBlock, Waiting } from "./connect-parts";
 import { DOCS, DocsLink } from "./route-fields";
 import { SettingsPanel } from "./settings-section";
 import { Step } from "./step";
@@ -38,7 +38,7 @@ export function AppGuide({ state, set, info }: Props) {
   const app = HOSTED_CLIENTS.find((c) => c.id === state.app);
   const name = app?.name ?? t("settings.guide.otherApp");
   // OpenAI's tunnel is ChatGPT's own.
-  const ways: readonly DoorWay[] = state.app === "claude" ? DOOR_WAYS.filter((w) => w !== "tunnel") : DOOR_WAYS;
+  const ways: readonly DoorWay[] = state.app === "chatgpt" ? DOOR_WAYS : DOOR_WAYS.filter((w) => w !== "tunnel");
   const way: DoorWay = ways.includes(state.door) ? state.door : "funnel";
 
   const door = useQuery({
@@ -66,10 +66,14 @@ export function AppGuide({ state, set, info }: Props) {
     );
 
   const mcpUrl = door.data.mcpUrl;
-  const steps = appSteps({ door: mcpUrl !== null ? "open" : way === "tunnel" || state.app === "other" ? "unseen" : "closed", approved, connected });
-  const byKey = state.app === "other" || (mcpUrl === null && way === "tunnel");
-  const canGive = mcpUrl !== null || byKey;
-  const startOver = () => set({ key: "", since: "" });
+  const tunnel = mcpUrl === null && way === "tunnel";
+  const steps = appSteps({ door: mcpUrl !== null ? "open" : tunnel ? "unseen" : "closed", approved, connected });
+  const byKey = state.app === "other" || tunnel;
+  const canGive = mcpUrl !== null || tunnel;
+  const startOver = () => {
+    set({ key: "", since: "" });
+    focusStep();
+  };
   const trouble = (
     <NothingHappens
       items={APP_TROUBLES.map((id) => ({ sign: t(`settings.guide.appTrouble.${id}.sign`), answer: t(`settings.guide.appTrouble.${id}.answer`) }))}
@@ -188,6 +192,7 @@ function DoorSetup({ state, set, info, way, ways }: Props & { way: DoorWay; ways
           {way !== "domain" && (
             <p className="text-sm text-muted-foreground">{t(way === "funnel" ? "settings.guide.funnelNote" : "settings.guide.tunnelNote")}</p>
           )}
+          <p className="text-sm text-muted-foreground">{t("settings.guide.doorRestarts")}</p>
           <PasteBlock line={lines.start} label={t("settings.guide.startLabel")} />
           {way !== "tunnel" && <Waiting>{t("settings.guide.doorWaiting", { address: lines.mcpUrl ?? "" })}</Waiting>}
         </>
