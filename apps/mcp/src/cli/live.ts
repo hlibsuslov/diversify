@@ -330,10 +330,7 @@ export class Live {
       });
     }
     for (const key of older) {
-      const item = await this.#batch(key.slice(6), null).catch((error: unknown) => {
-        if (error instanceof DiversifyApiError && error.status === 404) return null;
-        throw error;
-      });
+      const item = await this.#batchIfListed(key.slice(6));
       // An id can be a transaction's: its batch may be here already, or over and told.
       if (item && !now.some((x) => x.type === "batch" && x.id === item.id) && !this.#told.has(`batch:${item.id}`)) now.push(item);
     }
@@ -341,6 +338,15 @@ export class Live {
     // Not those of a target that was set while this was read.
     if (this.#sought === sought) this.#sought = [];
     for (const item of now) this.#put(item);
+  }
+
+  async #batchIfListed(id: string): Promise<LiveItem | null> {
+    try {
+      return await this.#batch(id, null);
+    } catch (error) {
+      if (error instanceof DiversifyApiError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   #put(item: LiveItem): void {
