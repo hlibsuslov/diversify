@@ -174,25 +174,20 @@ export const sameLayout = (a: HomeLayout, b: HomeLayout): boolean =>
 
 export type Placement = "left" | "right" | "full";
 
-export type Block = { kind: "full"; item: LayoutItem } | { kind: "columns"; columns: LayoutItem[][] };
+export type Block = { kind: "full"; item: LayoutItem } | { kind: "columns"; left: LayoutItem[]; right: LayoutItem[] };
 
 /**
  * How a wide screen shows the list. Wide blocks take the full width. A run of compact blocks between them is dealt out
  * left, right, left, right, so the list order reads like the page. A compact block with nobody beside it also takes
  * the full width. Narrow screens show the list one under another in its own order.
- *
- * A very wide screen deals a run out to more than two columns, `max` at most and never more than the run has blocks.
  */
-export function arrange(items: LayoutItem[], max = 2): Block[] {
+export function arrange(items: LayoutItem[]): Block[] {
   const blocks: Block[] = [];
   let run: LayoutItem[] = [];
   const flush = () => {
     const [only] = run;
     if (run.length === 1 && only) blocks.push({ kind: "full", item: only });
-    else if (run.length > 1) {
-      const count = Math.min(max, run.length);
-      blocks.push({ kind: "columns", columns: Array.from({ length: count }, (_, c) => run.filter((_, i) => i % count === c)) });
-    }
+    else if (run.length > 1) blocks.push({ kind: "columns", left: run.filter((_, i) => i % 2 === 0), right: run.filter((_, i) => i % 2 === 1) });
     run = [];
   };
   for (const item of items) {
@@ -210,7 +205,8 @@ export function placements(items: LayoutItem[]): Map<WidgetId, Placement> {
   for (const block of arrange(items)) {
     if (block.kind === "full") map.set(block.item.id, "full");
     else {
-      for (const [c, column] of block.columns.entries()) for (const x of column) map.set(x.id, c === 0 ? "left" : "right");
+      for (const x of block.left) map.set(x.id, "left");
+      for (const x of block.right) map.set(x.id, "right");
     }
   }
   return map;
