@@ -130,7 +130,7 @@ export function KeyEditorDialog({
       }
     >
       <form id={formId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
-        <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+        <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 text-sm">
           <dt className="text-muted-foreground">{t("settings.connections.keyDialog.now")}</dt>
           <dd className={saved ? "font-mono [overflow-wrap:anywhere]" : undefined}>{now}</dd>
         </dl>
@@ -173,18 +173,26 @@ export function KeyEditorDialog({
             </BareField>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Button type="button" size="sm" variant="secondary" loading={testing} disabled={!typed && !saved} onClick={() => void runTest()}>
+          <div className="flex items-center justify-between gap-x-3">
+            <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0 px-3">
+              {result && <CheckLine result={result} />}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="ml-auto shrink-0"
+              loading={testing}
+              disabled={!typed && !saved}
+              onClick={() => void runTest()}
+            >
               <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
               {typed ? t("settings.connections.keyDialog.testTyped") : saved ? t("settings.connections.keyDialog.testSaved") : t("settings.connections.test")}
             </Button>
-            <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0">
-              {result && <CheckLine result={result} />}
-            </div>
           </div>
         </div>
 
-        <HelpLink topic="service-keys" />
+        <HelpLink topic="service-keys" className="self-start px-3" />
 
         {failure && (
           <Alert variant="destructive">
