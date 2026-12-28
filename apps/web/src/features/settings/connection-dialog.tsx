@@ -7,7 +7,7 @@ export const CONNECTION_MODAL = {
   size: "md",
   contentClassName: "sm:max-w-lg",
   headerClassName: "border-b-0 pt-4 pb-2 [&_h2]:leading-snug",
-  bodyClassName: "px-4 pt-2 pb-0 sm:px-5",
+  bodyClassName: "px-4 pt-2 pb-0.5 sm:px-5",
   footerClassName: "flex-row justify-between gap-x-3 gap-y-1 border-0 bg-transparent pt-2 sm:px-5 sm:pt-3",
 } as const;
 
@@ -31,14 +31,14 @@ export function ConnectionActions({
       <div className="flex min-w-0 flex-1 items-center gap-2.5 max-sm:basis-full">
         <Button
           type="button"
-          variant="link"
-          size="sm"
-          className="-mx-2 gap-1.5 px-2 text-link underline decoration-current/50 underline-offset-4 hover:decoration-current"
+          variant="ghost"
+          size="xs"
+          className="h-control-dense gap-1.5 rounded-lg border-foreground/15 bg-foreground/[0.03] px-2.5 text-muted-foreground hover:border-foreground/25 hover:bg-foreground/[0.07] disabled:opacity-70"
           loading={testing}
           disabled={disabled}
           onClick={onTest}
         >
-          <ActivityIcon className="size-3.5" aria-hidden="true" />
+          <ActivityIcon className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
           {label}
         </Button>
         {result}

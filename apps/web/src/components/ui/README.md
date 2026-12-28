@@ -34,8 +34,10 @@ and inputs a read-only look. `Button loading` keeps the width and the name, show
 second press; report the outcome with a toast or an inline status, not only a colour. Badges are labels: never style them
 as buttons, never make them clickable.
 
-Focus: buttons, links, switches and checkboxes show a 3 px `ring` halo on `:focus-visible` (keyboard). Choices and fields never get a
-frame: a segment, tab or toggle is tinted for the keyboard, a text field or select changes its fill a little and shows the caret.
+Focus: buttons, links, switches and checkboxes show a 3 px `ring` halo on `:focus-visible` (keyboard). Segments, tabs and toggles use a
+tint for the keyboard. In dark themes, editable fields use `dark:bg-field` on the outer control, with a transparent input
+inside a group. Keep ordinary fields quiet on focus. Only the service key and RPC editors in Networks & keys use the accent
+ring while typing. Their resting fields have no visible border in dark themes.
 
 ## Switch
 

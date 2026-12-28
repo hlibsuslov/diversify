@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 15:45, Codex: dark field contrast and neutral Test buttons (codex/key-dialog)
+
+- Dark editable controls share a fill across cards and dialogs. Removed the bright idle outline in Connections, kept its focus cue local and gave both Test actions a compact gray button with an activity icon. No changes to saving or money movement.
+- Reviewed the key and RPC editors, Telegram, limits, deposits, wallets and asset picker in Chromium. The local mock preview is on port 5213. Ready for owner review.
+
 ## 2026-12-28 15:40, Codex: RPC editor (codex/key-dialog)
 
 - Shared the service key dialog layout, field contrast, help and test action with RPC. Each result sits by its masked address. Test all validates and includes the draft URLs without saving. Closing drops late replies.

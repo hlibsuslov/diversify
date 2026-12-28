@@ -39,8 +39,8 @@ interface Range {
 const CELL =
   "relative grid min-w-0 flex-1 place-items-center rounded-lg border font-mono font-medium text-foreground uppercase transition-[border-color,background-color,color] duration-200 sm:rounded-[0.625rem]";
 const CELL_TONE: Record<CodeStatus, string> = {
-  idle: "border-input bg-muted/40 data-filled:border-foreground/25 data-filled:bg-card dark:bg-input/20 dark:data-filled:bg-input/45",
-  checking: "border-input bg-muted/40 dark:bg-input/20",
+  idle: "border-input bg-muted/40 data-filled:border-foreground/25 data-filled:bg-card dark:bg-field dark:data-filled:bg-input/70",
+  checking: "border-input bg-muted/40 dark:bg-field",
   error: "border-destructive/50 bg-danger-soft/60 text-destructive",
   success: "border-success/45 bg-success-soft/60 text-success",
 };

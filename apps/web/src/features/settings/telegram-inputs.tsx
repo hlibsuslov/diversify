@@ -3,7 +3,7 @@ import { KeyRoundIcon } from "lucide-react";
 import { useSecretTyped } from "@/components/common/mascot-stage";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { BARE, BareField } from "./bare-field";
+import { BareField } from "./bare-field";
 import { SecretInput } from "./secret-input";
 
 /** The bot's token. */
@@ -53,7 +53,7 @@ export function OwnerField({
   return (
     <BareField id={id} label={label} error={error} note={byId ? t("settings.telegram.idHelp") : note}>
       {/* What the value is, chosen where it is written: a username or, for an account without one, its id. */}
-      <div className="flex items-center rounded-xl bg-muted/60 transition-colors focus-within:bg-muted has-aria-invalid:bg-destructive/10">
+      <div className="flex items-center rounded-xl bg-muted/60 transition-colors focus-within:bg-muted has-aria-invalid:bg-destructive/10 dark:bg-field dark:focus-within:bg-field dark:has-aria-invalid:bg-destructive/15">
         <div className="m-1 flex shrink-0 gap-0.5">
           {[false, true].map((id) => (
             <button

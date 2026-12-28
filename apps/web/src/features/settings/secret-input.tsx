@@ -8,7 +8,7 @@ import { BARE } from "./bare-field";
 const canPaste = () => typeof navigator !== "undefined" && window.isSecureContext && typeof navigator.clipboard?.readText === "function";
 
 export const CONNECTION_FIELD =
-  "flex gap-2 rounded-lg border border-input bg-muted/60 pr-1 pl-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 has-aria-invalid:border-destructive dark:border-foreground/30 dark:bg-input/45 dark:focus-within:border-ring dark:has-aria-invalid:border-destructive";
+  "flex gap-2 rounded-lg border border-input bg-muted/60 pr-1 pl-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 has-aria-invalid:border-destructive dark:border-transparent dark:bg-field dark:focus-within:border-ring dark:has-aria-invalid:border-destructive";
 
 /** A button that stands inside a field. */
 export const INSIDE =
@@ -75,7 +75,9 @@ export function SecretInput({
           className={cn(
             BARE,
             "font-mono",
-            framed ? "h-full flex-1 rounded-none bg-transparent px-0 placeholder:font-sans focus:bg-transparent" : "py-2.5 pr-32 pl-9",
+            framed
+              ? "h-full flex-1 rounded-none bg-transparent px-0 placeholder:font-sans focus:bg-transparent dark:bg-transparent dark:focus:bg-transparent"
+              : cn("py-2.5 pl-9", value ? "pr-32" : "pr-24"),
             className,
           )}
           {...props}
