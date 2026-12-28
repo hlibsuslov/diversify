@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 09:56 — White and cobalt light palette (Codex, feat/ui-polish)
+
+- Updated 57 light colors, improved chart bar and button hover contrast. Dark palette preserved.
+- Checked Home, Strategies, Portfolio and Trading at 360 and 1440 px in Chromium, with no overflow or console errors. Biome and web typecheck passed. Ready for design review.
+
 ## 2026-12-28 09:54 — Black and cobalt dark palette (Codex, feat/ui-polish)
 
 - Replaced all 57 dark colors with neutral black surfaces, cobalt accents, red errors and orange on graphite. Adjusted dark button states and chart bars. Light theme unchanged.

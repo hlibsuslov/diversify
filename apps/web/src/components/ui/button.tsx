@@ -13,14 +13,13 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/80 focus-visible:bg-primary/80 dark:hover:bg-primary/90 dark:focus-visible:bg-primary/90",
+        default: "bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:bg-primary/90",
         outline:
           "border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 focus-visible:bg-muted dark:focus-visible:bg-input/50",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] focus-visible:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_8%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
         ghost: "hover:bg-muted hover:text-foreground focus-visible:bg-muted aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
-        destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:bg-destructive/25 dark:bg-danger-soft dark:hover:bg-destructive/15 dark:focus-visible:bg-destructive/15",
+        destructive: "bg-destructive/10 text-destructive hover:bg-destructive/15 focus-visible:bg-destructive/15 dark:bg-danger-soft",
         link: "text-primary underline-offset-4 hover:underline focus-visible:bg-muted",
       },
       size: {
