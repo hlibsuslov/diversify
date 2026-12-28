@@ -17,9 +17,19 @@ The owner asked for a rethink of liquidity and providers so that thin tokenized 
 - With the same switch on, thin xStocks still read "No market here": a measurement names no wallet, and only Ondo's priced orders count.
 - "Missing associated token account" from the order venue is a dead end for about a quarter of the sample.
 
-**Next**
-- The owner: the six questions at the end of the design. A $5 order by hand on CoW's page (BNB Chain, a thin xStock) would tell whether its good prices there are real.
-- The same measurement with the US session open (after 14:30 UTC on a trading day): the commands are in the note.
+**Plan for whoever continues** (short; the reasons and exit tests are in section 12 of the design)
+
+Phase 1 is finished in code; the work was handed over here at the owner's word. In this order:
+1. [ ] **Review phase 1** (`chains/evm/cow-*.ts`, `engine/price-only.ts`, `packages/shared/src/venues.ts`) and look at the chain comparison in the panel at desktop width and 360 px: not looked at in a browser yet, e2e not run.
+2. [ ] **Measure with the US session open** (14:30 to 21:00 UTC on a trading day) with the three commands in the research note, and add the result to it. Every figure so far is from before the open.
+3. [ ] **Close the price gap first, as a change of its own**: a stock only a market maker fills is not bought without a current share price (ADR 0032, point 1; `checkQuote` in `engine/buy-checks.ts`). Leave `venues.jupiterOrder` off for
+   strategies with such stocks until then.
+4. [ ] **The owner decides** ADR 0031, 0032, 0033 and the six questions in section 13 of the design. Accepted ones change `AGENTS.md` rule 4 with the code, not before.
+5. [ ] **Phase 2, makers on Solana** (needs 0031 and 0032): a wallet-bound check in the measurement, a learned minimum per token, the token account opened when the venue asks for it, thin names saving up together, what fills shown first.
+6. [ ] **Phase 3, fills**: keep quote against fill per venue and source.
+7. [ ] **Phase 4, CoW orders** (needs 0033 and proof of a fill on the chosen chain; the owner's $5 order by hand on CoW's page would give it for BNB Chain). Nothing signs an order today.
+
+Merging to main restarts the live server and locks the vault: it waits for the owner's word.
 
 ## 2026-12-28 11:50 — README pictures retaken (Claude Code, docs/readme-shots)
 
