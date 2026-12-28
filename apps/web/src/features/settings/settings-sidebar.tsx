@@ -1,3 +1,4 @@
+import { CommandKey } from "@/components/ui/command";
 import { Link, NavLink } from "react-router";
 import { CircleHelpIcon, SearchIcon } from "lucide-react";
 import { useT } from "@/lib/i18n";
@@ -99,13 +100,15 @@ export function SearchButton({ onClick, className }: { onClick: () => void; clas
       onClick={onClick}
       aria-keyshortcuts="/ Control+K Meta+K"
       className={cn(
-        "flex h-10 w-full shrink-0 items-center gap-2 rounded-lg border border-input bg-input/30 px-3 text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-input/50 focus-visible:ring-2 focus-visible:ring-ring/60",
+        "flex h-10 w-full shrink-0 items-center gap-2 rounded-lg border border-input bg-card px-3 shadow-xs text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-input/50 focus-visible:ring-2 focus-visible:ring-ring/60",
         className,
       )}
     >
       <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">{t("settings.shell.search.placeholder")}</span>
-      <span className="hidden rounded border border-border px-1.5 font-mono text-[0.6875rem] leading-5 lg:inline">/</span>
+      <CommandKey aria-hidden="true" className="hidden lg:inline-flex">
+        {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}
+      </CommandKey>
     </button>
   );
 }

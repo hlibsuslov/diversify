@@ -19,7 +19,7 @@ export default function SettingsShell() {
   const { pathname, search, hash, state } = useLocation();
   const [searching, setSearching] = useState(false);
   const openSearch = useCallback(() => setSearching(true), []);
-  useSearchShortcut(openSearch);
+  useSearchShortcut(() => setSearching((value) => !value));
   const moved = legacyTarget(pathname, search, hash);
   if (moved) return <Navigate to={moved} state={state} replace />;
   return (

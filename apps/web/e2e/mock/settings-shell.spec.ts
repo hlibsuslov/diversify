@@ -192,6 +192,10 @@ test("settings search: / and Ctrl+K open it, typing in a field does not, and it 
     await page.keyboard.press("/");
     await expect(search(page)).toBeVisible();
     await expect(search(page).getByRole("combobox")).toBeFocused();
+    await page.keyboard.press("Control+k");
+    await expect(search(page)).toHaveCount(0);
+    await page.keyboard.press("Control+k");
+    await expect(search(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(search(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/settings\/trading$/);

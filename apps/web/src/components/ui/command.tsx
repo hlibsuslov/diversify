@@ -1,5 +1,7 @@
 "use client";
 
+import type { DialogProps } from "@radix-ui/react-dialog";
+import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
 import type * as React from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { cn } from "cn";
@@ -25,7 +27,7 @@ function CommandDialog({
   className,
   showCloseButton = false,
   ...props
-}: React.ComponentProps<typeof Dialog> & {
+}: DialogProps & {
   title?: string;
   description?: string;
   className?: string;
@@ -33,18 +35,33 @@ function CommandDialog({
 }) {
   return (
     <Dialog {...props}>
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
-      <DialogContent className={cn("top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0", className)} showCloseButton={showCloseButton}>
+      <DialogContent
+        className={cn("flex flex-col gap-0 overflow-hidden rounded-xl p-0 shadow-xl shadow-black/10 sm:max-w-lg", className)}
+        showCloseButton={showCloseButton}
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
         {children}
       </DialogContent>
     </Dialog>
   );
 }
 
-function CommandInput({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Input>) {
+function CommandInput({ className, palette, children, ...props }: React.ComponentProps<typeof CommandPrimitive.Input> & { palette?: boolean }) {
+  if (palette)
+    return (
+      <div data-slot="command-input-wrapper" className="flex shrink-0 items-center gap-3 border-b border-border/70 px-5">
+        <MagnifyingGlassIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <CommandPrimitive.Input
+          data-slot="command-input"
+          className={cn("h-13 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm", className)}
+          {...props}
+        />
+        {children}
+      </div>
+    );
   return (
     <div data-slot="command-input-wrapper" className="p-1 pb-0">
       <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
@@ -108,6 +125,18 @@ function CommandItem({ className, children, ...props }: React.ComponentProps<typ
   );
 }
 
+function CommandKey({ className, ...props }: React.ComponentProps<"kbd">) {
+  return (
+    <kbd
+      className={cn(
+        "inline-flex h-5 items-center justify-center rounded border border-border bg-background px-1.5 font-sans text-[0.6875rem] font-medium text-muted-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 function CommandShortcut({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span
@@ -118,4 +147,4 @@ function CommandShortcut({ className, ...props }: React.ComponentProps<"span">) 
   );
 }
 
-export { Command, CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem, CommandShortcut, CommandSeparator };
+export { CommandKey, Command, CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem, CommandShortcut, CommandSeparator };

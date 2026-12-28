@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 09:46 — Settings command palette (Codex, feat/ui-polish)
+
+- Adapted Origin UI command styling to the shared cmdk module. Added current-page shortcuts before typing, keyboard toggle and compact responsive navigation. Kept guarded navigation and existing Dialog.
+- Web typecheck, Biome, 6 code rules and 9 settings shell browser tests passed. Checked English and Ukrainian in Chromium at 360 and 1440 px. Ready for branch integration.
+
 ## 2026-12-28 09:32 — Trading controls and compact API access icons (Codex, feat/ui-polish)
 
 - Split emergency stop and trading mode above limits, without a panel or dividers. Retained both confirmations. Reduced access icons and kept hover details.
