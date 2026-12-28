@@ -31,7 +31,16 @@ export function AvatarButton({ status }: { status: TelegramStatus }) {
           <PencilIcon className="size-3" aria-hidden="true" />
         </span>
       </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      {/* Opens on the chosen picture, not on the first control in it. */}
+      <DialogContent
+        aria-describedby={undefined}
+        onOpenAutoFocus={(e) => {
+          const chosen = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-pressed="true"]');
+          if (!chosen) return;
+          e.preventDefault();
+          chosen.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("settings.telegram.avatarRow")}</DialogTitle>
         </DialogHeader>
@@ -94,8 +103,6 @@ function Picker({ status, onDone }: { status: TelegramStatus; onDone: () => void
             type="button"
             aria-label={t(`settings.telegram.avatars.${id}`)}
             aria-pressed={avatar === id}
-            // The dialog opens on the chosen picture, not on the first control in it.
-            autoFocus={avatar === id}
             onClick={() => setAvatar(id)}
             className={cn(
               "rounded-full p-0.5 ring-2 ring-transparent transition outline-none hover:ring-border focus-visible:ring-ring/60",
