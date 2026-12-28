@@ -1,5 +1,24 @@
 # HANDOFF
 
+## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
+
+- Disabled Recharts' 400 ms tooltip movement on portfolio and asset price charts. Verified direction changes at 2043, 1440 and 360 px, 7 mock portfolio tests, Biome and web typecheck. Ready for integration.
+
+## 2026-12-28 20:58 — Send asset picker (Codex, feat/strategy-align)
+
+- Single-send radio tiles show sendable units and USD, with search above six holdings and a narrow row layout on phones. Updated multiple selection styling. No transaction logic changes.
+- Verified desktop and 360 px, dark and light, web typecheck, Biome, code rules and 13 mock withdrawal tests including keyboard selection. Ready for integration.
+
+## 2026-12-28 20:53 — Wallet layouts and address selection (Codex, feat/strategy-align)
+
+- Network-scoped deposit picker with search and manual cycling, saved destination selector, gas runway and persistent cards, dense grid and list. Preview on 5214/wallets. No transfer logic changes.
+- Checked desktop and 360 px, both themes, web typecheck, Biome, code rules and 27 mock wallet/withdraw tests. Ready for integration after the single strategy commit.
+
+## 2026-12-28 20:40 — Single strategy preview (Codex, feat/strategy-align)
+
+- One strategy now shows the pot, deposit address, estimated split with readiness, recent buys and rules. Multi-card layout unchanged. Preview at /strategies?mock=strategies-1 on 5214.
+- Verified 360, 1440 and 1798 px, 24 Playwright tests, code rules, Biome and web typecheck. Include this follow-up when integrating the grid branch.
+
 ## 2026-12-28 17:30, Claude: Try now for a failed buy, everything for one PR (feat/retry-now)
 
 - One branch for the next PR: feat/key-fields + codex/key-dialog + feat/strategy-align + this. feat/ui-polish was already in main.

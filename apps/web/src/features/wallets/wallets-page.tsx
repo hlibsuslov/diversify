@@ -1,3 +1,5 @@
+import { LayoutGridIcon, Grid3x3Icon, ListIcon } from "lucide-react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { useState, type ReactNode } from "react";
 import { CHAINS, type ChainKey, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,47 @@ function usableChains(enabled: ChainKey[] | null, wallets: Wallet[]): ChainKey[]
   return keys.filter(real);
 }
 
+const layouts = { cards: LayoutGridIcon, dense: Grid3x3Icon, list: ListIcon };
+type Layout = keyof typeof layouts;
+const layoutKey = "diversify-wallet-layout";
+function initialLayout(): Layout {
+  try {
+    const value = localStorage.getItem(layoutKey);
+    return value === "dense" || value === "list" ? value : "cards";
+  } catch {
+    return "cards";
+  }
+}
+function LayoutPicker({ value, onChange }: { value: Layout; onChange: (v: Layout) => void }) {
+  const t = useT();
+  return (
+    <SegmentedControl
+      aria-label={t("wallets.receive.layout")}
+      size="default"
+      value={value}
+      onValueChange={(next) => {
+        if (!Object.hasOwn(layouts, next)) return;
+        onChange(next as Layout);
+        try {
+          localStorage.setItem(layoutKey, next);
+        } catch {
+          /* Browser storage may be disabled. */
+        }
+      }}
+    >
+      {(Object.keys(layouts) as Layout[]).map((key) => {
+        const Icon = layouts[key];
+        const label = t(`wallets.receive.${key}`);
+        return (
+          <SegmentedControlItem key={key} value={key} title={label} aria-label={label} className="px-2">
+            <Icon />
+          </SegmentedControlItem>
+        );
+      })}
+    </SegmentedControl>
+  );
+}
+
 /** One kind of wallet on the page: a heading with its count and what it means, then the cards. */
 function WalletGroup({
   id,
@@ -70,7 +113,9 @@ function WalletGroup({
         </div>
         {action}
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2 lg:gap-6">{children}</div>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 group-data-[layout=cards]/wallets:lg:grid-cols-2 group-data-[layout=dense]/wallets:md:grid-cols-2 group-data-[layout=dense]/wallets:xl:grid-cols-3 group-data-[layout=list]/wallets:gap-2">
+        {children}
+      </div>
     </section>
   );
 }
@@ -89,6 +134,7 @@ export default function WalletsPage() {
   const [reclaiming, setReclaiming] = useState<Wallet | null>(null);
   const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
+  const [layout, setLayout] = useState(initialLayout);
   const [showEmpty, setShowEmpty] = useState(false);
 
   const enabled = overview.data ? ORDERED_CHAIN_KEYS.filter((k) => overview.data.chains.some((c) => c.key === k && c.enabled)) : null;
@@ -112,6 +158,7 @@ export default function WalletsPage() {
   /** What the card needs besides the wallet: the same handlers everywhere, the closed strategies of that address. */
   const cardProps = (wallet: Wallet) => ({
     wallet,
+    layout,
     archived: strategiesOf(closed.data ?? [], wallet.id),
     onSend: send,
     onSendAll: sendAll,
@@ -157,7 +204,7 @@ export default function WalletsPage() {
           />
 
           {wallets.data.length > 0 && (
-            <section aria-labelledby="wallets-all" className="flex flex-col gap-6">
+            <section aria-labelledby="wallets-all" data-layout={layout} className="group/wallets flex flex-col gap-6">
               <SectionHead
                 id="wallets-all"
                 title={
@@ -167,13 +214,16 @@ export default function WalletsPage() {
                 }
                 description={t("wallets.page.allDesc")}
                 action={
-                  <CreateWalletDialog
-                    trigger={
-                      <Button variant="outline" size="lg">
-                        {t("wallets.create.add")}
-                      </Button>
-                    }
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <LayoutPicker value={layout} onChange={setLayout} />{" "}
+                    <CreateWalletDialog
+                      trigger={
+                        <Button variant="outline" size="default">
+                          {t("wallets.create.add")}
+                        </Button>
+                      }
+                    />
+                  </div>
                 }
               />
               {groups.strategies.length > 0 && (

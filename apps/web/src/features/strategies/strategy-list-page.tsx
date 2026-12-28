@@ -201,7 +201,7 @@ export default function StrategyListPage() {
             <StrategyCard
               key={s.id}
               strategy={s}
-              variant={large ? "large" : "compact"}
+              variant={list.length === 1 ? "solo" : large ? "large" : "compact"}
               wallet={wallets.data?.find((w) => w.id === s.walletId)}
               sharedWith={list.filter((o) => o.id !== s.id && o.walletId === s.walletId).length}
               baskets={baskets.data ?? []}

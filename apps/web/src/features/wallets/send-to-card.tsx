@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useState } from "react";
 import { Link } from "react-router";
 import type { AddressBookEntry, ChainKey, Wallet } from "@diversify/shared";
@@ -14,14 +15,15 @@ import { WithdrawDialog } from "./withdraw-dialog";
 /** The wallet a withdrawal would come from: first enabled one that holds a key. */
 const sourceWallet = (wallets: Wallet[], chain: ChainKey) => wallets.find((w) => w.chain === chain && w.hasKey && w.enabled);
 
-/** Primary block two: where money may go. One saved destination per chain, with a way to send there now. */
+/** Primary block two: where money may go. Choose a saved destination per chain, with a way to send there now. */
 export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wallets: Wallet[]; book: AddressBookEntry[] }) {
   const t = useT();
+  const [picked, setPicked] = useState<Partial<Record<ChainKey, string>>>({});
   const [adding, setAdding] = useState<ChainKey | null>(null);
   const [sending, setSending] = useState<{ wallet: Wallet; to: string } | null>(null);
 
   return (
-    <Surface className="flex flex-col gap-6 p-5 sm:p-6 lg:p-8">
+    <Surface className="flex flex-col gap-5 p-5 sm:p-6">
       <SectionHead
         title={t("wallets.send.title")}
         description={t("wallets.send.desc")}
@@ -32,15 +34,15 @@ export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wall
         }
       />
       {/* Negative margin cancels the first and last row's padding, so rows sit as far from the title as the tabs in Receive do. */}
-      <ul className="-my-3 flex flex-col divide-y divide-border/70">
+      <ul className="-my-3 flex flex-1 flex-col divide-y divide-border/70">
         {chains.map((chain) => {
           const entries = book.filter((e) => e.chain === chain);
-          const first = entries[0];
+          const destination = entries.find((e) => e.address === picked[chain]) ?? entries[0];
           const from = sourceWallet(wallets, chain);
           return (
-            <li key={chain} className="flex min-h-[4.5rem] items-center gap-3 py-3 sm:gap-4">
+            <li key={chain} className="grid min-h-[4.5rem] flex-1 grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 py-3 sm:flex sm:gap-4">
               <ChainIcon chain={chain} size={32} />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-col sm:gap-0.5">
                 <p className="flex items-center gap-2 text-base font-semibold">
                   {chainShortName(chain)}
                   {entries.length > 1 && (
@@ -50,29 +52,50 @@ export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wall
                     </span>
                   )}
                 </p>
-                {first ? (
-                  <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-                    <DestinationAvatar label={first.label} icon={first.icon} size="xs" />
-                    <span className="truncate">{first.label}</span>
+                {destination && entries.length > 1 ? (
+                  <Select value={destination.address} onValueChange={(address) => setPicked((prev) => ({ ...prev, [chain]: address }))}>
+                    <SelectTrigger
+                      aria-label={t("wallets.send.title") + " · " + chainShortName(chain)}
+                      size="sm"
+                      className="col-span-full row-start-2 mt-1 w-full sm:max-w-80"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {entries.map((entry) => (
+                          <SelectItem key={entry.address} value={entry.address}>
+                            <DestinationAvatar label={entry.label} icon={entry.icon} size="xs" />
+                            <span className="truncate">{entry.label}</span>
+                            <span className="font-mono text-xs text-muted-foreground">{shortMiddle(entry.address, 6, 4)}</span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                ) : destination ? (
+                  <p className="col-span-full row-start-2 flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+                    <DestinationAvatar label={destination.label} icon={destination.icon} size="xs" />
+                    <span className="truncate">{destination.label}</span>
                     <span aria-hidden="true">&middot;</span>
-                    <span className="shrink-0 font-mono text-xs" title={first.address}>
-                      {shortMiddle(first.address, 6, 4)}
+                    <span className="shrink-0 font-mono text-xs" title={destination.address}>
+                      {shortMiddle(destination.address, 6, 4)}
                     </span>
                   </p>
                 ) : (
                   <p className="text-sm text-muted-foreground">{t("wallets.send.none")}</p>
                 )}
               </div>
-              {first ? (
+              {destination ? (
                 <Button
                   variant="outline"
-                  className="h-10 rounded-xl px-4 text-sm"
+                  className="h-10 rounded-lg px-3 text-sm"
                   disabled={!from}
                   title={from ? undefined : t("wallets.send.noKeyWallet")}
-                  onClick={() => from && setSending({ wallet: from, to: first.address })}
+                  onClick={() => from && setSending({ wallet: from, to: destination.address })}
                   aria-label={t("wallets.send.sendAria", {
                     from: from?.label ?? t("wallets.send.walletFallback"),
-                    to: first.label,
+                    to: destination.label,
                     chain: chainShortName(chain),
                   })}
                 >
@@ -81,7 +104,7 @@ export function SendToCard({ chains, wallets, book }: { chains: ChainKey[]; wall
               ) : (
                 <Button
                   variant="outline"
-                  className="h-10 rounded-xl px-4 text-sm"
+                  className="h-10 rounded-lg px-3 text-sm"
                   onClick={() => setAdding(chain)}
                   aria-label={t("wallets.send.addAria", { chain: chainShortName(chain) })}
                 >

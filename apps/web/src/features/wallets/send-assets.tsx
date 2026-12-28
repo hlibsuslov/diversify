@@ -1,5 +1,5 @@
-import { useId } from "react";
-import { CheckIcon, CircleAlertIcon } from "lucide-react";
+import { useId, useState } from "react";
+import { CheckIcon, CircleAlertIcon, SearchIcon } from "lucide-react";
 import { CHAINS, formatUnits, NATIVE, type Balance, type ChainKey, type WithdrawEstimate } from "@diversify/shared";
 import { TokenIcon } from "@/components/common/token-icon";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { formatUsd } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { CHIPS, feeText, MAX, type Planned, type RowStatus, type SendMode } from "./send-model";
+import { CHIPS, feeText, MAX, usdOf, type Planned, type RowStatus, type SendMode } from "./send-model";
 
 /** One token of the wallet as the Amount step shows it. */
 export interface AssetRow {
@@ -111,7 +111,7 @@ export function SendAssets({ chain, mode, onMode, rows, loading, onToggle, onSel
           ))}
         </ul>
       )}
-      {!loading && hint && <p className="text-sm text-muted-foreground">{t(hint)}</p>}
+      {!loading && hint && !(mode === "single" && selectable.length > 1) && <p className="text-sm text-muted-foreground">{t(hint)}</p>}
     </div>
   );
 }
@@ -121,33 +121,115 @@ export function SendAssets({ chain, mode, onMode, rows, loading, onToggle, onSel
  * is worth, what is available, the fee and the share chips.
  */
 function SingleAsset({ chain, rows, onToggle, onText, onPreset }: { chain: ChainKey; rows: AssetRow[] } & Pick<Props, "onToggle" | "onText" | "onPreset">) {
-  const t = useT();
   const held = rows.filter((r) => BigInt(r.balance.amount) > 0n);
   const row = rows.find((r) => r.selected);
   return (
     <div className="flex flex-col gap-3">
-      {held.length > 1 && (
-        <div role="radiogroup" aria-label={t("wallets.transfer.what")} className="flex flex-wrap gap-1.5">
-          {held.map((r) => (
-            <button
-              key={r.balance.asset}
-              type="button"
-              role="radio"
-              aria-checked={r.selected}
-              aria-label={`${r.balance.symbol} ${t("wallets.transfer.availableOf", { amount: formatUnits(r.balance.amount, r.balance.decimals, 6) })}`}
-              onClick={() => onToggle(r.balance.asset)}
+      {held.length > 1 && <AssetPicker chain={chain} held={held} onToggle={onToggle} />}
+      {row && <AmountPanel chain={chain} row={row} onText={onText} onPreset={onPreset} />}
+    </div>
+  );
+}
+
+function AssetPicker({ chain, held, onToggle }: { chain: ChainKey; held: AssetRow[]; onToggle: Props["onToggle"] }) {
+  const t = useT();
+  const name = useId();
+  const [search, setSearch] = useState("");
+  const searchable = held.length > 6;
+  const query = searchable ? search.trim().toLowerCase() : "";
+  const visible = held.filter(({ balance: b }) => !query || b.symbol.toLowerCase().includes(query) || b.asset.toLowerCase().includes(query));
+  return (
+    <div className="@container flex min-w-0 flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>{t("wallets.transfer.pickAsset")}</span>
+        {searchable && (
+          <span className="text-xs tabular-nums">
+            {visible.length} / {held.length}
+          </span>
+        )}
+      </div>
+      {searchable && (
+        <InputGroup>
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("wallets.transfer.findAsset")}
+            aria-label={t("wallets.transfer.findAsset")}
+          />
+        </InputGroup>
+      )}
+      <div
+        role="radiogroup"
+        aria-label={t("wallets.transfer.what")}
+        className={cn("grid gap-2", held.length === 2 ? "@xs:grid-cols-2" : "@sm:grid-cols-3", searchable && "-m-1 max-h-64 overflow-y-auto p-1")}
+      >
+        {visible.map(({ balance: b, selected, sendable, free }) => {
+          const amount = free === undefined ? BigInt(b.amount) : sendable;
+          const units = formatUnits(amount, b.decimals, 6);
+          const label = t(free === undefined ? "wallets.transfer.balanceLabel" : "wallets.transfer.freeLabel");
+          const usd = formatUsd(usdOf(b, amount));
+          return (
+            <label
+              key={b.asset}
               className={cn(
-                "inline-flex h-9 items-center gap-2 rounded-full border bg-background pr-3 pl-1.5 text-sm outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-                r.selected && "border-primary bg-primary/5 font-medium ring-1 ring-primary",
+                "group relative flex min-w-0 items-center justify-between gap-2 rounded-xl bg-muted/55 p-3 ring-1 ring-inset ring-foreground/5 transition-colors hover:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                held.length === 2 ? "@xs:flex-col @xs:items-stretch" : "@sm:flex-col @sm:items-stretch",
+                selected && "bg-primary/10 ring-primary/40 hover:bg-primary/15",
               )}
             >
-              <TokenIcon chain={chain} asset={r.balance.asset} symbol={r.balance.symbol} size="sm" />
-              {r.balance.symbol}
-            </button>
-          ))}
-        </div>
+              <input
+                type="radio"
+                name={name}
+                checked={selected}
+                onChange={() => {
+                  onToggle(b.asset);
+                  setSearch("");
+                }}
+                aria-label={[b.symbol, label, units, usd].join(" ")}
+                title={b.symbol}
+                className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
+              />
+              <span className="flex min-w-0 items-center gap-2">
+                <TokenIcon
+                  chain={chain}
+                  asset={b.asset}
+                  symbol={b.symbol}
+                  size="lg"
+                  className="motion-safe:transition-transform motion-safe:group-hover:scale-110"
+                />
+                <span className="truncate text-sm font-semibold" title={b.symbol}>
+                  {b.symbol}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "order-first flex size-4 shrink-0 items-center justify-center rounded-full ring-1 ring-inset ring-foreground/20",
+                    held.length === 2 ? "@xs:order-last @xs:ml-auto" : "@sm:order-last @sm:ml-auto",
+                    selected ? "bg-primary text-primary-foreground ring-transparent" : "group-hover:ring-primary",
+                  )}
+                >
+                  {selected && <CheckIcon className="size-3" strokeWidth={3} />}
+                </span>
+              </span>
+              <span className={cn("flex min-w-0 flex-col text-right tabular-nums wrap-anywhere", held.length === 2 ? "@xs:text-left" : "@sm:text-left")}>
+                <span className="text-base font-semibold tracking-tight">{units}</span>
+                <span className="text-xs text-muted-foreground">
+                  {label} · {usd}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {visible.length === 0 && (
+        <p role="status" className="py-4 text-center text-sm text-muted-foreground">
+          {t("wallets.transfer.noMatchingAssets")}
+        </p>
       )}
-      {row && <AmountPanel chain={chain} row={row} onText={onText} onPreset={onPreset} />}
     </div>
   );
 }
@@ -160,7 +242,7 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
   const bad = row.status === "invalid" || row.status === "above" || row.status === "notFree" || row.status === "fee";
   const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors not-dark:focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
+    <div className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors not-dark:focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <label htmlFor={`${id}-amount`}>{t("wallets.transfer.youSend")}</label>
         <span className="tabular-nums">
@@ -247,7 +329,7 @@ function AssetItem({
   const head = (
     <>
       {picks && <Mark on={row.selected} />}
-      <TokenIcon chain={chain} asset={b.asset} symbol={b.symbol} size="sm" />
+      <TokenIcon chain={chain} asset={b.asset} symbol={b.symbol} size="lg" />
       <span className="min-w-0 flex-1 truncate font-medium">{b.symbol}</span>
       <span className="flex shrink-0 flex-col items-end tabular-nums">
         <span className="text-sm">
@@ -263,7 +345,7 @@ function AssetItem({
     <li
       className={cn(
         "rounded-xl border transition-colors duration-150",
-        row.selected && picks ? "border-primary/40 bg-primary/5" : "border-transparent",
+        row.selected && picks ? "border-primary/40 bg-primary/10" : "border-transparent bg-muted/40",
         mode === "all" && (involved ? "bg-muted/50" : "opacity-60"),
       )}
     >
