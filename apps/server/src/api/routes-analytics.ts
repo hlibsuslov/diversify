@@ -80,7 +80,7 @@ function grouped(rows: readonly BoughtRow[], keyOf: (r: BoughtRow) => string): M
 }
 
 /** One strategy: what it bought token by token, worth what the portfolio says, beside the targets of the basket it buys now. */
-async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: readonly BoughtRow[], since: string) {
+function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: readonly BoughtRow[], since: string) {
   const mine = own.filter((r) => (r.mode === "live") === (mode === "live"));
   const active = app.scheduler.state(s).activeBasketId;
   const activeBasket = active ? app.store.getBasket(active) : null;
@@ -108,32 +108,29 @@ async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: rea
   const tokens = new Set([...bought.keys(), ...(targets?.keys() ?? [])]);
   for (const key of tokens) if (key.slice(key.indexOf(":") + 1) === CASH) tokens.delete(key);
 
-  const holdings = await Promise.all(
-    [...tokens].map(async (key) => {
-      const chain = key.slice(0, key.indexOf(":")) as ChainKey;
-      const token = key.slice(key.indexOf(":") + 1);
-      const legs = bought.get(key) ?? [];
-      const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
-      const meta = app.store.getToken(chain, token);
-      // Asked for when it is due, then valued as the portfolio values it.
-      await app.prices.priceUsd(chain, token).catch(() => null);
-      const price = app.prices.storedPrice(chain, token);
-      const valueUsd = meta && price ? toFloat(acquired, meta.decimals) * price.usd : null;
-      return {
-        chain: chain as ChainKey | undefined,
-        token,
-        symbol: meta?.symbol ?? null,
-        decimals: meta?.decimals ?? null,
-        acquired: acquired.toString(),
-        investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0),
-        valueUsd,
-        priceBasis: (price ? (price.old ? "last" : price.basis) : null) as PriceBasis | null | undefined,
-        weightBps: null as number | null,
-        targetWeightBps: targetOf(key),
-        inBasket: isListed(chain, token),
-      };
-    }),
-  );
+  const holdings = [...tokens].map((key) => {
+    const chain = key.slice(0, key.indexOf(":")) as ChainKey;
+    const token = key.slice(key.indexOf(":") + 1);
+    const legs = bought.get(key) ?? [];
+    const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
+    const meta = app.store.getToken(chain, token);
+    // As the portfolio values it: the market service keeps held tokens fresh, and a request here would keep the page waiting.
+    const price = app.prices.storedPrice(chain, token);
+    const valueUsd = meta && price ? toFloat(acquired, meta.decimals) * price.usd : null;
+    return {
+      chain: chain as ChainKey | undefined,
+      token,
+      symbol: meta?.symbol ?? null,
+      decimals: meta?.decimals ?? null,
+      acquired: acquired.toString(),
+      investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0),
+      valueUsd,
+      priceBasis: (price ? (price.old ? "last" : price.basis) : null) as PriceBasis | null | undefined,
+      weightBps: null as number | null,
+      targetWeightBps: targetOf(key),
+      inBasket: isListed(chain, token),
+    };
+  });
   if (cashUsd > 0 || targets?.has(keyOf(s.chain, CASH))) {
     holdings.push({
       chain: undefined,
@@ -152,7 +149,7 @@ async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: rea
   return { s, mode, buys: mine.length, feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0), holdings };
 }
 
-type Breakdown = Awaited<ReturnType<typeof breakdown>>;
+type Breakdown = ReturnType<typeof breakdown>;
 type Positions = ReturnType<typeof boughtSince>["positions"];
 
 /**
@@ -199,7 +196,7 @@ function strategyTotals(b: Breakdown, positions: Positions): Analytics["strategi
   };
 }
 
-export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", includePaper: boolean): Promise<Analytics> {
+export function analytics(app: App, range: "7d" | "30d" | "90d" | "all", includePaper: boolean): Analytics {
   const days = { "7d": 7, "30d": 30, "90d": 90, all: 36_500 }[range];
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const modeFilter = includePaper ? "" : "AND mode = 'live'";
@@ -213,9 +210,9 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
 
   const rows = grouped(boughtRows(app, since, modeFilter), (r) => r.strategy_id);
 
-  const breakdowns = await Promise.all(app.store.strategyRecords().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows.get(s.id) ?? [], since)));
+  const breakdowns = app.store.strategyRecords().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows.get(s.id) ?? [], since));
 
-  // Read after the prices above were asked for. What it cost, what it is worth and the profit come from the portfolio's model alone.
+  // What it cost, what it is worth and the profit come from the portfolio's model alone.
   const booked = new Map<PortfolioMode, ReturnType<typeof boughtSince>>();
   const bookedIn = (mode: PortfolioMode) => {
     const known = booked.get(mode) ?? boughtSince(app, mode, since);

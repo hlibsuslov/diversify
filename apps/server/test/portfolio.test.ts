@@ -363,6 +363,21 @@ it("a share's last price of the week is not an old one on Sunday", async () => {
   }
 });
 
+it("analytics rests on the stored prices: an old one is not asked for again while the panel waits", async () => {
+  configured();
+  buy({ out: WSOL, amount: "500000000", usd: 90 });
+  ageMarket(WSOL, 10 / 1_440);
+  const ask = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    const a = await get<Analytics>("/api/analytics?range=all");
+    expect(a.totals.currentValueUsd).toBeCloseTo(100);
+    expect(strategyOf(a, "s1").holdings).toMatchObject([{ symbol: "SOL", valueUsd: 100, priceBasis: "market" }]);
+    expect(ask).not.toHaveBeenCalled();
+  } finally {
+    ask.mockRestore();
+  }
+});
+
 it("analytics' days count what confirmed, what failed and every fee paid, real trades unless asked", async () => {
   configured();
   const day = (daysAgo: number) => at(daysAgo).slice(0, 10);
