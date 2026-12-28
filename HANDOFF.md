@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 09:54 — Black and cobalt dark palette (Codex, feat/ui-polish)
+
+- Replaced all 57 dark colors with neutral black surfaces, cobalt accents, red errors and orange on graphite. Adjusted dark button states and chart bars. Light theme unchanged.
+- Checked four mock pages in Chromium at 360 and 1440 px, no overflow or console errors. Biome and web typecheck passed. Ready for design review.
+
 ## 2026-12-28 09:46 — Settings command palette (Codex, feat/ui-polish)
 
 - Adapted Origin UI command styling to the shared cmdk module. Added current-page shortcuts before typing, keyboard toggle and compact responsive navigation. Kept guarded navigation and existing Dialog.
