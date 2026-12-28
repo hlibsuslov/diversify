@@ -10,7 +10,7 @@ import { QUOTE_ONLY_WALLET } from "../types.ts";
  *
  * `priceQuality: "verified"` asks CoW to simulate the answer; its `verified` says whether that worked. With "optimal" CoW skips the
  * simulation, so `verified` is always false and says nothing (openapi.yml, PriceQuality). Read 2026-12-28: true for WETH and BTCB, false
- * for each of 13 quotes of tokenized stocks, whose makers settle in a way the simulation can't repeat.
+ * for each of 18 quotes of tokenized stocks and 150 more the same morning (docs/research/2026-12-28-stock-routes.md).
  */
 export const COW_API_URL = "https://api.cow.fi";
 /** Network names in the API's paths, by EVM chain id. */

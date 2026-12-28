@@ -3,10 +3,12 @@
  * Where tokenized stocks can be bought, by venue (docs/research/2026-12-28-stock-routes.md):
  *
  *   node scripts/liquidity/measure.mjs quotes [--issuer=xstocks|ondo] [--sample=50] [--seed=20261228] [--usd=100] [--out=file.json]
+ *     [--venues=order,cowBnb] [--wallet=<a public Solana address>]
  *   node scripts/liquidity/measure.mjs fills  [--chain=ethereum|bsc] [--blocks=10000] [--out=file.json]
  *
  * `quotes` takes a seeded sample of an issuer's tokens that exist on Solana, Ethereum and BNB Chain, asks every venue what a buy with
- * USDC (BNB Chain: USDT) pays, and compares it with the issuer's own price of the share. `fills` reads CoW Protocol's Trade events from a
+ * USDC (BNB Chain: USDT) pays, and compares it with the issuer's own price of the share. With `--wallet` the venue `built` is asked too: the
+ * order Jupiter's market makers would sign for that wallet, which is less than what they price for nobody. `fills` reads CoW Protocol's Trade events from a
  * public node: which stock tokens were really settled there, and for how much. Read-only: no wallet, no key, nothing signed. Quotes name
  * nobody (0x…01 where an address is required). Everything is paced under the public limits; 50 tokens take about seven minutes.
  */
@@ -105,11 +107,24 @@ const USDC_ETHEREUM = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const USDT_BSC = "0x55d398326f99059fF775485246999027B3197955";
 const NOBODY = "0x0000000000000000000000000000000000000001";
 
-const jupiter = async (path, mint, usd) => {
-  const { body } = await ask(`https://api.jup.ag/swap/${path}?inputMint=${USDC_SOLANA}&outputMint=${mint}&amount=${Math.round(usd * 1e6)}`);
-  if (!Number(body.outAmount)) return { why: body.errorCode ?? body.errorMessage ?? body.error ?? "no answer" };
+const jupiter = async (path, mint, usd, more = "") => {
+  const { body } = await ask(`https://api.jup.ag/swap/${path}?inputMint=${USDC_SOLANA}&outputMint=${mint}&amount=${Math.round(usd * 1e6)}${more}`);
+  // Asked for a wallet, only an order with its transaction counts.
+  if (!Number(body.outAmount) || (more && !body.transaction)) return { why: body.errorMessage ?? body.error ?? body.errorCode ?? "no answer" };
   return { raw: Number(body.outAmount), via: body.router ?? "metis", ...(body.feeBps !== undefined ? { feeBps: body.feeBps } : {}) };
 };
+const WALLET = flag("wallet");
+/** Each venue as a function of a token and a size; `built` only with a wallet to build for. */
+const VENUES = {
+  metis: (t, usd) => jupiter("v1/quote", t.solana, usd),
+  order: (t, usd) => jupiter("v2/order", t.solana, usd),
+  ...(WALLET ? { built: (t, usd) => jupiter("v2/order", t.solana, usd, `&taker=${WALLET}&excludeRouters=metis,dflow,okx`) } : {}),
+  cowEth: (t, usd) => cow("mainnet", USDC_ETHEREUM, 6, t.ethereum, usd),
+  cowBnb: (t, usd) => cow("bnb", USDT_BSC, 18, t.bsc, usd),
+  kyberEth: (t, usd) => kyber("ethereum", USDC_ETHEREUM, 6, t.ethereum, usd),
+  kyberBnb: (t, usd) => kyber("bsc", USDT_BSC, 18, t.bsc, usd),
+};
+const venues = (flag("venues")?.split(",") ?? Object.keys(VENUES)).filter((v) => VENUES[v]);
 const cow = async (network, sell, decimals, token, usd) => {
   const amount = BigInt(Math.round(usd * 1e6)) * 10n ** BigInt(decimals - 6);
   const request = { sellToken: sell, buyToken: token, from: NOBODY, kind: "sell", sellAmountBeforeFee: amount.toString(), priceQuality: "verified" };
@@ -140,15 +155,7 @@ async function quotes() {
     const multiplier = issuer === "xstocks" ? (m.currentMultiplier ?? 1) : 1;
     for (const size of usd) {
       const { body: p } = await ask(`${XSTOCKS}/${t.priceOf}/price-data`);
-      const [metis, order, cowEth, cowBnb, kyberEth, kyberBnb] = await Promise.all([
-        jupiter("v1/quote", t.solana, size),
-        jupiter("v2/order", t.solana, size),
-        cow("mainnet", USDC_ETHEREUM, 6, t.ethereum, size),
-        cow("bnb", USDT_BSC, 18, t.bsc, size),
-        kyber("ethereum", USDC_ETHEREUM, 6, t.ethereum, size),
-        kyber("bsc", USDT_BSC, 18, t.bsc, size),
-      ]);
-      const answers = { metis, order, cowEth, cowBnb, kyberEth, kyberBnb };
+      const answers = Object.fromEntries(await Promise.all(venues.map(async (v) => [v, await VENUES[v](t, size)])));
       const row = { symbol: t.symbol, usd: size, ref: p.quote ?? null };
       for (const [venue, a] of Object.entries(answers)) {
         const shares = a.raw === undefined ? a.tokens : (a.raw / (issuer === "ondo" ? 1e9 : 1e8)) * multiplier;
@@ -169,7 +176,7 @@ function report(result) {
   if (!result.rows[0]?.usd || result.mode !== "quotes") return;
   for (const usd of new Set(result.rows.map((r) => r.usd))) {
     const rows = result.rows.filter((r) => r.usd === usd);
-    for (const venue of ["metis", "order", "cowEth", "cowBnb", "kyberEth", "kyberBnb"]) {
+    for (const venue of venues) {
       const costs = rows.flatMap((r) => (typeof r[venue].costPct === "number" ? [r[venue].costPct] : [])).sort((a, b) => a - b);
       const within = (pct) => costs.filter((c) => Math.abs(c) <= pct).length;
       const verified = rows.filter((r) => r[venue].verified === true).length;

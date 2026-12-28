@@ -6,6 +6,8 @@ the "extended" session). Nothing was signed. These numbers are a snapshot: quote
 minutes apart, and one EVM venue (OpenOcean's "Ondo" source) disappeared within 17 minutes. They set thresholds and defaults; the
 engine itself always measures again (`docs/ASSET_PLACEMENT.md`, "Liquidity profile").
 
+*Later: [2026-12-28](2026-12-28-stock-routes.md) asked market makers and solvers too; "usable size: none" for xStocks on Ethereum and BNB Chain below is true of pools and aggregators over pools.*
+
 Method: DexScreener token-pairs for pools and 24h volume; executable quotes at $10, $100, $1,000 and $10,000 from Jupiter (Metis
 and Ultra, which includes JupiterZ market makers) on Solana and from KyberSwap and OpenOcean on Ethereum and BNB Smart Chain.
 
