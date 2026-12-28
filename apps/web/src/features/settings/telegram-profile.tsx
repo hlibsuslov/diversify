@@ -1,15 +1,13 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLinkIcon, PencilIcon } from "lucide-react";
 import { toast } from "sonner";
 import { TelegramProfile, type TelegramStatus } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { useSetTelegramProfile, useTelegramProfile } from "@/hooks/use-telegram";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { handle } from "./notifications-model";
 import { AvatarButton } from "./telegram-avatar";
 
@@ -84,24 +82,53 @@ function ProfileForm({ bot, profile, onDone }: { bot: string | null; profile: Te
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <Field>
-        <FieldLabel htmlFor="tg-name">{t("settings.telegram.nameField")}</FieldLabel>
-        <Input id="tg-name" value={value.name} maxLength={64} required onChange={set("name")} />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="tg-about">{t("settings.telegram.aboutField")}</FieldLabel>
-        <Textarea id="tg-about" value={value.about} maxLength={120} rows={2} onChange={set("about")} />
-        <FieldDescription>{t("settings.telegram.aboutHint")}</FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="tg-description">{t("settings.telegram.descriptionField")}</FieldLabel>
-        <Textarea id="tg-description" value={value.description} maxLength={512} rows={3} onChange={set("description")} />
-        <FieldDescription>{t("settings.telegram.descriptionHint")}</FieldDescription>
-      </Field>
-      <Button type="submit" size="lg" disabled={unchanged || !parsed.success} loading={save.isPending}>
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      <ProfileField id="tg-name" label={t("settings.telegram.nameField")} length={value.name.length} max={64}>
+        <input id="tg-name" value={value.name} maxLength={64} required onChange={set("name")} className={BARE} />
+      </ProfileField>
+      <ProfileField id="tg-about" label={t("settings.telegram.aboutField")} length={value.about.length} max={120}>
+        <textarea
+          id="tg-about"
+          value={value.about}
+          maxLength={120}
+          rows={1}
+          placeholder={t("settings.telegram.aboutHint")}
+          onChange={set("about")}
+          className={cn(BARE, "field-sizing-content resize-none")}
+        />
+      </ProfileField>
+      <ProfileField id="tg-description" label={t("settings.telegram.descriptionField")} length={value.description.length} max={512}>
+        <textarea
+          id="tg-description"
+          value={value.description}
+          maxLength={512}
+          rows={1}
+          placeholder={t("settings.telegram.descriptionHint")}
+          onChange={set("description")}
+          className={cn(BARE, "max-h-32 field-sizing-content resize-none")}
+        />
+      </ProfileField>
+      <Button type="submit" size="lg" className="mt-1 self-end" disabled={unchanged || !parsed.success} loading={save.isPending}>
         {t("settings.telegram.saveProfile")}
       </Button>
     </form>
+  );
+}
+
+/** A field without a frame, as Telegram draws its own: a quiet ground, the name and the count above it. */
+const BARE =
+  "block w-full rounded-xl bg-muted/60 px-3 py-2 text-base outline-none transition-colors placeholder:text-muted-foreground focus:bg-muted md:text-sm";
+
+function ProfileField({ id, label, length, max, children }: { id: string; label: string; length: number; max: number; children: ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1 flex justify-between px-3 text-xs text-muted-foreground">
+        <label htmlFor={id}>{label}</label>
+        <span aria-hidden="true" className="tabular-nums">
+          {length}/{max}
+        </span>
+      </div>
+      {children}
+    </div>
   );
 }
