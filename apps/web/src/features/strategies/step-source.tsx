@@ -86,7 +86,7 @@ export function StepSource({
         </p>
       )}
       {ownAddress ? (
-        <Reveal key="new" className="flex flex-col gap-5">
+        <Reveal key="new" className="grid grid-cols-[repeat(auto-fit,minmax(min(17rem,100%),1fr))] items-end gap-3">
           <SettingRow
             id="s-network"
             label={t("strategies.source.network")}
@@ -94,27 +94,27 @@ export function StepSource({
             layout="stack"
           >
             <Select value={draft.newChain} onValueChange={(v) => onChange({ newChain: v as ChainKey })}>
-              <SelectTrigger id="s-network" size="xl" className="w-full sm:max-w-80" aria-describedby="s-network-help">
+              <SelectTrigger id="s-network" size="xl" className="w-full" aria-describedby="s-network-help">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
                   {chains.map((key) => (
                     <SelectItem key={key} value={key}>
-                      <ChainLabel chain={key} short />
+                      <ChainLabel chain={key} short size={20} />
                     </SelectItem>
                   ))}
                 </SelectGroup>
               </SelectContent>
             </Select>
           </SettingRow>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <p>
-              <span className="text-muted-foreground">{t("strategies.source.addressLabel")}: </span>
-              {t("strategies.source.assigned")}
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm sm:px-2">
+            <p className="flex flex-col gap-0.5">
+              <span className="font-medium">{t("strategies.source.addressLabel")}</span>
+              <span className="text-muted-foreground first-letter:uppercase">{t("strategies.source.assigned")}</span>
             </p>
             {wallets.length > 0 && (
-              <Button type="button" variant="link" size="sm" className="h-auto p-0 text-sm" onClick={() => onChange({ addressMode: "existing" })}>
+              <Button type="button" variant="link" className="px-0 text-link" onClick={() => onChange({ addressMode: "existing" })}>
                 {t("strategies.source.chooseAnother")}
               </Button>
             )}
@@ -205,7 +205,7 @@ export function StepSource({
           {total > 100 && <Notice tone="warning" title={t("strategies.source.overbooked", { pct: formatPct(total, { digits: 1 }) })} />}
         </Reveal>
       )}
-      <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} panel={panel} />
+      <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
     </Decision>
   );
 }

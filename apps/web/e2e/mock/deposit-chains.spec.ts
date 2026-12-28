@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { pickerOption } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -65,3 +66,66 @@ test("added to a saved strategy, saving turns its moves on without a second ques
   await expect(field(page).getByRole("checkbox", { name: "BNB Chain" })).toBeChecked();
   await expect(dialog.getByTestId("lane-transfers-switch").getByRole("radio", { name: t("strategies.send.move") })).toBeChecked();
 });
+
+for (const [network, width, stable, other] of [
+  ["Ethereum", 1440, "USDT", "USDC"],
+  ["BNB Chain", 360, "USDT", "USDC"],
+  ["Solana", 360, "USDC", "USDT"],
+] as const) {
+  test(`deposit tokens stay on ${network} and only change on apply`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/strategies");
+    await page
+      .getByRole("button", { name: t("home.brief.newStrategy") })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog", { name: t("strategies.dialog.newTitle") });
+    await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("Token selection");
+    await dialog.getByRole("button", { name: next(t("strategies.source.title")) }).click();
+    await dialog.getByRole("combobox", { name: t("strategies.source.network") }).click();
+    await page.getByRole("option", { name: network, exact: true }).click();
+    const open = dialog.getByRole("button", { name: t("strategies.trigger.addToken") });
+    const picker = page.getByRole("dialog", { name: t("strategies.trigger.pickerTitle") });
+    const picked = picker.getByRole("list", { name: t("pickers.dialog.picked") }).getByRole("listitem");
+    await open.click();
+    await expect(picker.getByText(network, { exact: true })).toBeVisible();
+    await expect(picker.getByRole("radiogroup", { name: t("pickers.dialog.colNetwork") })).toHaveCount(0);
+    await expect(picked).toHaveCount(2);
+    const first = picker.getByRole("option").first();
+    await expect(first).toBeVisible();
+    await expect.poll(() => picker.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await first.click();
+    await expect(picked).toHaveCount(3);
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("list", { name: t("strategies.trigger.chosenTokens") })).toHaveCount(0);
+    await open.click();
+    await expect(picked).toHaveCount(2);
+    await first.click();
+    await expect(picked).toHaveCount(3);
+    const search = picker.getByRole("combobox", { name: t("strategies.trigger.pickerSearch") });
+    await search.fill(stable);
+    await expect(first).toHaveAccessibleName(new RegExp(`^${stable} `));
+    await expect(pickerOption(picker, stable)).toHaveAttribute("aria-selected", "true");
+    await expect(search).toHaveAttribute("aria-activedescendant", /-option-0$/);
+    await search.press("Enter");
+    await expect(picked).toHaveCount(2);
+    await picker.getByRole("button", { name: t("strategies.trigger.apply") }).click();
+    await expect(dialog.getByRole("switch", { name: stable })).not.toBeChecked();
+    await expect(dialog.getByRole("switch", { name: other })).toBeChecked();
+    await expect(dialog.getByRole("list", { name: t("strategies.trigger.chosenTokens") }).getByRole("listitem")).toHaveCount(1);
+    const extra = field(page).getByRole("checkbox").first();
+    await extra.check();
+    if (network === "Solana") {
+      const address = field(page).getByRole("combobox", { name: t("strategies.source.alsoAddress", { chain: "Ethereum" }) });
+      await address.click();
+      await page.getByRole("option", { name: /Spare address/ }).click();
+      await expect(address).toContainText("Spare address");
+    }
+    await expect(dialog.getByText(t("strategies.errors.depositTriggers"))).toBeVisible();
+    await dialog.getByRole("button", { name: t("strategies.trigger.removeToken") }).click();
+    await expect(dialog.getByText(t("strategies.errors.depositTriggers"))).toHaveCount(0);
+    await expect(open).toHaveCount(0);
+    await extra.uncheck();
+    await expect(open).toBeVisible();
+  });
+}

@@ -1,11 +1,13 @@
-import { TriangleAlertIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { CHAIN_STABLES, CHAINS, normalizeAsset, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
-import { TokenPicker } from "@/components/common/token-picker";
+import { AssetPicker } from "@/components/common/asset-picker";
 import { AssetSymbol } from "@/components/common/token-amount";
 import { TokenIcon } from "@/components/common/token-icon";
 import { useT } from "@/lib/i18n";
@@ -16,7 +18,6 @@ interface Props {
   chain: ChainKey | undefined;
   draft: StrategyDraft;
   error?: string | undefined;
-  panel?: boolean;
   onChange: (patch: Partial<StrategyDraft>) => void;
 }
 
@@ -24,8 +25,10 @@ interface Props {
  * What pays for the strategy's buys: the chain's stablecoins by default, other tokens on request, or any token.
  * The chain's coin is a separate, discouraged option: on the strategy's wallet it pays the network fees.
  */
-export function TriggerAssetsField({ chain, draft, error, panel = false, onChange }: Props) {
+export function TriggerAssetsField({ chain, draft, error, onChange }: Props) {
   const t = useT();
+  const [open, setOpen] = useState(false);
+  const multipleChains = draft.depositChains.length > 0;
   const symbol = chain ? CHAINS[chain].nativeSymbol : t("strategies.trigger.nativeFallback");
   const stables = chain ? CHAIN_STABLES[chain] : [];
   const canonical = (addr: string) => (chain ? normalizeAsset(chain, addr) : addr);
@@ -37,8 +40,6 @@ export function TriggerAssetsField({ chain, draft, error, panel = false, onChang
     const next = stables.filter((s) => (s.address === address ? enabled : stableOn.includes(s.address)));
     onChange({ triggerTokens: [...next.map((s) => s.address), ...others] });
   };
-  const addToken = (addr: string) => !chosen.has(canonical(addr)) && onChange({ triggerTokens: [...draft.triggerTokens, addr] });
-
   const native = (
     <Field orientation="horizontal" className="items-start">
       <Checkbox
@@ -63,13 +64,8 @@ export function TriggerAssetsField({ chain, draft, error, panel = false, onChang
   );
 
   return (
-    <SettingRow
-      label={<span id="trigger-label">{t("strategies.trigger.label")}</span>}
-      error={error}
-      layout={panel ? "side" : "stack"}
-      className={panel ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:items-start" : undefined}
-    >
-      <div className="flex flex-col gap-3">
+    <SettingRow label={<span id="trigger-label">{t("strategies.trigger.label")}</span>} error={error} layout="stack">
+      <div className="flex min-w-0 flex-col gap-3 text-foreground">
         <SegmentedControl
           value={draft.triggerMode}
           onValueChange={(v) => onChange({ triggerMode: v as StrategyDraft["triggerMode"] })}
@@ -81,21 +77,21 @@ export function TriggerAssetsField({ chain, draft, error, panel = false, onChang
           <SegmentedControlItem value="any">{t("strategies.trigger.any", { symbol })}</SegmentedControlItem>
         </SegmentedControl>
         {draft.triggerMode === "specific" && (
-          <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {chain && stables.length > 0 && (
-              <fieldset className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(8.25rem,100%),1fr))] gap-2">
+              <fieldset className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(8.25rem,100%),1fr))] gap-2 w-full sm:max-w-80">
                 <legend className="sr-only">{t("strategies.trigger.stablecoins")}</legend>
                 {stables.map((s) => (
                   <label
                     htmlFor={`stable-${s.address}`}
                     key={s.address}
-                    className="flex min-h-12 cursor-pointer items-center gap-2 rounded-xl bg-muted/60 px-3 text-sm font-medium hover:bg-muted"
+                    className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-foreground/15 bg-foreground/4 px-2.5 text-sm font-semibold transition-colors hover:bg-foreground/8 has-[[aria-checked=true]]:bg-primary/12 has-[[aria-checked=true]]:hover:bg-primary/18"
                   >
                     <TokenIcon chain={chain} asset={s.address} symbol={s.symbol} size="md" />
-                    <span className="min-w-0 flex-1 wrap-anywhere">{s.symbol}</span>
+                    <span className="min-w-0 wrap-anywhere">{s.symbol}</span>
                     <Switch
                       id={`stable-${s.address}`}
-                      size="sm"
+                      className="ml-1"
                       aria-label={s.symbol}
                       checked={stableOn.includes(s.address)}
                       onCheckedChange={(on) => setStable(s.address, on)}
@@ -104,37 +100,52 @@ export function TriggerAssetsField({ chain, draft, error, panel = false, onChang
                 ))}
               </fieldset>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              {others.length > 0 && (
-                <ul className="contents" aria-label={t("strategies.trigger.chosenTokens")}>
-                  {others.map((addr) => (
-                    <li key={addr}>
-                      <Badge variant="secondary" className="h-9 gap-1.5 pr-1.5 pl-2.5 text-sm">
-                        {chain ? <AssetSymbol chain={chain} asset={addr} /> : addr}
-                        <button
-                          type="button"
-                          aria-label={t("strategies.trigger.removeToken")}
-                          className="rounded-sm p-1 outline-none hover:bg-foreground/10 focus-visible:bg-foreground/15"
-                          onClick={() => onChange({ triggerTokens: draft.triggerTokens.filter((a) => a !== addr) })}
-                        >
-                          <XIcon className="size-3.5" />
-                        </button>
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <TokenPicker
+            {!multipleChains && (
+              <Button
+                type="button"
+                size="xl"
+                variant="outline"
+                disabled={!chain}
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                className="min-h-12 rounded-xl max-sm:w-full"
+                onClick={() => setOpen(true)}
+              >
+                <PlusIcon aria-hidden="true" /> {t("strategies.trigger.addToken")}
+              </Button>
+            )}
+            {chain && open && (
+              <AssetPicker
+                key={chain}
                 chain={chain}
-                value={null}
-                placeholder={t("strategies.trigger.addToken")}
-                onChange={addToken}
-                className="w-auto max-w-full border-0 bg-transparent text-link shadow-none [&_span]:text-link"
+                open={open}
+                onOpenChange={setOpen}
+                title={t("strategies.trigger.pickerTitle")}
+                selection={{ mode: "deposits", addresses: draft.triggerTokens, onApply: (triggerTokens) => onChange({ triggerTokens }) }}
               />
-            </div>
+            )}
+            {others.length > 0 && (
+              <ul className="flex w-full flex-wrap gap-2" aria-label={t("strategies.trigger.chosenTokens")}>
+                {others.map((addr) => (
+                  <li key={addr}>
+                    <Badge variant="secondary" className="h-9 gap-1.5 pr-1.5 pl-2.5 text-sm">
+                      {chain ? <AssetSymbol chain={chain} asset={addr} /> : addr}
+                      <button
+                        type="button"
+                        aria-label={t("strategies.trigger.removeToken")}
+                        className="rounded-sm p-1 outline-none hover:bg-foreground/10 focus-visible:bg-foreground/15"
+                        onClick={() => onChange({ triggerTokens: draft.triggerTokens.filter((a) => a !== addr) })}
+                      >
+                        <XIcon className="size-3.5" />
+                      </button>
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
-        {native}
+        {(!multipleChains || draft.triggerNative) && native}
       </div>
     </SettingRow>
   );

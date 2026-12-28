@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 2026-12-29 00:51 — Strategy deposit setup (Codex, feat/deposit-networks-ui)
+
+- The Deposits step now offers full-width network choices, automatic or free-wallet assignment and compact stablecoin controls. A fixed-network mode of the shared picker edits the token set with contract addresses, copy and an explicit Apply action. Uses the existing rules of ADR 0031.
+- Checked English and Ukrainian at 360 and 1440 px in both themes, 47 targeted mock cases across runs and all 25 mobile cases, 1,837 web tests, web typecheck, lint and code rules. Contract snapshots unchanged.
+- Preview at http://127.0.0.1:5214/strategies. Ready for review on top of feat/funding-chains. No merge or live actions.
+
 ## 2026-12-29 00:05 — Deposit addresses on other networks (Claude, feat/funding-chains)
 
 - A strategy may take USDT and USDC on chains its basket doesn't buy on (`depositChains`, ADR 0031): USDT sent to BNB Smart Chain is moved to Solana or

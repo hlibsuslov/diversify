@@ -3,9 +3,11 @@ import { CheckIcon, ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
 import { CHAINS, NATIVE, TRUSTED_RANK_MAX, type ChainKey, type Token } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
 import type { LiquidityView, LookupState, useLiquidityLookup } from "@/hooks/use-liquidity";
+import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { issuerName } from "@/lib/stocks";
 import { cn } from "@/lib/utils";
+import { CopyButton } from "./copy-button";
 import { ChainLabel } from "./chain-icon";
 import { LiquidityBadge } from "./liquidity-badge";
 import { chipLabel, lookupChipModel } from "./liquidity-chip-model";
@@ -64,6 +66,7 @@ export function stepBadge(e: KeyboardEvent<HTMLElement>, onRow: (rowId: string) 
 
 /** What every row of one list shares. */
 interface ListProps {
+  deposits: boolean;
   chain: ChainKey;
   ranked: boolean;
   /** The list holds several networks, so each row names its own. */
@@ -113,11 +116,13 @@ export function Entries({ entries, ...list }: ListProps & { entries: readonly Pi
 }
 
 /** `named`: the heading above already says whose share it is, so the row says only what differs, the issuer. */
-function TokenRow({ token, named = false, ranked, network, rowProps, liquidity, details }: ListProps & { token: Token; named?: boolean }) {
+function TokenRow({ token, named = false, ranked, network, rowProps, liquidity, details, deposits }: ListProps & { token: Token; named?: boolean }) {
   const issuer = issuerName(tokenIssuer(token));
+  const state = rowProps({ key: token.address, address: token.address, symbol: token.symbol, chain: token.chain });
+  if (deposits) return <DepositRow token={token} issuer={issuer} state={state} ranked={ranked} />;
   return (
     <Row
-      {...rowProps({ key: token.address, address: token.address, symbol: token.symbol, chain: token.chain })}
+      {...state}
       chain={token.chain}
       network={network}
       symbol={token.symbol}
@@ -129,6 +134,55 @@ function TokenRow({ token, named = false, ranked, network, rowProps, liquidity, 
       details={details}
       icon={<TokenIcon chain={token.chain} asset={token.address} symbol={token.symbol} size="lg" />}
     />
+  );
+}
+
+/** On the deposit network the contract identifies what can be spent. Its address can be copied without picking the token. */
+function DepositRow({ token, issuer, state, ranked }: { token: Token; issuer: string | null; state: RowState; ranked: boolean }) {
+  const t = useT();
+  const { id, active, picked, onPick } = state;
+  return (
+    <div
+      role="presentation"
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)_auto] items-center border-b border-border/60 px-4 sm:px-6",
+        picked ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-foreground/5",
+        active && "bg-foreground/8",
+      )}
+    >
+      <div
+        id={id}
+        role="option"
+        aria-selected={picked}
+        onClick={onPick}
+        className="col-span-full row-start-1 -mx-4 grid min-h-16 cursor-pointer grid-cols-[1.25rem_2rem_minmax(0,1fr)] items-center gap-2.5 px-4 py-2 pr-36 select-none sm:-mx-6 sm:pl-6 sm:pr-40"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "grid size-5 place-items-center rounded-md border border-muted-foreground/70",
+            picked && "border-primary bg-primary text-primary-foreground",
+          )}
+        >
+          {picked && <CheckIcon className="size-4" />}
+        </span>
+        <TokenIcon chain={token.chain} asset={token.address} symbol={token.symbol} size="lg" />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="max-w-full truncate font-semibold">{token.symbol}</span>
+            <RiskMarks token={token} ranked={ranked} />
+          </span>
+          <Subtitle issuer={issuer} name={token.name} chain={null} />
+          <span className="sr-only">{token.address}</span>
+        </span>
+      </div>
+      <span className="relative col-start-2 row-start-1 flex items-center gap-1 text-muted-foreground">
+        <span className="font-mono text-xs" title={token.address}>
+          {shortMiddle(token.address, 6, 4)}
+        </span>
+        <CopyButton value={token.address} label={`${t("explorer.copyToken")} · ${token.symbol}`} tabIndex={active ? 0 : -1} className="size-8" />
+      </span>
+    </div>
   );
 }
 

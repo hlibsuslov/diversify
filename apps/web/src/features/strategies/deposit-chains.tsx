@@ -1,11 +1,12 @@
 import { useId } from "react";
 import { basketChains, type Basket, type ChainKey, CHAINS, RELAY_CHAINS, type Strategy, type Wallet } from "@diversify/shared";
+import { CheckIcon, PlusIcon } from "lucide-react";
 import { ChainLabel } from "@/components/common/chain-icon";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { draftBasket, MoveText } from "./send-amounts";
 import type { StrategyDraft } from "./strategy-draft";
 
@@ -58,53 +59,75 @@ export function DepositChainsField({ draft, chain, chains, wallets, baskets, str
       depositWalletIds: pick(on, null),
     });
   return (
-    <fieldset className="flex min-w-0 flex-col gap-3 border-t border-border/70 pt-4" aria-describedby={`${id}-help`} data-testid="deposit-chains">
-      <legend className="float-left mb-1 w-full text-sm font-medium">{t("strategies.source.alsoTitle")}</legend>
-      {options.map((c) => {
-        const checked = draft.depositChains.includes(c);
-        const lane = strategy?.lanes.find((l) => l.chain === c);
-        const free = wallets.filter((w) => w.chain === c && w.use?.state === "free");
-        return (
-          <div key={c} className="flex min-w-0 flex-col gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-              <label htmlFor={`${id}-${c}`} className="flex min-h-9 min-w-40 cursor-pointer items-center gap-2.5 text-sm">
-                <Checkbox id={`${id}-${c}`} checked={checked} onCheckedChange={(v) => toggle(c, v === true)} />
-                <ChainLabel chain={c} short />
-              </label>
-              {checked && lane && (
-                <span data-private className="font-mono text-xs text-muted-foreground" title={lane.address}>
-                  {shortMiddle(lane.address, 6, 4)}
+    <fieldset className="flex min-w-0 flex-col gap-2.5 border-t border-border/70 pt-4" aria-describedby={`${id}-help`} data-testid="deposit-chains">
+      <legend className="float-left w-full text-sm font-medium">{t("strategies.source.alsoTitle")}</legend>
+      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(14rem,100%),1fr))] items-start gap-2.5">
+        {options.map((c) => {
+          const checked = draft.depositChains.includes(c);
+          const lane = strategy?.lanes.find((l) => l.chain === c);
+          const free = wallets.filter((w) => w.chain === c && w.use?.state === "free");
+          const Mark = checked ? CheckIcon : PlusIcon;
+          return (
+            <div key={c} className={cn("min-w-0 rounded-xl border border-foreground/15 bg-foreground/4", checked && "bg-primary/10")}>
+              <label
+                htmlFor={`${id}-toggle-${c}`}
+                className="relative flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-colors outline-none hover:bg-foreground/5 has-focus-visible:ring-2 has-focus-visible:ring-ring"
+              >
+                <input
+                  id={`${id}-toggle-${c}`}
+                  type="checkbox"
+                  className="absolute inset-0 size-full cursor-pointer opacity-0"
+                  checked={checked}
+                  onChange={(event) => toggle(c, event.target.checked)}
+                  aria-describedby={checked ? `${id}-${c}` : undefined}
+                />
+                <ChainLabel chain={c} short size={24} className="gap-3" />
+                <span className={cn("grid size-7 place-items-center rounded-full bg-foreground/10", checked && "bg-primary text-primary-foreground")}>
+                  <Mark className="size-4" aria-hidden="true" />
                 </span>
-              )}
-              {checked && !lane && free.length > 0 && (
-                <Select
-                  value={draft.depositWalletIds.find((w) => free.some((f) => f.id === w)) ?? ASSIGNED}
-                  onValueChange={(v) => onChange({ depositWalletIds: pick(c, v === ASSIGNED ? null : v) })}
-                >
-                  <SelectTrigger className="w-full min-w-0 sm:w-64" aria-label={t("strategies.source.alsoAddress", { chain: chainShortName(c) })}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value={ASSIGNED}>{t("strategies.source.alsoAssigned")}</SelectItem>
-                      {free.map((w) => (
-                        <SelectItem key={w.id} value={w.id}>
-                          {w.label} · {shortMiddle(w.address, 6, 4)}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+              </label>
+              {checked && (
+                <div id={`${id}-${c}`} className="flex min-w-0 flex-col gap-2 px-3 pb-3 text-sm">
+                  {lane ? (
+                    <span data-private className="px-1 font-mono" title={lane.address}>
+                      {shortMiddle(lane.address, 8, 6)}
+                    </span>
+                  ) : free.length ? (
+                    <Select
+                      value={draft.depositWalletIds.find((w) => free.some((f) => f.id === w)) ?? ASSIGNED}
+                      onValueChange={(v) => onChange({ depositWalletIds: pick(c, v === ASSIGNED ? null : v) })}
+                    >
+                      <SelectTrigger className="w-full min-w-0" aria-label={t("strategies.source.alsoAddress", { chain: chainShortName(c) })}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value={ASSIGNED}>{t("strategies.source.alsoAssigned")}</SelectItem>
+                          {free.map((w) => (
+                            <SelectItem key={w.id} value={w.id}>
+                              <span className="truncate">{w.label}</span>
+                              <span data-private className="shrink-0 font-mono text-xs">
+                                {shortMiddle(w.address, 6, 4)}
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <span className="px-1 text-muted-foreground">{t("strategies.source.onSave")}</span>
+                  )}
+                  {basket && !basketChains(basket).includes(c) && (
+                    <p className="px-1 text-muted-foreground tabular-nums">
+                      <MoveText basket={basket} landed={c} />
+                    </p>
+                  )}
+                </div>
               )}
             </div>
-            {checked && basket && !basketChains(basket).includes(c) && (
-              <p className="ps-6.5 text-sm text-muted-foreground tabular-nums">
-                <MoveText basket={basket} landed={c} />
-              </p>
-            )}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       <p id={`${id}-help`} className="text-sm text-muted-foreground">
         {t("strategies.source.alsoHelp", { chain: buys.map(chainShortName).join(", ") })}
         {coins && ` ${t("strategies.source.alsoGas", { coins })}`}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
   ArrowDownUpIcon,
+  ChevronDownIcon,
   CircleDollarSignIcon,
   DownloadIcon,
   FlameIcon,
@@ -42,6 +43,7 @@ import { LivelyMascot } from "./lively-mascot";
 import { play } from "./mascot-stage";
 import { PickerPlaces } from "./picker-places";
 import { Entries, PickerHead, stepBadge, type RowState } from "./picker-rows";
+import { AssetSymbol } from "./token-amount";
 import { TokenIcon } from "./token-icon";
 import {
   assetKey,
@@ -65,8 +67,9 @@ import {
   type PickerTokenRef,
 } from "./token-picker-model";
 
-/** One token, picked and done; or several, collected and added in one go (a basket). */
+/** Pick one token, edit the accepted deposits on one chain, or collect additions to a basket. */
 export type AssetPickerSelection =
+  | { mode: "deposits"; addresses: readonly string[]; onApply: (addresses: string[]) => void }
   | { mode: "single"; value: string | null; onPick: (asset: string) => void; onPickRef?: (token: PickerTokenRef) => void }
   | {
       mode: "multi";
@@ -124,28 +127,41 @@ function sectionsFor(assetClass: Token["assetClass"] | undefined): readonly Pick
 export function AssetPicker(props: AssetPickerProps) {
   const t = useT();
   const searchRef = useRef<HTMLInputElement>(null);
-  const multi = props.selection.mode === "multi";
+  const deposits = props.selection.mode === "deposits";
+  const multi = props.selection.mode !== "single";
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         className={cn(
           "flex h-[min(48rem,90dvh)] flex-col gap-0 p-0 sm:max-w-4xl",
+          deposits && "h-[min(44rem,90dvh)] overflow-hidden rounded-2xl sm:max-w-2xl",
           // A phone gets a sheet from the bottom, as wide as the screen.
           "max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:h-[92dvh] max-sm:max-w-full max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none",
         )}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
-          searchRef.current?.focus();
+          if (deposits && !window.matchMedia("(pointer: fine)").matches) (e.currentTarget as HTMLElement)?.focus();
+          else searchRef.current?.focus();
         }}
       >
-        <DialogHeader className="flex-row items-center gap-2 px-5 pt-5 pb-1 pr-14 sm:px-6 sm:pr-14">
-          <LivelyMascot leads="window" mood="look" className="-my-2.5 -ml-2 size-12" />
-          <DialogTitle className="text-xl font-semibold">{props.title}</DialogTitle>
-          {(CHAINS[props.chain].testnet || (props.selection.mode === "single" && !props.selection.onPickRef)) && (
-            <ChainLabel chain={props.chain} size={14} className="text-xs text-muted-foreground" />
-          )}
-          <DialogDescription className="sr-only">{multi ? t("pickers.dialog.description") : t("pickers.dialog.descriptionOne")}</DialogDescription>
-        </DialogHeader>
+        {deposits ? (
+          <DialogHeader className="gap-1.5 px-4 pt-5 sm:px-6">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pr-9">
+              <DialogTitle className="text-xl font-semibold">{props.title}</DialogTitle>
+              <ChainLabel chain={props.chain} short size={18} className="gap-1.5 rounded-full bg-foreground/7 px-2.5 py-1 text-sm font-medium" />
+            </div>
+            <DialogDescription>{t("strategies.trigger.pickerHelp")}</DialogDescription>
+          </DialogHeader>
+        ) : (
+          <DialogHeader className="flex-row items-center gap-2 px-5 pt-5 pb-1 pr-14 sm:px-6 sm:pr-14">
+            <LivelyMascot leads="window" mood="look" className="-my-2.5 -ml-2 size-12" />
+            <DialogTitle className="text-xl font-semibold">{props.title}</DialogTitle>
+            {(CHAINS[props.chain].testnet || (props.selection.mode === "single" && !props.selection.onPickRef)) && (
+              <ChainLabel chain={props.chain} size={14} className="text-xs text-muted-foreground" />
+            )}
+            <DialogDescription className="sr-only">{multi ? t("pickers.dialog.description") : t("pickers.dialog.descriptionOne")}</DialogDescription>
+          </DialogHeader>
+        )}
         {props.open && <Picker {...props} searchRef={searchRef} />}
       </DialogContent>
     </Dialog>
@@ -166,18 +182,48 @@ function remember(tokens: readonly PickerTokenRef[]) {
   }
 }
 
-function Picker({
-  chain: initialChain,
-  selection,
-  assetClass,
-  coin,
-  onOpenChange,
-  searchRef,
-}: AssetPickerProps & { searchRef: RefObject<HTMLInputElement | null> }) {
-  const t = useT();
-  const id = useId();
-  const multi = selection.mode === "multi";
-  const acrossNetworks = !CHAINS[initialChain].testnet && (multi || Boolean(selection.onPickRef));
+/** Deposit tokens are edited as a set, while a basket only accepts additions up to its remaining capacity. */
+function usePickerSelection(selection: AssetPickerSelection, chain: ChainKey, takenKeys: Set<string>, onOpenChange: (open: boolean) => void) {
+  const deposits = selection.mode === "deposits";
+  const room = selection.mode === "multi" ? selection.room : Number.POSITIVE_INFINITY;
+  const [selected, setSelected] = useState<(PickerTokenRef & { symbol: string })[]>(() =>
+    deposits ? selection.addresses.map((address) => ({ chain, address, symbol: "" })) : [],
+  );
+  const selectedKeys = new Set(selected.map(tokenRefKey));
+  const full = selected.length >= room;
+  function choose(token: PickerTokenRef, symbol: string) {
+    if (selection.mode === "single") {
+      if (token.address !== NATIVE) remember([token]);
+      if (selection.onPickRef) selection.onPickRef(token);
+      else selection.onPick(token.address);
+      onOpenChange(false);
+      return;
+    }
+    if (!deposits && !selectedKeys.has(tokenRefKey(token)) && !full) play("nod");
+    setSelected((current) => toggleSelection(current, { ...token, symbol }, { taken: takenKeys, room }));
+  }
+
+  function add() {
+    if (selection.mode === "deposits") {
+      const previous = new Set(selection.addresses.map((a) => assetKey(chain, a)));
+      remember(selected.filter(({ address }) => !previous.has(assetKey(chain, address))));
+      selection.onApply(selected.map(({ address }) => address));
+      onOpenChange(false);
+      return;
+    }
+    if (selection.mode !== "multi" || selected.length === 0) return;
+    remember(selected);
+    selection.onAdd(selected.map(({ chain, address }) => ({ chain, address })));
+    onOpenChange(false);
+  }
+
+  return { selected, setSelected, selectedKeys, full, choose, add };
+}
+
+function usePickerFilters(initialChain: ChainKey, selection: AssetPickerSelection, assetClass: Token["assetClass"] | undefined) {
+  const deposits = selection.mode === "deposits";
+  const multi = selection.mode !== "single";
+  const acrossNetworks = !CHAINS[initialChain].testnet && (selection.mode === "multi" || (selection.mode === "single" && Boolean(selection.onPickRef)));
   const [network, setNetwork] = useState<ChainKey | "all">(initialChain);
   const chain = network === "all" ? initialChain : network;
   const all = network === "all";
@@ -187,19 +233,49 @@ function Picker({
   const [section, setSection] = useState<PickerSection>("all");
   const [sort, setSort] = useState<PickerSort>(ranked && assetClass !== "stock" ? "rank" : "liquidity");
   const [trusted, setTrusted] = useState(trustedPreference);
-  const [selected, setSelected] = useState<(PickerTokenRef & { symbol: string })[]>([]);
-  const [active, setActive] = useState(0);
-  /** The person searched, moved or picked: only then is the row they are on worth asking about. */
-  const [touched, setTouched] = useState(false);
-  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+
+  function changeTrusted(next: boolean) {
+    trustedPreference = next;
+    setTrusted(next);
+  }
+
+  const showTrust = ranked && sectionUsesTrust(section) && section !== "popular";
+  const sortNow = effectiveSort(sort, section, ranked);
+
+  return {
+    deposits,
+    multi,
+    acrossNetworks,
+    network,
+    setNetwork,
+    chain,
+    all,
+    ranked,
+    sections,
+    search,
+    setSearch,
+    section,
+    setSection,
+    sort,
+    sortNow,
+    setSort,
+    trusted,
+    showTrust,
+    changeTrusted,
+    assetClass,
+  };
+}
+
+function usePickerCatalog(filters: ReturnType<typeof usePickerFilters>, selection: AssetPickerSelection, coin: AssetPickerProps["coin"]) {
+  const { deposits, chain, all, ranked, assetClass, search, section, sort, trusted } = filters;
   const recent = useMemo(
     () => (section === "recent" ? (all ? MAINNET_KEYS : [chain]).flatMap((key) => safeRecent(key).map((address) => ({ chain: key, address }))) : []),
     [all, chain, section],
   );
   const q = useDebounced(search.trim(), 250);
 
-  const taken = selection.mode === "multi" ? selection.taken : [];
-  const heldKeys = useMemo(() => taken.map(tokenRefKey), [taken]);
+  const taken = selection.mode === "multi" ? selection.taken : undefined;
+  const heldKeys = useMemo(() => taken?.map(tokenRefKey) ?? [], [taken]);
   const baseQuery = sectionQuery(section, { chain, q, sort, trusted, ranked, limit: PAGE_SIZE, held: heldKeys });
   // Every network: the server keeps testnets out, so a page and its count hold only what is shown.
   const query = baseQuery ? { ...baseQuery, ...(all && { chain: undefined, mainnet: true }), ...(assetClass && { assetClass }) } : null;
@@ -223,7 +299,6 @@ function Picker({
   }, [all, assetClass, section, coin, chain, q]);
   const nativeToken = useToken(chain, native && native.address !== NATIVE ? native.address : undefined);
   const takenKeys = useMemo(() => new Set(heldKeys), [heldKeys]);
-  const room = selection.mode === "multi" ? selection.room : 1;
 
   const built = useMemo(() => {
     if (section === "recent")
@@ -252,18 +327,62 @@ function Picker({
   );
   const options = useMemo(() => [...optionsOf(entries, true), ...optionsOf(hiddenEntries, true)], [entries, hiddenEntries]);
   // The last measurement of each listed catalog token (the server refuses a request naming one it doesn't have); looking queues nothing.
-  const liquidity = useLiquidityLookup([
-    ...(section === "recent" ? recentTokens : mainItems),
-    ...hiddenItems,
-    // The coin's wrapped token, when the catalog page didn't carry it.
-    ...(native && nativeToken.data ? [nativeToken.data] : []),
-  ]);
+  const liquidity = useLiquidityLookup(
+    deposits
+      ? []
+      : [
+          ...(section === "recent" ? recentTokens : mainItems),
+          ...hiddenItems,
+          // The coin's wrapped token, when the catalog page didn't carry it.
+          ...(native && nativeToken.data ? [nativeToken.data] : []),
+        ],
+  );
+  const loading = query !== null && main.isFetching && mainItems.length === 0;
+  const failed = main.isError && mainItems.length === 0;
+  const loadingHidden = hidden.isFetching && hiddenItems.length === 0;
+  const empty = !loading && !main.isError && options.length === 0 && hiddenCount === 0;
+  return { q, main, hidden, hiddenCount, takenKeys, groups, hiddenEntries, options, liquidity, loading, failed, loadingHidden, empty };
+}
+
+function depositSearchPending(filters: ReturnType<typeof usePickerFilters>, q: string, placeholder: boolean) {
+  return filters.deposits && (filters.search.trim() !== q || (filters.section !== "recent" && placeholder));
+}
+
+function emptyMessage(section: PickerSection) {
+  if (section === "favorites") return "pickers.dialog.noFavorites";
+  if (section === "recent") return "pickers.dialog.noRecent";
+  return "pickers.noTokensMatch";
+}
+
+function Picker({
+  chain: initialChain,
+  selection,
+  assetClass,
+  coin,
+  onOpenChange,
+  searchRef,
+}: AssetPickerProps & { searchRef: RefObject<HTMLInputElement | null> }) {
+  const t = useT();
+  const id = useId();
+  const filters = usePickerFilters(initialChain, selection, assetClass);
+  const { deposits, multi, acrossNetworks, network, chain, all, ranked, section, sort, trusted } = filters;
+  const [active, setActive] = useState(0);
+  /** The person searched, moved or picked: only then is the row they are on worth asking about. */
+  const [touched, setTouched] = useState(false);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const { q, main, hidden, hiddenCount, takenKeys, groups, hiddenEntries, options, liquidity, loading, failed, loadingHidden, empty } = usePickerCatalog(
+    filters,
+    selection,
+    coin,
+  );
   const details = useLiquidityDetails(liquidity, searchRef);
   const optionId = (i: number) => `${id}-option-${i}`;
   const refOf = (o: PickerOption): PickerTokenRef => ({ chain: o.chain ?? chain, address: o.address });
   const indexOf = new Map(options.map((o, i) => [tokenRefKey(refOf(o)), i]));
   const activeIndex = Math.min(active, options.length - 1);
-  const current = options[activeIndex];
+  // Do not accept Enter on a previous result while the deposit search catches up with the text.
+  const searching = depositSearchPending(filters, q, main.isPlaceholderData);
+  const current = searching ? undefined : options[activeIndex];
   const activeId = current ? optionId(activeIndex) : undefined;
 
   // A new search, section or sort starts from the top of its results.
@@ -276,35 +395,15 @@ function Picker({
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
 
-  const selectedKeys = new Set(selected.map(tokenRefKey));
-  const full = selected.length >= room;
+  const { selected, setSelected, selectedKeys, full, choose, add } = usePickerSelection(selection, chain, takenKeys, onOpenChange);
   const importToken = useImportToken();
   const canImport =
-    !all && looksLikeAddress(q) && !options.some((o) => assetKey(chain, o.address) === assetKey(chain, q)) && !main.isFetching && section !== "recent";
-
-  function choose(token: PickerTokenRef, symbol: string) {
-    if (selection.mode === "single") {
-      if (token.address !== NATIVE) remember([token]);
-      if (selection.onPickRef) selection.onPickRef(token);
-      else selection.onPick(token.address);
-      onOpenChange(false);
-      return;
-    }
-    if (!selectedKeys.has(tokenRefKey(token)) && !full) play("nod");
-    setSelected((current) => toggleSelection(current, { ...token, symbol }, { taken: takenKeys, room }));
-  }
-
-  function add() {
-    if (selection.mode !== "multi" || selected.length === 0) return;
-    remember(selected);
-    selection.onAdd(selected.map(({ chain, address }) => ({ chain, address })));
-    onOpenChange(false);
-  }
-
-  function changeTrusted(next: boolean) {
-    trustedPreference = next;
-    setTrusted(next);
-  }
+    !searching &&
+    !all &&
+    looksLikeAddress(q) &&
+    !options.some((o) => assetKey(chain, o.address) === assetKey(chain, q)) &&
+    !main.isFetching &&
+    section !== "recent";
 
   async function importAndPick() {
     try {
@@ -329,9 +428,9 @@ function Picker({
     else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && multi) {
       e.preventDefault();
       add();
-    } else if (e.key === "Enter" && current) {
+    } else if (e.key === "Enter") {
       e.preventDefault();
-      if (!takenKeys.has(tokenRefKey(refOf(current)))) choose(refOf(current), current.symbol);
+      if (current && !takenKeys.has(tokenRefKey(refOf(current)))) choose(refOf(current), current.symbol);
     }
   }
 
@@ -357,104 +456,285 @@ function Picker({
     };
   };
 
-  const rows = { chain, ranked, network: all, rowProps, liquidity, details: details.opener };
-
-  const loading = query !== null && main.isFetching && mainItems.length === 0;
-  const empty = !loading && !main.isError && options.length === 0 && hiddenCount === 0;
-  const emptyText =
-    section === "favorites" ? t("pickers.dialog.noFavorites") : section === "recent" ? t("pickers.dialog.noRecent") : t("pickers.noTokensMatch");
-  const showTrust = ranked && sectionUsesTrust(section) && section !== "popular";
-  const sortNow = effectiveSort(sort, section, ranked);
+  const rows = { chain, ranked, deposits, network: all, rowProps, liquidity, details: details.opener };
 
   return (
     <>
-      <div className="flex shrink-0 flex-col gap-3 border-b px-4 pt-3 sm:px-6">
-        <div className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="text"
-              role="combobox"
-              aria-expanded="true"
-              aria-controls={`${id}-list`}
-              aria-autocomplete="list"
-              aria-activedescendant={activeId}
-              aria-label={t("pickers.dialog.search")}
-              aria-describedby={`${id}-keys`}
-              placeholder={t("pickers.dialog.search")}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={onKeyDown}
-              autoComplete="off"
-              spellCheck={false}
-              // A quiet focus: the field has the focus from the start, so a glow would only add noise.
-              className="h-10 w-full rounded-lg border border-input bg-muted/40 pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:bg-transparent dark:bg-field dark:focus-visible:bg-field"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label={t("pickers.dialog.clearSearch")}
-                onClick={() => {
-                  setSearch("");
-                  searchRef.current?.focus();
-                }}
-                className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                <XIcon className="size-3.5" />
-              </button>
-            )}
+      <PickerToolbar id={id} searchRef={searchRef} activeId={activeId} onKeyDown={onKeyDown} filters={filters} />
+      <div ref={setListEl} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {!deposits && <PickerHead multi={multi} />}
+        {(loading || searching) && (
+          <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground" role="status">
+            <Spinner /> {t("common.searching")}
           </div>
+        )}
+        {failed && <p className="px-4 py-3 text-sm text-danger">{t("pickers.tokensLoadError")}</p>}
+        {!searching && empty && !canImport && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t(emptyMessage(section))}</p>}
+        <div
+          id={`${id}-list`}
+          role="listbox"
+          aria-multiselectable={multi}
+          aria-label={t("pickers.dialog.list")}
+          onKeyDown={(e) => stepBadge(e, (id) => setActive(options.findIndex((_, i) => optionId(i) === id)))}
+          aria-busy={searching}
+          className="flex flex-col pb-1 aria-busy:hidden"
+        >
+          {groups.map((g) =>
+            g.kind ? (
+              <div key={g.kind} role="group" aria-labelledby={`${id}-kind-${g.kind}`} className="flex flex-col border-t first:border-t-0">
+                <div id={`${id}-kind-${g.kind}`} className="px-4 pt-3 pb-1.5 text-sm font-medium text-muted-foreground sm:px-6">
+                  {t(`pickers.dialog.kinds.${g.kind}`)}
+                </div>
+                <Entries entries={g.entries} {...rows} />
+              </div>
+            ) : (
+              <Entries key={g.kind ?? "list"} entries={g.entries} {...rows} />
+            ),
+          )}
+          <LoadMore root={listEl} list={main} />
+          {hiddenCount > 0 && !main.hasNextPage && (
+            <div role="group" aria-labelledby={`${id}-hidden`} className="mt-1 flex flex-col border-t pt-1">
+              <div id={`${id}-hidden`} className="flex items-center gap-1.5 px-4 pt-2 pb-1 text-xs text-warning" title={t("pickers.dialog.hiddenNote")}>
+                <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
+                <span className="font-medium">
+                  {all ? t("pickers.dialog.outsideTop", { n: TRUSTED_RANK_MAX }) : t.plural("pickers.dialog.hidden", hiddenCount, { n: TRUSTED_RANK_MAX })}
+                </span>
+              </div>
+              <Entries entries={hiddenEntries} {...rows} />
+              {loadingHidden && (
+                <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground" role="status">
+                  <Spinner /> {t("common.searching")}
+                </div>
+              )}
+              <LoadMore root={listEl} list={hidden} />
+            </div>
+          )}
+        </div>
+        {canImport && (
+          <div className="flex flex-col gap-1.5 border-t px-4 py-3">
+            <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => void importAndPick()} disabled={importToken.isPending}>
+              {importToken.isPending ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
+              {t("pickers.import")} <span className="font-mono text-xs">{shortMiddle(q, 6, 4)}</span>
+            </Button>
+            {ranked && <p className="text-xs text-warning">{t("pickers.notTopImportWarning", { n: TRUSTED_RANK_MAX })}</p>}
+            {importToken.isError && <p className="text-xs text-danger">{importToken.error.message}</p>}
+          </div>
+        )}
+      </div>
+
+      {details.element}
+      {!deposits && (touched || q !== "") && current && current.address !== NATIVE && ranked && (
+        <PickerPlaces
+          token={refOf(current)}
+          symbol={current.symbol}
+          {...(acrossNetworks && {
+            onPick: (o: PlacementOption) => choose({ chain: o.chain, address: o.address }, o.symbol),
+            picked: (o: PlacementOption) => takenKeys.has(tokenRefKey(o)) || selectedKeys.has(tokenRefKey(o)),
+          })}
+        />
+      )}
+
+      {deposits && (
+        <>
+          <ul aria-label={t("pickers.dialog.picked")} className="flex shrink-0 gap-2 overflow-x-auto border-t px-4 py-2 empty:hidden sm:px-6">
+            {selected.map(({ address }) => (
+              <li key={address} className="shrink-0">
+                <button
+                  type="button"
+                  title={address}
+                  className="flex min-h-9 cursor-pointer items-center gap-2 rounded-full bg-foreground/7 px-3 text-sm font-medium hover:bg-foreground/12 focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => setSelected((tokens) => tokens.filter((t) => t.address !== address))}
+                >
+                  <span className="sr-only">{t("strategies.trigger.removeToken")} </span>
+                  <AssetSymbol chain={chain} asset={address} iconSize="sm" />
+                  <XIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter className="mx-0 mb-0 flex-row items-center justify-between bg-popover px-4 py-3 sm:px-6">
+            <span aria-live="polite" className="mr-auto shrink-0 text-sm text-muted-foreground tabular-nums">
+              {t.plural("pickers.dialog.selected", selected.length)}
+            </span>
+            <div className="flex gap-2">
+              <Button type="button" variant="ghost" className="max-sm:hidden" onClick={() => onOpenChange(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="button" onClick={add}>
+                {t("strategies.trigger.apply")}
+              </Button>
+            </div>
+          </DialogFooter>
+        </>
+      )}
+      {selection.mode === "multi" && (
+        <>
+          <PickedTokens tokens={selected} networks={acrossNetworks} onRemove={(key) => setSelected((s) => s.filter((a) => tokenRefKey(a) !== key))} />
+          <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-end gap-2 rounded-b-xl bg-popover px-4 py-2.5 max-sm:rounded-none sm:px-6">
+            <p className="mr-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
+              {selection.room === 0
+                ? t("pickers.dialog.full", { max: selection.max })
+                : selected.length > 0
+                  ? `${t.plural("pickers.dialog.selected", selected.length)} · ${t.plural("pickers.dialog.room", selection.room - selected.length)}`
+                  : t.plural("pickers.dialog.room", selection.room)}
+            </p>
+            {selected.length > 0 && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSelected([])}>
+                {t("pickers.dialog.clear")}
+              </Button>
+            )}
+            <Button type="button" size="sm" onClick={add} disabled={selected.length === 0}>
+              {selected.length > 0 ? t.plural("pickers.dialog.add", selected.length) : t("pickers.dialog.addNone")}
+            </Button>
+          </DialogFooter>
+        </>
+      )}
+    </>
+  );
+}
+
+function PickerToolbar({
+  id,
+  activeId,
+  searchRef,
+  onKeyDown,
+  filters,
+}: {
+  id: string;
+  activeId: string | undefined;
+  searchRef: RefObject<HTMLInputElement | null>;
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  filters: ReturnType<typeof usePickerFilters>;
+}) {
+  const t = useT();
+  const {
+    search,
+    setSearch,
+    section,
+    setSection,
+    sortNow,
+    setSort,
+    ranked,
+    assetClass,
+    acrossNetworks,
+    network,
+    setNetwork,
+    sections,
+    showTrust,
+    trusted,
+    changeTrusted,
+    multi,
+    deposits,
+  } = filters;
+  const SectionIcon = SECTION_ICON[section];
+  return (
+    <div className="flex shrink-0 flex-col gap-3 border-b px-4 pt-3 sm:px-6">
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-autocomplete="list"
+            aria-activedescendant={activeId}
+            aria-label={t(deposits ? "strategies.trigger.pickerSearch" : "pickers.dialog.search")}
+            aria-describedby={`${id}-keys`}
+            placeholder={t(deposits ? "strategies.trigger.pickerSearch" : "pickers.dialog.search")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={onKeyDown}
+            autoComplete="off"
+            spellCheck={false}
+            // A quiet focus: the field has the focus from the start, so a glow would only add noise.
+            className="h-10 w-full rounded-lg border border-input bg-muted/40 pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:bg-transparent dark:bg-field dark:focus-visible:bg-field"
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label={t("pickers.dialog.clearSearch")}
+              onClick={() => {
+                setSearch("");
+                searchRef.current?.focus();
+              }}
+              className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          )}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-9 shrink-0 gap-1.5 px-2.5 text-muted-foreground"
+              disabled={section === "recent"}
+              aria-label={`${t("pickers.dialog.sortBy")}: ${t(SORT_LABEL[sortNow])}`}
+            >
+              <ArrowDownUpIcon />
+              <span className="max-sm:sr-only">{t(SORT_LABEL[sortNow])}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-40">
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("pickers.dialog.sortBy")}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={sortNow} onValueChange={(v) => setSort(v as PickerSort)}>
+              <DropdownMenuRadioItem value="rank" disabled={!ranked || section === "stocks" || assetClass === "stock"}>
+                {t("pickers.dialog.sortRank")}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="liquidity">{t("pickers.dialog.sortLiquidity")}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="symbol">{t("pickers.dialog.sortName")}</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <p id={`${id}-keys`} className="sr-only">
+        {multi ? t("pickers.dialog.keys") : t("pickers.dialog.keysOne")}
+      </p>
+      {acrossNetworks && (
+        <div className="flex min-w-0 items-center gap-3 text-sm">
+          <span className="shrink-0 text-muted-foreground max-sm:sr-only">{t("pickers.dialog.colNetwork")}</span>
+          <SegmentedControl
+            size="sm"
+            width="full"
+            className="sm:w-fit"
+            value={network}
+            onValueChange={(value) => setNetwork(value as ChainKey | "all")}
+            aria-label={t("pickers.dialog.colNetwork")}
+          >
+            <SegmentedControlItem value="all">{t("baskets.page.allChains")}</SegmentedControlItem>
+            {MAINNET_KEYS.map((key) => (
+              <SegmentedControlItem key={key} value={key}>
+                <ChainLabel chain={key} short size={14} className="max-sm:gap-1" />
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </div>
+      )}
+      <div className={cn("flex items-center gap-3", deposits && "justify-between pb-3")}>
+        {deposits ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-9 shrink-0 gap-1.5 px-2.5 text-muted-foreground"
-                disabled={section === "recent"}
-                aria-label={`${t("pickers.dialog.sortBy")}: ${t(SORT_LABEL[sortNow])}`}
-              >
-                <ArrowDownUpIcon />
-                <span className="max-sm:sr-only">{t(SORT_LABEL[sortNow])}</span>
+              <Button type="button" variant="outline" aria-label={`${t("pickers.dialog.sections")}: ${t(`pickers.dialog.${section}`)}`}>
+                <SectionIcon />
+                {t(`pickers.dialog.${section}`)}
+                <ChevronDownIcon />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-40">
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("pickers.dialog.sortBy")}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={sortNow} onValueChange={(v) => setSort(v as PickerSort)}>
-                <DropdownMenuRadioItem value="rank" disabled={!ranked || section === "stocks" || assetClass === "stock"}>
-                  {t("pickers.dialog.sortRank")}
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="liquidity">{t("pickers.dialog.sortLiquidity")}</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="symbol">{t("pickers.dialog.sortName")}</DropdownMenuRadioItem>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup value={section} onValueChange={(v) => setSection(v as PickerSection)}>
+                {sections.map((s) => (
+                  <DropdownMenuRadioItem key={s} value={s}>
+                    {t(`pickers.dialog.${s}`)}
+                  </DropdownMenuRadioItem>
+                ))}
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
-        <p id={`${id}-keys`} className="sr-only">
-          {multi ? t("pickers.dialog.keys") : t("pickers.dialog.keysOne")}
-        </p>
-        {acrossNetworks && (
-          <div className="flex min-w-0 items-center gap-3 text-sm">
-            <span className="shrink-0 text-muted-foreground max-sm:sr-only">{t("pickers.dialog.colNetwork")}</span>
-            <SegmentedControl
-              size="sm"
-              width="full"
-              className="sm:w-fit"
-              value={network}
-              onValueChange={(value) => setNetwork(value as ChainKey | "all")}
-              aria-label={t("pickers.dialog.colNetwork")}
-            >
-              <SegmentedControlItem value="all">{t("baskets.page.allChains")}</SegmentedControlItem>
-              {MAINNET_KEYS.map((key) => (
-                <SegmentedControlItem key={key} value={key}>
-                  <ChainLabel chain={key} short size={14} className="max-sm:gap-1" />
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
-          </div>
-        )}
-        <div className="flex items-center gap-3">
+        ) : (
           <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none]">
             <ToggleGroup
               type="single"
@@ -479,119 +759,24 @@ function Picker({
               })}
             </ToggleGroup>
           </div>
-          {showTrust && (
-            <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}>
-              <ShieldCheckIcon className={cn("size-3.5", trusted && "text-success")} aria-hidden="true" />
-              <label htmlFor={`${id}-top`} className="cursor-pointer max-sm:sr-only">
-                {t("pickers.topOnly", { n: TRUSTED_RANK_MAX })}
-              </label>
-              <Switch
-                id={`${id}-top`}
-                size="sm"
-                checked={trusted}
-                onCheckedChange={changeTrusted}
-                aria-label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div ref={setListEl} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <PickerHead multi={multi} />
-        {loading && (
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground" role="status">
-            <Spinner /> {t("common.searching")}
-          </div>
         )}
-        {main.isError && mainItems.length === 0 && <p className="px-4 py-3 text-sm text-danger">{t("pickers.tokensLoadError")}</p>}
-        {empty && !canImport && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{emptyText}</p>}
-        <div
-          id={`${id}-list`}
-          role="listbox"
-          aria-multiselectable={multi}
-          aria-label={t("pickers.dialog.list")}
-          onKeyDown={(e) => stepBadge(e, (id) => setActive(options.findIndex((_, i) => optionId(i) === id)))}
-          className="flex flex-col pb-1"
-        >
-          {groups.map((g) =>
-            g.kind ? (
-              <div key={g.kind} role="group" aria-labelledby={`${id}-kind-${g.kind}`} className="flex flex-col border-t first:border-t-0">
-                <div id={`${id}-kind-${g.kind}`} className="px-4 pt-3 pb-1.5 text-sm font-medium text-muted-foreground sm:px-6">
-                  {t(`pickers.dialog.kinds.${g.kind}`)}
-                </div>
-                <Entries entries={g.entries} {...rows} />
-              </div>
-            ) : (
-              <Entries key={g.kind ?? "list"} entries={g.entries} {...rows} />
-            ),
-          )}
-          <LoadMore root={listEl} list={main} />
-          {hiddenCount > 0 && !main.hasNextPage && (
-            <div role="group" aria-labelledby={`${id}-hidden`} className="mt-1 flex flex-col border-t pt-1">
-              <div id={`${id}-hidden`} className="flex items-center gap-1.5 px-4 pt-2 pb-1 text-xs text-warning" title={t("pickers.dialog.hiddenNote")}>
-                <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
-                <span className="font-medium">
-                  {all ? t("pickers.dialog.outsideTop", { n: TRUSTED_RANK_MAX }) : t.plural("pickers.dialog.hidden", hiddenCount, { n: TRUSTED_RANK_MAX })}
-                </span>
-              </div>
-              <Entries entries={hiddenEntries} {...rows} />
-              {hidden.isFetching && hiddenItems.length === 0 && (
-                <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground" role="status">
-                  <Spinner /> {t("common.searching")}
-                </div>
-              )}
-              <LoadMore root={listEl} list={hidden} />
-            </div>
-          )}
-        </div>
-        {canImport && (
-          <div className="flex flex-col gap-1.5 border-t px-4 py-3">
-            <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => void importAndPick()} disabled={importToken.isPending}>
-              {importToken.isPending ? <Spinner data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
-              {t("pickers.import")} <span className="font-mono text-xs">{shortMiddle(q, 6, 4)}</span>
-            </Button>
-            {ranked && <p className="text-xs text-warning">{t("pickers.notTopImportWarning", { n: TRUSTED_RANK_MAX })}</p>}
-            {importToken.isError && <p className="text-xs text-danger">{importToken.error.message}</p>}
+        {showTrust && (
+          <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}>
+            <ShieldCheckIcon className={cn("size-3.5", trusted && "text-success")} aria-hidden="true" />
+            <label htmlFor={`${id}-top`} className={cn("cursor-pointer", !deposits && "max-sm:sr-only")}>
+              {t("pickers.topOnly", { n: TRUSTED_RANK_MAX })}
+            </label>
+            <Switch
+              id={`${id}-top`}
+              size="sm"
+              checked={trusted}
+              onCheckedChange={changeTrusted}
+              aria-label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
+            />
           </div>
         )}
       </div>
-
-      {details.element}
-      {(touched || q !== "") && current && current.address !== NATIVE && ranked && (
-        <PickerPlaces
-          token={refOf(current)}
-          symbol={current.symbol}
-          {...(acrossNetworks && {
-            onPick: (o: PlacementOption) => choose({ chain: o.chain, address: o.address }, o.symbol),
-            picked: (o: PlacementOption) => takenKeys.has(tokenRefKey(o)) || selectedKeys.has(tokenRefKey(o)),
-          })}
-        />
-      )}
-
-      {selection.mode === "multi" && (
-        <>
-          <PickedTokens tokens={selected} networks={acrossNetworks} onRemove={(key) => setSelected((s) => s.filter((a) => tokenRefKey(a) !== key))} />
-          <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-end gap-2 rounded-b-xl bg-popover px-4 py-2.5 max-sm:rounded-none sm:px-6">
-            <p className="mr-auto text-xs text-muted-foreground tabular-nums" aria-live="polite">
-              {selection.room === 0
-                ? t("pickers.dialog.full", { max: selection.max })
-                : selected.length > 0
-                  ? `${t.plural("pickers.dialog.selected", selected.length)} · ${t.plural("pickers.dialog.room", selection.room - selected.length)}`
-                  : t.plural("pickers.dialog.room", selection.room)}
-            </p>
-            {selected.length > 0 && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setSelected([])}>
-                {t("pickers.dialog.clear")}
-              </Button>
-            )}
-            <Button type="button" size="sm" onClick={add} disabled={selected.length === 0}>
-              {selected.length > 0 ? t.plural("pickers.dialog.add", selected.length) : t("pickers.dialog.addNone")}
-            </Button>
-          </DialogFooter>
-        </>
-      )}
-    </>
+    </div>
   );
 }
 

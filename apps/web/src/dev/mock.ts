@@ -3315,7 +3315,9 @@ const json = (data: unknown, status = 200) =>
  * the mark as it does when the server cannot be reached; anything else gets a coloured initials badge.
  */
 function mockIcon(chain: ChainKey, asset: string): string {
-  const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
+  // The small demo catalog omits some of the networks' built-in deposit tokens.
+  const stable = CHAIN_STABLES[chain].find((s) => s.address === asset);
+  const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (stable?.symbol ?? tokenOf(chain, asset)?.symbol ?? "?");
   // "no-logo": the server has no icon for it, so the initials show.
   if (tokenOf(chain, asset)?.tags.includes("no-logo") || (asset === NATIVE && fallbackIconLoader(symbol))) return "data:,";
   const mark = mockMark(asset, symbol);
