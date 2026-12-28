@@ -97,7 +97,7 @@ function Channel({ status }: { status: TelegramStatus }) {
       )}
       {editing === null && waiting && <BindStep status={status} />}
       {editing === null && arrived && <Bound />}
-      <dl className={cn(SURFACE, "divide-y divide-border/70")}>
+      <dl className={cn(SURFACE, "settings-rows")}>
         <ChannelRow
           label={t("settings.telegram.botRow")}
           action={

@@ -47,7 +47,7 @@ export default function HomePage() {
   return (
     <div className={cn(PAGE.wide, "gap-5 md:gap-5")}>
       <PageTitle>{t("nav.home")}</PageTitle>
-      <div className="flex flex-col rounded-3xl bg-card px-4 py-1 ring-1 ring-foreground/10 empty:hidden sm:px-5">
+      <div className="flex flex-col empty:hidden">
         {overview.data && <AttentionNotice failed24h={overview.data.counts.failed24h} />}
         <BooksNotice />
         <LaneStuckNotice />

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expectCurrentPage, openAccountPage } from "../support/app.ts";
+import { expectCurrentPage, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -14,7 +14,7 @@ test("privacy mode and theme survive a reload", async ({ page }) => {
 
   await page.getByRole("button", { name: t("privacy.hide") }).click();
   await expect(html).toHaveClass(/\bprivacy\b/);
-  await openAccountPage(page);
+  await goTo(page, "settings");
   await page
     .getByRole("radiogroup", { name: t("theme.title") })
     .getByRole("radio", { name: t("theme.dark") })
@@ -60,4 +60,24 @@ test("theme and privacy saved under the old accrue-* keys move over before the f
   expect(log.length).toBeGreaterThan(0);
   expect(log[0]).toEqual({ old: null, body: false });
   for (const change of log.slice(1)) expect(change.old ?? "").toMatch(/\bdark\b/);
+});
+
+test("account palettes follow the system and remember each mode separately", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/settings");
+  await page.getByRole("link", { name: t("theme.palettes"), exact: true }).click();
+  const panel = page.locator("#palettes");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-palette", "cobalt");
+  await panel.getByRole("radio", { name: /jade/i }).check();
+  await expect(root).toHaveAttribute("data-palette", "jade");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(root).toHaveAttribute("data-palette", "cobalt");
+  await panel.getByRole("radio", { name: /iris/i }).check();
+  await page.reload();
+  await expect(panel.getByRole("radio", { name: /iris/i })).toBeChecked();
+  await expect(root).toHaveAttribute("data-palette", "iris");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(panel.getByRole("radio", { name: /jade/i })).toBeChecked();
+  await expect(root).toHaveAttribute("data-palette", "jade");
 });

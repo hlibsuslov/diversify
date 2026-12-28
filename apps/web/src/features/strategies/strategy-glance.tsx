@@ -1,4 +1,4 @@
-import { ClockIcon, InfoIcon } from "lucide-react";
+import { ClockIcon, InfoIcon, ArrowDownToLineIcon, CalendarClockIcon, WalletIcon, FuelIcon, type LucideIcon } from "lucide-react";
 import type { Strategy } from "@diversify/shared";
 import type { ReactNode } from "react";
 import { DestinationAvatar } from "@/components/common/destination-avatar";
@@ -18,13 +18,28 @@ import { TopUpLine } from "./top-up-line";
 import { scheduleBrief, sourceWords } from "./strategy-words";
 
 /** `more`: the other values of a rule that has several, as one short mark ("+1") with the full list on hover and for readers. */
-function Rule({ label, value, detail, lead, more }: { label: string; value: string; detail?: string; lead?: ReactNode; more?: string[] }) {
+function Rule({
+  icon: Icon,
+  label,
+  value,
+  detail,
+  lead,
+  more,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: string;
+  detail?: string;
+  lead?: ReactNode;
+  more?: string[];
+}) {
   return (
-    <li className="flex min-w-0 flex-col gap-0.5">
+    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+      <Icon aria-hidden="true" className="row-span-2 mt-0.5 size-4 text-muted-foreground" />
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
         {lead}
-        <span className="truncate" title={[[value, ...(more ?? [])].join(", "), detail].filter(Boolean).join(". ")}>
+        <span className="line-clamp-2 wrap-anywhere" title={[[value, ...(more ?? [])].join(", "), detail].filter(Boolean).join(". ")}>
           {value}
           {more && more.length > 0 && <span className="sr-only">, {more.join(", ")}</span>}
           {detail && <span className="sr-only">. {detail}</span>}
@@ -41,7 +56,7 @@ function Rule({ label, value, detail, lead, more }: { label: string; value: stri
 
 /**
  * The rules of a strategy as a quiet list of label and value: how much of which deposits it takes, when it buys, where the
- * bought assets go and the network fee. No icons: the words carry it, the pot and the basket above carry the weight.
+ * bought assets go and the network fee. The icon and label identify the same rule across cards.
  */
 export function StrategyRules({ strategy: s, className }: { strategy: Strategy; className?: string }) {
   const t = useT();
@@ -53,13 +68,14 @@ export function StrategyRules({ strategy: s, className }: { strategy: Strategy; 
   const named = (x: (typeof sends)[number] | undefined) => (x ? (x.entry?.label ?? shortMiddle(x.address, 6, 5)) : "");
   const feeLimit = formatPct(s.maxFeePct, { digits: Number.isInteger(s.maxFeePct) ? 0 : 1 });
   return (
-    <ul aria-label={t("strategies.cards.rules")} className={cn("grid gap-x-6 gap-y-3 @sm:grid-cols-2", className)}>
-      <Rule label={t("strategies.source.title")} value={sourceWords(s)} />
-      <Rule label={t("strategies.timing.label")} value={scheduleBrief(s.schedule)} />
+    <ul aria-label={t("strategies.cards.rules")} className={cn("grid gap-x-4 gap-y-3 @sm:grid-cols-2", className)}>
+      <Rule icon={ArrowDownToLineIcon} label={t("strategies.source.title")} value={sourceWords(s)} />
+      <Rule icon={CalendarClockIcon} label={t("strategies.timing.label")} value={scheduleBrief(s.schedule)} />
       {dest.mode === "hold" ? (
-        <Rule label={t("strategies.destination.title")} value={t("strategies.destination.hold")} />
+        <Rule icon={WalletIcon} label={t("strategies.destination.title")} value={t("strategies.destination.hold")} />
       ) : (
         <Rule
+          icon={WalletIcon}
           label={t("strategies.destination.title")}
           lead={saved && <DestinationAvatar label={saved.label} icon={saved.icon} size="xs" />}
           value={`${t("strategies.destination.sendTo")} ${named(sends[0])}`}
@@ -67,7 +83,11 @@ export function StrategyRules({ strategy: s, className }: { strategy: Strategy; 
           detail={t(`strategies.destination.delivery.summary.${dest.delivery}`)}
         />
       )}
-      <Rule label={t("strategies.fee.label")} value={t("strategies.cards.feeValue", { level: t(`strategies.fee.${s.feeLevel}`), pct: feeLimit })} />
+      <Rule
+        icon={FuelIcon}
+        label={t("strategies.fee.label")}
+        value={t("strategies.cards.feeValue", { level: t(`strategies.fee.${s.feeLevel}`), pct: feeLimit })}
+      />
     </ul>
   );
 }
@@ -102,26 +122,38 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
   const progress = potProgress(pot, target);
   const next = s.enabled ? nextBuyText(s, t) : t(idleLabel(s));
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-2",
+        !large && "rounded-lg bg-muted/55 px-3.5 py-3 @lg:min-h-[4.25rem] @lg:grid @lg:grid-cols-[auto_1fr] @lg:items-center @lg:gap-x-3",
+      )}
+    >
       {large && <Heading>{t("strategies.status.pot")}</Heading>}
       <p className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-        <span className={cn("leading-none font-semibold tracking-tight", large ? "text-3xl" : "text-xl")}>{formatUsd(pot)}</span>
+        <span className={cn("leading-none font-semibold tracking-tight", large ? "text-3xl" : "text-2xl")}>{formatUsd(pot)}</span>
         {target !== null && <span className="text-sm text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>}
         {!large && <span className="text-xs text-muted-foreground">{t("home.brief.inPot")}</span>}
       </p>
       {progress && target !== null && (
-        <Progress value={progress.pct} aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })} />
+        <Progress
+          className={large ? undefined : "order-last col-span-full bg-foreground/10"}
+          value={progress.pct}
+          aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
+        />
       )}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground">
+      <div
+        className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground", !large && "text-xs @lg:justify-end")}
+      >
         {next && (
           <span className="flex min-w-0 items-center gap-1.5">
             <ClockIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{next}</span>
+            <span className="wrap-anywhere">{next}</span>
           </span>
         )}
         {progress && progress.remaining > 0 && <span className="tabular-nums">{t("strategies.glance.toGo", { amount: formatUsd(progress.remaining) })}</span>}
+        {!large && s.enabled && s.state.waitingReason && <WaitingReason reason={serverText(s.state.waitingReason)} />}
       </div>
-      {s.enabled && s.state.waitingReason && (
+      {large && s.enabled && s.state.waitingReason && (
         <span className="self-start">
           <WaitingReason reason={serverText(s.state.waitingReason)} />
         </span>

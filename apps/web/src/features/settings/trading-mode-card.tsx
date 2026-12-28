@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { ArrowRightIcon, FlaskConicalIcon, InfoIcon, LockKeyholeIcon, OctagonXIcon, PlayIcon, TriangleAlertIcon, ZapIcon } from "lucide-react";
+import { LockKeyholeIcon, OctagonXIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 import { LIVE_CONFIRM_PHRASE, type Settings } from "@diversify/shared";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useKillSwitchDialog } from "@/components/layout/kill-switch";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -13,7 +12,6 @@ import { useSetTradingMode } from "@/hooks/use-settings";
 import { useVault } from "@/hooks/use-vault";
 import { formatUsd } from "@/lib/format";
 import { useRich, useT } from "@/lib/i18n";
-import { SettingsGroup, SettingsNote, SettingsRow, SettingsSection } from "./settings-section";
 
 /**
  * Paper or live for the whole account. Both directions are confirmed (apply model 2): going live names what it reaches
@@ -31,49 +29,31 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
   const total = overview.data?.counts.strategies;
 
   return (
-    <SettingsSection
-      id="trading-mode"
-      icon={live ? ZapIcon : FlaskConicalIcon}
-      title={t("settings.mode.title")}
-      description={t("settings.mode.scope")}
-      tone={live ? "danger" : undefined}
-    >
-      <SettingsGroup>
-        <SettingsRow
-          label={<ModeIndicator live={live} className="h-7 text-sm" />}
-          help={
-            <>
-              {live ? t("settings.mode.descLive") : t("settings.mode.descPaper")}
-              {running !== undefined &&
-                total !== undefined &&
-                ` ${t(live ? "settings.mode.strategiesLive" : "settings.mode.strategiesPaper", { running, total })}`}
-            </>
-          }
-        >
-          {live ? (
-            <Button variant="outline" size="lg" onClick={() => setConfirm("paper")}>
-              {t("settings.mode.backToPaper")}
-            </Button>
-          ) : settings.liveAllowedByEnv ? (
-            <Button variant="destructive" size="lg" onClick={() => setConfirm("live")}>
-              {t("settings.mode.enable")}
-            </Button>
-          ) : null}
-        </SettingsRow>
-        <EmergencyStopRow />
-        {!live && settings.liveAllowedByEnv && (
-          <SettingsNote>
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-            <span>{t("settings.mode.oneClickWarning")}</span>
-          </SettingsNote>
+    <div className="grid min-w-0 gap-6 sm:grid-cols-2 sm:gap-8">
+      <EmergencyStop />
+      <section id="trading-mode" aria-label={t("settings.mode.title")} className="flex min-w-0 scroll-mt-24 flex-col items-start gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h2 className="text-base font-semibold tracking-tight">{t("settings.mode.title")}</h2>
+          <ModeIndicator live={live} className="text-xs" />
+        </div>
+        <p className="mb-2 text-sm text-muted-foreground">
+          {live ? t("settings.mode.descLive") : t("settings.mode.descPaper")}
+          {running !== undefined && total !== undefined && ` ${t(live ? "settings.mode.strategiesLive" : "settings.mode.strategiesPaper", { running, total })}`}
+        </p>
+        {live ? (
+          <Button className="mt-auto" variant="outline" size="lg" onClick={() => setConfirm("paper")}>
+            {t("settings.mode.backToPaper")}
+          </Button>
+        ) : settings.liveAllowedByEnv ? (
+          <Button className="mt-auto" variant="destructive" size="lg" onClick={() => setConfirm("live")}>
+            {t("settings.mode.enable")}
+          </Button>
+        ) : (
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {rich("settings.mode.envOff", { env: <code className="font-mono text-foreground">DIVERSIFY_ALLOW_LIVE=true</code> })}
+          </p>
         )}
-        {!live && !settings.liveAllowedByEnv && (
-          <SettingsNote>
-            <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{rich("settings.mode.envOff", { env: <code className="font-mono text-foreground">DIVERSIFY_ALLOW_LIVE=true</code> })}</span>
-          </SettingsNote>
-        )}
-      </SettingsGroup>
+      </section>
       <GoLiveDialog
         open={confirm === "live"}
         onOpenChange={(open) => !open && setConfirm(null)}
@@ -99,7 +79,7 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
       >
         <ModeChange live={false} />
       </ConfirmDialog>
-    </SettingsSection>
+    </div>
   );
 }
 
@@ -107,26 +87,26 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
  * The emergency stop beside the mode it overrides. It opens the same confirmation as the account menu and the banner
  * (apply model 2): nothing stops or resumes from this row without it.
  */
-function EmergencyStopRow() {
+function EmergencyStop() {
   const t = useT();
   const { on, ready, openDialog, dialog } = useKillSwitchDialog();
   return (
-    <SettingsRow
-      id="emergency-stop"
-      label={
-        <>
-          {t("settings.shell.stop.title")}
-          {ready && <Badge variant={on ? "danger" : "neutral"}>{t(on ? "settings.shell.stop.on" : "settings.shell.stop.off")}</Badge>}
-        </>
-      }
-      help={t(on ? "settings.shell.stop.helpOn" : "settings.shell.stop.help")}
-    >
-      <Button variant="outline" size="lg" disabled={!ready} onClick={openDialog}>
+    <section id="emergency-stop" aria-label={t("settings.shell.stop.title")} className="flex min-w-0 scroll-mt-24 flex-col items-start gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-base font-semibold tracking-tight">{t("settings.shell.stop.title")}</h2>
+        {ready && (
+          <span className={on ? "text-xs font-medium text-danger" : "text-xs text-muted-foreground"}>
+            {t(on ? "settings.shell.stop.on" : "settings.shell.stop.off")}
+          </span>
+        )}
+      </div>
+      <p className="mb-2 text-sm text-muted-foreground">{t(on ? "settings.shell.stop.helpOn" : "settings.shell.stop.help")}</p>
+      <Button className="mt-auto" variant="outline" size="lg" disabled={!ready} onClick={openDialog}>
         {on ? <PlayIcon data-icon="inline-start" aria-hidden="true" /> : <OctagonXIcon data-icon="inline-start" aria-hidden="true" />}
         {t(on ? "settings.shell.stop.resume" : "settings.shell.stop.stop")}
       </Button>
       {dialog}
-    </SettingsRow>
+    </section>
   );
 }
 
@@ -134,11 +114,10 @@ function EmergencyStopRow() {
 function ModeChange({ live }: { live: boolean }) {
   const t = useT();
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/50 px-3 py-2.5 text-sm">
-      <span className="sr-only">{t("settings.mode.now")}</span>
+    <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
+      <span className="text-muted-foreground">{t("settings.mode.now")}</span>
       <ModeIndicator live={!live} />
-      <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="sr-only">{t("settings.mode.after")}</span>
+      <span className="text-muted-foreground">{t("settings.mode.after")}</span>
       <ModeIndicator live={live} />
     </div>
   );

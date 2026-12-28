@@ -1,10 +1,10 @@
+import { PaletteSection } from "./palette-section";
 import { useState } from "react";
 import type { AuthSession } from "@diversify/shared";
-import { LogOutIcon, MonitorIcon, MoonIcon, PaletteIcon, SmartphoneIcon, SunIcon, UserRoundIcon, WalletIcon } from "lucide-react";
+import { PlusIcon, PowerIcon, LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
 import { KIND_LABEL, STREAM_LABEL } from "@/components/layout/account-status";
@@ -14,30 +14,46 @@ import { SignInWalletsPanel } from "@/features/auth/sign-in-wallets-panel";
 import { useStreamStatus } from "@/hooks/use-live-stream";
 import { useEndSessions, useLogout, useSession, useSessions } from "@/hooks/use-session";
 import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
-import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
-import { MASCOT_PACES, type MascotPace, setMascotPace, useMascotPace } from "@/lib/mascot-pace";
-import { useTheme, type Theme } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 import { TerminalSection } from "./terminal-section";
 import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
 
-const THEMES = [
-  ["light", SunIcon],
-  ["dark", MoonIcon],
-  ["system", MonitorIcon],
-] as const;
-
-/** The signed-in account: who it is, who else may sign in, appearance and language, the signed-in browsers. */
+/** The signed-in account: who it is, who else may sign in, the signed-in browsers. */
 export default function AccountSection() {
   const t = useT();
   const { data: session } = useSession();
+  const [adding, setAdding] = useState(false);
   const canLink = session?.authMode === "wallet" && (session.kind === "evm" || session.kind === "solana");
   return (
     <SettingsPage page="account">
       <IdentitySection />
-      <SettingsSection id="sign-in-wallets" title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
+      <PaletteSection />
+      <SettingsSection
+        id="sign-in-wallets"
+        title={t("account.signInWallets")}
+        description={t("settings.account.walletsDesc")}
+        icon={WalletIcon}
+        action={
+          canLink &&
+          !adding && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t("auth.wallets.add")}
+              title={t("auth.wallets.add")}
+              className="text-link max-sm:size-10"
+              onClick={() => setAdding(true)}
+            >
+              <PlusIcon className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("auth.wallets.add")}</span>
+            </Button>
+          )
+        }
+      >
         {canLink ? (
-          <SettingsPanel>
-            <SignInWalletsPanel />
+          <SettingsPanel className="py-1">
+            <SignInWalletsPanel adding={adding} onClose={() => setAdding(false)} />
           </SettingsPanel>
         ) : (
           <SettingsGroup>
@@ -45,7 +61,6 @@ export default function AccountSection() {
           </SettingsGroup>
         )}
       </SettingsSection>
-      <AppearanceSection />
       {session?.authMode === "wallet" && <TerminalSection />}
       {session?.authMode === "wallet" && <SessionSection />}
     </SettingsPage>
@@ -88,47 +103,6 @@ function IdentitySection() {
   );
 }
 
-function AppearanceSection() {
-  const t = useT();
-  const { theme, setTheme } = useTheme();
-  const { locale, setLocale } = useLocale();
-  const pace = useMascotPace();
-  return (
-    <SettingsSection id="appearance" title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
-      <SettingsGroup>
-        <SettingsRow label={t("theme.title")} help={t("settings.account.themeHelp")}>
-          <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} width="full" className="sm:w-fit">
-            {THEMES.map(([value, Icon]) => (
-              <SegmentedControlItem key={value} value={value}>
-                <Icon aria-hidden="true" />
-                {t(`theme.${value}`)}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </SettingsRow>
-        <SettingsRow label={t("language.title")} help={t("settings.account.languageHelp")}>
-          <SegmentedControl aria-label={t("language.title")} value={locale} onValueChange={(v) => setLocale(v as Locale)} width="full" className="sm:w-fit">
-            {LOCALES.map((l) => (
-              <SegmentedControlItem key={l} value={l} lang={l}>
-                {LOCALE_NAME[l]}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </SettingsRow>
-        <SettingsRow label={t("mascot.title")} help={t("settings.account.mascotHelp")}>
-          <SegmentedControl aria-label={t("mascot.title")} value={pace} onValueChange={(v) => setMascotPace(v as MascotPace)} width="full" className="sm:w-fit">
-            {MASCOT_PACES.map((p) => (
-              <SegmentedControlItem key={p} value={p}>
-                {t(`mascot.${p}`)}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </SettingsRow>
-      </SettingsGroup>
-    </SettingsSection>
-  );
-}
-
 /** The browsers signed in here, this one first: signing out of this one, of another, or of all the others. */
 function SessionSection() {
   const t = useT();
@@ -152,7 +126,7 @@ function SessionSection() {
       icon={LogOutIcon}
       action={
         others.length > 1 && (
-          <Button variant="outline" loading={pending === "others"} onClick={() => signOut("others", others)}>
+          <Button variant="ghost" size="sm" loading={pending === "others"} onClick={() => signOut("others", others)}>
             {t("settings.account.signOutOthers")}
           </Button>
         )
@@ -164,49 +138,16 @@ function SessionSection() {
         <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
       ) : (
         <SettingsGroup list>
-          {sessions.data.map((s) => {
-            const { browser, system, phone } = browserName(s.userAgent);
-            const name = browser && system ? t("settings.account.browserOn", { browser, system }) : (browser ?? system ?? t("settings.account.unknownBrowser"));
-            const Icon = phone ? SmartphoneIcon : MonitorIcon;
-            return (
-              <SettingsRow
-                key={s.id}
-                as="li"
-                inline
-                label={
-                  <>
-                    <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                    {name}
-                    {s.current && <Badge variant="success">{t("settings.account.thisBrowser")}</Badge>}
-                  </>
-                }
-                help={
-                  <>
-                    {s.current
-                      ? t("settings.account.sessionUntil", { time: formatDateTime(s.expiresAt) })
-                      : t("settings.account.sessionSeen", { time: timeAgo(s.lastSeenAt) })}
-                    {s.address !== session?.address && (
-                      <>
-                        {" · "}
-                        <span className="font-mono">{shortMiddle(s.address, 6, 4)}</span>
-                      </>
-                    )}
-                  </>
-                }
-              >
-                <Button
-                  variant="outline"
-                  size="xl"
-                  loading={s.current ? logout.isPending : pending === s.id}
-                  disabled={end.isPending}
-                  aria-label={s.current ? undefined : t("settings.account.signOutOf", { name })}
-                  onClick={() => (s.current ? logout.mutate() : signOut(s.id, [s]))}
-                >
-                  {t("account.signOut")}
-                </Button>
-              </SettingsRow>
-            );
-          })}
+          {sessions.data.map((s) => (
+            <SessionRow
+              key={s.id}
+              session={s}
+              ownAddress={session?.address}
+              pending={s.current ? logout.isPending : pending === s.id}
+              disabled={end.isPending}
+              onSignOut={() => (s.current ? logout.mutate() : signOut(s.id, [s]))}
+            />
+          ))}
         </SettingsGroup>
       )}
       <MasterPasswordDialog
@@ -218,5 +159,64 @@ function SessionSection() {
         onClose={() => setConfirming(null)}
       />
     </SettingsSection>
+  );
+}
+
+function SessionRow({
+  session: s,
+  ownAddress,
+  pending,
+  disabled,
+  onSignOut,
+}: {
+  session: AuthSession;
+  ownAddress: string | null | undefined;
+  pending: boolean;
+  disabled: boolean;
+  onSignOut: () => void;
+}) {
+  const t = useT();
+  const { browser, system, phone } = browserName(s.userAgent);
+  const name = browser && system ? t("settings.account.browserOn", { browser, system }) : (browser ?? system ?? t("settings.account.unknownBrowser"));
+  const action = s.current ? t("account.signOut") : t("settings.account.signOutOf", { name });
+  const Icon = phone ? SmartphoneIcon : MonitorIcon;
+  return (
+    <SettingsRow
+      as="li"
+      inline
+      label={
+        <>
+          <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+          {name}
+          {s.current && <Badge variant="success">{t("settings.account.thisBrowser")}</Badge>}
+        </>
+      }
+      help={
+        <>
+          {s.current
+            ? t("settings.account.sessionUntil", { time: formatDateTime(s.expiresAt) })
+            : t("settings.account.sessionSeen", { time: timeAgo(s.lastSeenAt) })}
+          {s.address !== ownAddress && (
+            <>
+              {" · "}
+              <span className="font-mono">{shortMiddle(s.address, 6, 4)}</span>
+            </>
+          )}
+        </>
+      }
+    >
+      <Button
+        variant="ghost"
+        size="icon"
+        className="text-muted-foreground hover:text-danger pointer-coarse:size-11"
+        title={action}
+        loading={pending}
+        disabled={disabled}
+        aria-label={action}
+        onClick={onSignOut}
+      >
+        <PowerIcon aria-hidden="true" className="size-4" />
+      </Button>
+    </SettingsRow>
   );
 }

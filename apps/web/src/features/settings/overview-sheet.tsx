@@ -1,3 +1,4 @@
+import { SETTINGS_SURFACE } from "./settings-section";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import {
@@ -113,9 +114,9 @@ export function Asked({
   children: ReactNode;
 }) {
   return (
-    <section role={role} aria-label={label} className={cn("grid gap-x-8 gap-y-1 border-t border-border py-4 xl:grid-cols-[13rem_minmax(0,1fr)]", className)}>
-      <h2 className="py-1.5 text-[0.9375rem] leading-snug font-semibold tracking-tight text-balance">{title}</h2>
-      <div className="min-w-0">{children}</div>
+    <section role={role} aria-label={label} className={cn("grid items-start gap-x-6 gap-y-2 xl:grid-cols-[13rem_minmax(0,1fr)]", className)}>
+      <h2 className="px-1 xl:pt-4 text-base leading-snug font-semibold tracking-tight text-balance">{title}</h2>
+      <div className={cn(SETTINGS_SURFACE, "min-w-0 px-4 py-2 sm:px-5 sm:py-3")}>{children}</div>
     </section>
   );
 }

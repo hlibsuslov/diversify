@@ -7,8 +7,8 @@
  * - `SettingsPage` = one reading column (46rem): the group, h1 and one line, then the cards; at xl the "On this page" rail.
  *   Its title, description and rail come from the map (settings-map.ts): a page is added there first.
  *   The mascot beside the title answers what is done on the page: a request says how in its `meta.answers` (settings-figure.tsx).
- * - The overview is the exception: no cards, one flat sheet of lines grouped by question (overview-sheet.tsx).
- * - `SettingsSection` = a card: head (small icon, title, optional status badge, one quiet line, an optional `action`), the
+ * - The overview groups linked rows by question (overview-sheet.tsx).
+ * - `SettingsSection` = a heading above the shared surface (small icon, title, optional status badge, one quiet line, an optional `action`), the
  *   rows edge to edge, and the save foot of a group saved together. No side column of explanations: a single setting does not
  *   repeat its section's description, and secondary detail goes in a `SettingsNote` or a hint, not in the row help.
  * - `SettingsGroup` = the rows of one section; `SettingsRow` = label + one-line help on the left, the control (or the action
@@ -137,15 +137,15 @@ export function SettingsPage({ page, lead, mood, children }: { page: SettingsPag
         </header>
         {children}
       </div>
-      <PageRail page={def} />
+      {page !== "overview" && <PageRail page={def} />}
     </div>
   );
 }
 
 /**
- * One group of settings as a card: a head (icon, title, status, one quiet line, an optional action on its right), then its
+ * One group of settings: a heading (icon, title, status, one quiet line, an optional action on its right), then its
  * rows edge to edge, then, for a group saved together, its save footer. `danger` outlines the card in red (real money).
- * Rows and panels (`SURFACE`) lie flat in the card; anything else (a skeleton, an error, a notice) gets the card's padding.
+ * Rows and panels (`SURFACE`) share one background; anything else (a skeleton, an error, a notice) gets the card's padding.
  */
 export function SettingsSection({
   title,
@@ -170,15 +170,9 @@ export function SettingsSection({
 }) {
   const headingId = useId();
   return (
-    <section
-      id={id}
-      aria-labelledby={headingId}
-      data-tone={tone}
-      data-card=""
-      className="group/section flex scroll-mt-24 flex-col overflow-clip rounded-2xl bg-card shadow-xs ring-1 ring-foreground/10 data-[tone=danger]:ring-2 data-[tone=danger]:ring-destructive/60"
-    >
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-4 sm:px-5">
-        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
+    <section id={id} aria-labelledby={headingId} data-tone={tone} className="group/section flex min-w-0 scroll-mt-24 flex-col gap-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
+        <div className="flex min-w-0 flex-1 basis-52 flex-col gap-0.5 sm:basis-64">
           <h2 id={headingId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base leading-snug font-semibold tracking-tight">
             {icon && <SectionIcon icon={icon} tone={tone} />}
             {title}
@@ -186,18 +180,24 @@ export function SettingsSection({
           </h2>
           {description && <p className="text-sm text-muted-foreground">{description}</p>}
         </div>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+        {action && <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div>}
       </header>
-      <div className={BODY}>{children}</div>
+      <div data-card="" className={BODY}>
+        {children}
+      </div>
     </section>
   );
 }
 
+/** A single quiet surface per group. Section titles and actions stay on the page background. */
+export const SETTINGS_SURFACE = "rounded-xl bg-card ring-1 ring-foreground/[0.065] dark:ring-foreground/10";
+
 /** The card's body: flat children span it and are divided by hairlines; the rest sit in its padded middle column. */
 const BODY = cn(
-  "grid min-w-0 grid-cols-[1rem_minmax(0,1fr)_1rem] border-t border-border/70 empty:hidden sm:grid-cols-[1.25rem_minmax(0,1fr)_1.25rem]",
+  SETTINGS_SURFACE,
+  "grid min-w-0 overflow-clip grid-cols-[1rem_minmax(0,1fr)_1rem] group-data-[tone=danger]/section:ring-destructive/25 empty:hidden sm:grid-cols-[1.25rem_minmax(0,1fr)_1.25rem]",
   "[&>*]:col-start-2 [&>:not(.settings-flat)]:my-4 [&>.settings-flat]:col-span-full [&>.settings-flat]:col-start-1",
-  "[&>.settings-flat+.settings-flat]:border-t [&>.settings-flat+.settings-flat]:border-border/70",
+  "[&>.settings-flat:not(h3)+.settings-flat:not(h3)]:border-t [&>.settings-flat:not(h3)+.settings-flat:not(h3)]:border-border/50",
 );
 
 /** The section's icon inline with its title: a quiet marker, not a tile. */
@@ -207,23 +207,26 @@ function SectionIcon({ icon: Icon, tone }: { icon: IconSource; tone?: "danger" |
 }
 
 /** A surface of its own outside a card; inside a settings card it lies flat, edge to edge. */
-export const SURFACE =
-  "settings-flat overflow-hidden rounded-2xl bg-card shadow-xs ring-1 ring-foreground/10 in-data-card:rounded-none in-data-card:bg-transparent in-data-card:shadow-none in-data-card:ring-0";
+export const SURFACE = cn(SETTINGS_SURFACE, "settings-flat overflow-hidden in-data-card:rounded-none in-data-card:bg-transparent in-data-card:ring-0");
 
 /** Rows of one section in a single rounded surface, divided by hairlines. */
 export function SettingsGroup({ children, className, list }: { children: ReactNode; className?: string; list?: boolean }) {
   const Tag = list ? "ul" : "div";
-  return <Tag className={cn(SURFACE, "divide-y divide-border/70", className)}>{children}</Tag>;
+  return <Tag className={cn(SURFACE, "settings-rows", className)}>{children}</Tag>;
 }
 
 /** The same surface with free-form padded content (a form, a code block). */
 export function SettingsPanel({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn(SURFACE, "flex flex-col gap-4 p-4 sm:p-5", className)}>{children}</div>;
+  return <div className={cn(SURFACE, "flex flex-col gap-4 p-4 sm:px-5", className)}>{children}</div>;
 }
 
 /** A small heading over a group of rows inside a card (the chains of one kind, the checks of one source). */
 export function SettingsSubhead({ children }: { children: ReactNode }) {
-  return <h3 className="settings-flat bg-muted/40 px-4 py-2 text-xs font-medium tracking-wide text-muted-foreground uppercase sm:px-5">{children}</h3>;
+  return (
+    <h3 className="settings-flat flex items-center gap-3 px-4 pt-4 pb-0.5 text-sm font-semibold text-foreground after:h-px after:flex-1 after:bg-border/60 sm:px-5">
+      {children}
+    </h3>
+  );
 }
 
 /**
@@ -273,7 +276,7 @@ export function SettingsRow({
     return (
       <Tag
         id={id}
-        className={cn("relative grid scroll-mt-24 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 py-4 sm:gap-x-6 sm:px-5", className)}
+        className={cn("relative grid scroll-mt-24 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3.5 sm:gap-x-6 sm:px-5", className)}
       >
         <div className="col-start-1 row-start-1 min-w-0">{name}</div>
         {help && <div className="col-span-2 row-start-2 text-sm text-muted-foreground sm:col-span-1">{help}</div>}
@@ -285,7 +288,7 @@ export function SettingsRow({
       </Tag>
     );
   return (
-    <Tag id={id} className={cn("relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5", className)}>
+    <Tag id={id} className={cn("relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3.5 sm:px-5", className)}>
       <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", inline ? "basis-0" : "basis-56")}>
         {name}
         {help && <div className="text-sm text-muted-foreground">{help}</div>}
@@ -377,8 +380,10 @@ export function SettingsSaveBar({
 }
 
 /** The foot of a card; on its own (a form of several cards) it is a surface of its own. */
-const FOOT =
-  "settings-flat flex items-center rounded-2xl px-4 shadow-xs ring-1 ring-foreground/10 sm:px-5 in-data-card:rounded-none in-data-card:shadow-none in-data-card:ring-0 in-data-card:border-t in-data-card:border-border/70";
+const FOOT = cn(
+  SETTINGS_SURFACE,
+  "settings-flat flex items-center px-4 sm:px-5 in-data-card:rounded-none in-data-card:ring-0 in-data-card:border-t in-data-card:border-border/50",
+);
 
 /** In the panel's own clock (24 hours, the chosen language), like every other time on screen. */
 const formatTime = (at: number) => formatClock(new Date(at).toISOString());

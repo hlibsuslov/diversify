@@ -1,3 +1,4 @@
+import { NetworkIcon, GlobeIcon, WaypointsIcon } from "lucide-react";
 import { useState } from "react";
 import { type ConnectInfo, DOOR_WAYS, type DoorWay, doorLines, HOSTED_CLIENTS, type PublicDoor, publicHost } from "@diversify/shared";
 import { useQuery } from "@tanstack/react-query";
@@ -164,7 +165,12 @@ function DoorSetup({ state, set, info, way, ways }: Props & { way: DoorWay; ways
         label={t("settings.guide.doorWay")}
         value={way}
         onChange={(door) => set({ door })}
-        options={ways.map((w) => ({ value: w, label: t(`settings.guide.way.${w}.name`), hint: t(`settings.guide.way.${w}.hint`) }))}
+        options={ways.map((w) => ({
+          value: w,
+          icon: w === "tunnel" ? NetworkIcon : w === "funnel" ? WaypointsIcon : GlobeIcon,
+          label: t(`settings.guide.way.${w}.name`),
+          hint: t(`settings.guide.way.${w}.hint`),
+        }))}
       />
       {way !== "tunnel" && (
         <Field data-invalid={bad || undefined}>

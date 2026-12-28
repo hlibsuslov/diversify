@@ -95,7 +95,7 @@ test("account page: opens from the menu, has its own URL and Back returns", asyn
   // The trading mode and the vault have pages of their own; Account doesn't repeat them.
   await expect(main.getByText(t("account.state.paper"))).toHaveCount(0);
   await expect(main.getByRole("button", { name: t("account.lockVault") })).toHaveCount(0);
-  await expect(main.getByRole("radiogroup", { name: t("theme.title") }).getByRole("radio", { name: t("theme.system") })).toBeVisible();
+  await expect(main.getByRole("radiogroup", { name: t("theme.title") })).toBeVisible();
 
   await page.goBack();
   await expectCurrentPage(page, "wallets");

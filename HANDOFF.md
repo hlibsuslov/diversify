@@ -1,5 +1,61 @@
 # HANDOFF
 
+## 2026-12-28 11:05 — Light palettes and dark jade and iris (Claude Code, feat/ui-polish)
+
+- Owner's feedback: black cobalt and graphite are liked and stay as they were (computed tokens unchanged). The light default is the previous white theme with the new status and destination colors; light graphite, jade and iris are the same surfaces in another hue. Dark jade and iris are the black theme with other accents.
+- Jade and iris accents follow the 21st.dev themes Emerald Slate and Violet Halo. The owner expects 21st to be used for theme work.
+- Committed Codex's unfinished two-column strategy grid as it was, and widened the viewport of one integrations e2e test: the limits column now depends on the table's width.
+- Next: the owner reviews on the local panel (`vite --mode mock --port 5212` in this worktree) and comments. Not pushed, not merged.
+
+## 2026-12-28 10:19 — Sign-in wallet rows (Codex, feat/ui-polish)
+
+- Moved Add to the section header, paired addresses with Copy and highlighted the current session. Checked 360 and 1440 px, web typecheck and three account and wallet tests. Ready for integration.
+
+## 2026-12-28 10:15 — Home notices and settings details (Codex, feat/ui-polish)
+
+- Removed the Home notice panel, grouped palette swatches in a standard section, simplified account actions and replaced network subhead bands with inline headings.
+- Checked Chromium at 360 and 1440 px, 14 targeted Playwright tests, typecheck and Biome. Ready for integration.
+
+## 2026-12-28 10:07 — Unified Settings surfaces (Codex, feat/ui-polish)
+
+- Headings and section actions now sit above one surface for related rows. Added inset dividers and consistent Overview grouping. API key columns adapt to container width.
+- Checked all 11 settings pages at 360 and 1440 px, plus intermediate widths for keys. 12 Playwright checks, six code rules, web typecheck and Biome passed. Ready for integration.
+
+## 2026-12-28 10:03 — Account color palettes (Codex, feat/ui-polish)
+
+- Four presets per mode, four overlapping swatches each, with a shortcut from Overview. Browser-local preferences apply at startup and follow system changes independently. Cobalt remains the default.
+- Web typecheck, Biome, 11 account/preferences browser tests, settings map and code rules passed. Checked final swatches and persistence at 360 and 1440 px. Ready for integration.
+
+## 2026-12-28 09:56 — White and cobalt light palette (Codex, feat/ui-polish)
+
+- Updated 57 light colors, improved chart bar and button hover contrast. Dark palette preserved.
+- Checked Home, Strategies, Portfolio and Trading at 360 and 1440 px in Chromium, with no overflow or console errors. Biome and web typecheck passed. Ready for design review.
+
+## 2026-12-28 09:54 — Black and cobalt dark palette (Codex, feat/ui-polish)
+
+- Replaced all 57 dark colors with neutral black surfaces, cobalt accents, red errors and orange on graphite. Adjusted dark button states and chart bars. Light theme unchanged.
+- Checked four mock pages in Chromium at 360 and 1440 px, no overflow or console errors. Biome and web typecheck passed. Ready for design review.
+
+## 2026-12-28 09:46 — Settings command palette (Codex, feat/ui-polish)
+
+- Adapted Origin UI command styling to the shared cmdk module. Added current-page shortcuts before typing, keyboard toggle and compact responsive navigation. Kept guarded navigation and existing Dialog.
+- Web typecheck, Biome, 6 code rules and 9 settings shell browser tests passed. Checked English and Ukrainian in Chromium at 360 and 1440 px. Ready for branch integration.
+
+## 2026-12-28 09:32 — Trading controls and compact API access icons (Codex, feat/ui-polish)
+
+- Split emergency stop and trading mode above limits, without a panel or dividers. Retained both confirmations. Reduced access icons and kept hover details.
+- Web typecheck and Biome passed. Checked mock paper/live layouts and dialogs in Chromium at 1440 and 360 px, and desktop access tooltip. No console errors. Ready for integration.
+
+## 2026-12-28 09:29 — Orange settings indicators (Codex, feat/ui-polish)
+
+- Used orange-500 for sidebar warning dots only. Checked Chromium at 1440 and 360 px on port 5212. No console errors. Ready for integration with the UI branch.
+
+## 2026-12-28 09:29 — Basket details and settings polish (Codex, feat/ui-polish)
+
+- Separated network costs and issuer comparison from same-chain fallback assets. Moved appearance to Overview with a redirect. Slimmed down trading mode, kept live transfer warnings, clarified client selection and key permissions, and stabilized key dialogs. No changes to execution or permissions.
+- Checked desktop and 360px in Chromium, light and dark, including mock live mode. Web unit tests (1806), targeted Playwright mock/mobile (131, then 53 reruns and a key size regression check), code rules, web typecheck and lint passed. Local mock preview on 5212.
+- Next: integrate the branch after review. No open questions.
+
 ## 2026-12-27 23:59 — `feat/telegram-mascot`: маскот в Telegram (Claude Code)
 
 - `scripts/mascot/telegram`: 32 настроения одной командой (`make.py`) в четыре пака: стикеры 512 px и эмодзи 100 px, неподвижные и движущиеся. Нужен `--ffmpeg`,

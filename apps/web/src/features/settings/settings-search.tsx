@@ -1,6 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useLocation } from "react-router";
+import { ArrowUpRightIcon, CornerDownLeftIcon, XIcon } from "lucide-react";
+import { DialogClose } from "@/components/ui/dialog";
+import { useEffect, useMemo, useState } from "react";
 import { Mascot } from "@/components/common/mascot";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Command, CommandKey, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useT } from "@/lib/i18n";
 import { useGuardedNavigate } from "./leave-guard";
 import { searchEntries, searchScore } from "./settings-map";
@@ -18,7 +21,8 @@ export function useSearchShortcut(open: () => void) {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey) return;
       const slash = e.key === "/" && !e.ctrlKey && !e.metaKey && !typingElsewhere(e.target);
-      const combo = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !document.querySelector("[role='alertdialog']");
+      const combo =
+        (e.ctrlKey || e.metaKey) && (e.code === "KeyK" || e.key.toLowerCase() === "k") && !e.repeat && !document.querySelector("[role='alertdialog']");
       if (!slash && !combo) return;
       e.preventDefault();
       open();
@@ -36,10 +40,17 @@ export function SettingsSearch({ open, onOpenChange }: { open: boolean; onOpenCh
   const t = useT();
   const go = useGuardedNavigate();
   const entries = useMemo(() => searchEntries(), []);
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    if (!open) setTyping(false);
+  }, [open]);
+  const { pathname } = useLocation();
+  const local = (e: (typeof entries)[number]) => !typing && e.to.startsWith(pathname + "#");
   const item = (e: (typeof entries)[number]) => {
-    const Icon = e.icon;
+    const Icon = local(e) ? ArrowUpRightIcon : e.icon;
     return (
       <CommandItem
+        className="min-h-11 cursor-pointer gap-3 px-3 py-2 sm:min-h-10 data-selected:bg-primary/10 [&>svg:last-child]:hidden"
         key={e.to}
         value={e.to}
         keywords={[t(e.label), e.words, e.page ? t(e.page) : ""]}
@@ -50,7 +61,10 @@ export function SettingsSearch({ open, onOpenChange }: { open: boolean; onOpenCh
       >
         <Icon className="text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{t(e.label)}</span>
-        {e.page && <span className="shrink-0 pl-3 text-xs text-muted-foreground">{t(e.page)}</span>}
+        {e.page && !local(e) && <span className="max-w-[40%] truncate text-xs text-muted-foreground">{t(e.page)}</span>}
+        <CommandKey aria-hidden="true" className="hidden sm:group-data-selected/command-item:inline-flex">
+          <CornerDownLeftIcon className="size-3" />
+        </CommandKey>
       </CommandItem>
     );
   };
@@ -60,17 +74,39 @@ export function SettingsSearch({ open, onOpenChange }: { open: boolean; onOpenCh
       onOpenChange={onOpenChange}
       title={t("settings.shell.search.placeholder")}
       description={t("settings.shell.search.shortcut")}
-      className="sm:max-w-xl"
+      className="h-[min(28rem,80dvh)]"
     >
-      <Command filter={(_, typed, [own = "", words = "", page = ""] = []) => searchScore(typed, own, words, page)}>
-        <CommandInput placeholder={t("settings.shell.search.placeholder")} />
-        <CommandList className="max-h-[min(24rem,60dvh)]">
-          <CommandEmpty className="flex flex-col items-center gap-2">
+      <Command
+        vimBindings={false}
+        loop
+        className="min-h-0 p-0"
+        filter={(_, typed, [own = "", words = "", page = ""] = []) =>
+          own.toLowerCase() === typed.trim().toLowerCase() ? 1 : searchScore(typed, own, words, page) * 0.95
+        }
+      >
+        <CommandInput palette onValueChange={(value) => setTyping(Boolean(value.trim()))} placeholder={t("settings.shell.search.placeholder")}>
+          <DialogClose
+            aria-label={t("common.close")}
+            className="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:size-auto"
+          >
+            <CommandKey aria-hidden="true" className="hidden sm:inline-flex">
+              Esc
+            </CommandKey>
+            <XIcon className="size-4 sm:hidden" aria-hidden="true" />
+          </DialogClose>
+        </CommandInput>
+        <CommandList className="min-h-0 max-h-none flex-1 overflow-y-auto overscroll-contain p-1.5 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-2">
+          <CommandEmpty className="flex flex-col items-center gap-2 pt-16 text-muted-foreground">
             <Mascot mood="look" live="once" className="size-18" />
             {t("settings.shell.search.empty")}
           </CommandEmpty>
-          <CommandGroup heading={t("settings.shell.search.pages")}>{entries.filter((e) => !e.page).map(item)}</CommandGroup>
-          <CommandGroup heading={t("settings.shell.search.sections")}>{entries.filter((e) => e.page).map(item)}</CommandGroup>
+          {!typing && <CommandGroup heading={t("settings.shell.rail")}>{entries.filter(local).map(item)}</CommandGroup>}
+          <CommandGroup className={typing ? "" : "mt-1 border-t border-border/60 pt-2"} heading={t("settings.shell.search.pages")}>
+            {entries.filter((e) => !e.page).map(item)}
+          </CommandGroup>
+          <CommandGroup className="mt-1 border-t border-border/60 pt-2 " heading={t("settings.shell.search.sections")}>
+            {entries.filter((e) => e.page && !local(e)).map(item)}
+          </CommandGroup>
         </CommandList>
       </Command>
     </CommandDialog>

@@ -45,7 +45,7 @@ describe("index.html boot script", () => {
   /** Runs the script the way the browser does before the first paint and returns the classes it put on <html>. */
   function boot(storage: ReturnType<typeof memoryStorage>, prefersDark = false): string[] {
     const classes = new Set<string>();
-    const documentElement = { classList: { toggle: (c: string, on: boolean) => void (on ? classes.add(c) : classes.delete(c)) } };
+    const documentElement = { dataset: {}, classList: { toggle: (c: string, on: boolean) => void (on ? classes.add(c) : classes.delete(c)) } };
     runInNewContext(script, { localStorage: storage, document: { documentElement }, matchMedia: () => ({ matches: prefersDark }) });
     return [...classes].sort();
   }

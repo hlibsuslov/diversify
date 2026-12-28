@@ -93,7 +93,7 @@ export function PurchaseBars({
                 "mx-auto w-[72%] max-w-8 rounded-t-md",
                 active === null && i === n - 1 && value > 0 && "bg-chart-1!",
                 value > 0
-                  ? "min-h-0.5 bg-chart-1/40 dark:bg-chart-1/55 dark:group-data-active:bg-chart-1 group-data-active:bg-chart-1"
+                  ? "min-h-0.5 bg-chart-1/70 dark:bg-chart-1/75 dark:group-data-active:bg-chart-1 group-data-active:bg-chart-1"
                   : "h-0.5 rounded-full bg-foreground/8 group-data-active:bg-foreground/25",
               )}
               style={value > 0 ? { height: `${(value / max) * 100}%` } : undefined}

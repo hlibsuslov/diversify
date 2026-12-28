@@ -128,8 +128,8 @@ export function SendReview({
           <ArrowUpFromLineIcon aria-hidden="true" className={cn("size-5", live ? "text-destructive" : "text-primary")} />
           {t("wallets.transfer.confirmTitle")}
         </span>
-        <span id="send-review-mode">
-          <ModeIndicator live={live} />
+        <span id="send-review-mode" data-live={live} className="data-[live=false]:sr-only">
+          <ModeIndicator live={live} className="text-xs" />
         </span>
       </div>
 
