@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 09:32 — Trading controls and compact API access icons (Codex, feat/ui-polish)
+
+- Split emergency stop and trading mode above limits, without a panel or dividers. Retained both confirmations. Reduced access icons and kept hover details.
+- Web typecheck and Biome passed. Checked mock paper/live layouts and dialogs in Chromium at 1440 and 360 px, and desktop access tooltip. No console errors. Ready for integration.
+
 ## 2026-12-28 09:29 — Orange settings indicators (Codex, feat/ui-polish)
 
 - Used orange-500 for sidebar warning dots only. Checked Chromium at 1440 and 360 px on port 5212. No console errors. Ready for integration with the UI branch.

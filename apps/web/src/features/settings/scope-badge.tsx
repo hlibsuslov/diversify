@@ -43,8 +43,12 @@ function AccessIcon({ icon: Icon, label, detail, variant }: { icon: LucideIcon; 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label} className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <Badge variant={variant} className="size-8 justify-center rounded-lg p-0 pointer-coarse:w-auto pointer-coarse:px-2 [&>svg]:size-4!">
+        <button
+          type="button"
+          aria-label={label}
+          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Badge variant={variant} className="size-5.5 justify-center rounded-md p-0 pointer-coarse:w-auto pointer-coarse:px-2 [&>svg]:size-3.5!">
             <Icon aria-hidden="true" />
             <span className="sr-only pointer-coarse:not-sr-only">{label}</span>
           </Badge>
