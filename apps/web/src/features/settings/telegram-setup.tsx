@@ -50,7 +50,7 @@ export function SetupForm() {
 
   return (
     <SettingsPanel>
-      <form onSubmit={submit} className="flex max-w-md flex-col gap-4" noValidate autoComplete="off">
+      <form onSubmit={submit} className="flex flex-col gap-4" noValidate autoComplete="off">
         <div className="flex flex-col gap-3">
           <TokenField value={botToken} onChange={setBotToken} error={errors.botToken} />
           <OwnerField
