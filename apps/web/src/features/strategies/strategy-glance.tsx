@@ -5,13 +5,14 @@ import { DestinationAvatar } from "@/components/common/destination-avatar";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAddressBook } from "@/hooks/use-address-book";
-import { formatPct, formatUsd, shortMiddle } from "@/lib/format";
+import { formatPct, formatUsd, shortMiddle, timeUntil } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { deliveryTargets } from "./lane-model";
 import { potProgress } from "./overview-model";
 import { nextBuyText } from "./strategy-card-parts";
+import { pendingRetry, TryNow } from "./try-now";
 import { idleLabel, potTarget } from "./strategy-state";
 import { Heading } from "./strategy-ui";
 import { TopUpLine } from "./top-up-line";
@@ -121,6 +122,7 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
   const target = potTarget(s);
   const progress = potProgress(pot, target);
   const next = s.enabled ? nextBuyText(s, t) : t(idleLabel(s));
+  const retry = pendingRetry(s);
   return (
     <div
       className={cn(
@@ -157,6 +159,12 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
         <span className="self-start">
           <WaitingReason reason={serverText(s.state.waitingReason)} />
         </span>
+      )}
+      {large && retry && (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+          {t("strategies.retry.next", { when: timeUntil(retry) })}
+          <TryNow strategy={s} />
+        </p>
       )}
       {large && s.enabled && s.state.topUp && <TopUpLine topUp={s.state.topUp} />}
     </div>

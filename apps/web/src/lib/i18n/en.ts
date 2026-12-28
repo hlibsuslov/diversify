@@ -923,6 +923,10 @@ export const en = {
     confirmations: "How many blocks must pass after a deposit before it counts.",
   },
   strategies: {
+    retry: {
+      next: "Next try {when}",
+      now: "Try now",
+    },
     health: { title: "Needs attention", period: "Last 30 days" },
     suggested: { title: "{setting}: {from} → {value} suggested.", none: "no limit", detail: "Nothing changes until you save." },
     fund: {

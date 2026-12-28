@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 2026-12-28 17:30, Claude: Try now for a failed buy, everything for one PR (feat/retry-now)
+
+- One branch for the next PR: feat/key-fields + codex/key-dialog + feat/strategy-align + this. feat/ui-polish was already in main.
+- `state.retryAt` says when a token set aside after a failed buy is looked at again; the owner's run-now ends such holds first (`RETRY_BY_HAND`, `releaseFailed`). Preview: `?mock=retry`.
+- Not merged: waits for the owner's word (the merge restarts the server and locks the vault).
+
 ## 2026-12-28 15:45, Codex: dark field contrast and neutral Test buttons (codex/key-dialog)
 
 - Dark editable controls share a fill across cards and dialogs. Removed the bright idle outline in Connections, kept its focus cue local and gave both Test actions a compact gray button with an activity icon. No changes to saving or money movement.

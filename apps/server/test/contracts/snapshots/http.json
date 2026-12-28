@@ -19383,6 +19383,12 @@
          "null"
         ]
        },
+       "retryAt": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
        "stockWaits": {
         "default": [],
         "items": {
@@ -20720,6 +20726,12 @@
       "potUsd": {
        "type": [
         "number",
+        "null"
+       ]
+      },
+      "retryAt": {
+       "type": [
+        "string",
         "null"
        ]
       },
@@ -37773,6 +37785,12 @@
         "potUsd": {
          "type": [
           "number",
+          "null"
+         ]
+        },
+        "retryAt": {
+         "type": [
+          "string",
           "null"
          ]
         },

@@ -921,6 +921,10 @@ export const uk: typeof en = {
     confirmations: "Скільки блоків має пройти після депозиту, щоб він зарахувався.",
   },
   strategies: {
+    retry: {
+      next: "Наступна спроба {when}",
+      now: "Спробувати зараз",
+    },
     health: { title: "Потребує уваги", period: "Останні 30 днів" },
     suggested: { title: "{setting}: пропонуємо {from} → {value}.", none: "без ліміту", detail: "Нічого не зміниться, доки ви не збережете." },
     fund: {

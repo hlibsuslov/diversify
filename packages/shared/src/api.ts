@@ -981,6 +981,8 @@ export const StrategyState = z.object({
   lastBatchAt: Iso.nullable(),
   /** Why the pot is waiting, if it is ("fee $0.84 > 2% of $12.10"). */
   waitingReason: z.string().nullable(),
+  /** When a buy that failed is next tried by itself; the owner may run it now. Null or absent: nothing to try. */
+  retryAt: Iso.nullable().optional(),
   /**
    * The strategy's stock tokens that its policy and limits keep from buying now, each with why: the session (with the time it
    * opens), a premium over the limit, no share price, a buy too small to pass the price check. Empty when none waits; absent from

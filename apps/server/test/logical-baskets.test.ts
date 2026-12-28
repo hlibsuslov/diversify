@@ -329,3 +329,29 @@ describe("a basket item and its alternatives", () => {
     expect(configFingerprint(app.store, app.store.getStrategy(sPlain.id)!)).toMatch(/^[0-9a-f]{16}$/);
   });
 });
+
+describe("a buy that didn't go through, tried again by hand", () => {
+  const refuse = (code: string) => app.executor.health.recordFailure("mock", PRIMARY, { code, class: "market", reason: "over the limit" });
+  const retryAt = async (id: string) => (await call<Strategy>("GET", `/api/strategies/${id}`)).body.state.retryAt;
+
+  it("says when the next look is, and the owner's run ends the wait and buys", async () => {
+    const w = await setupWallet();
+    const s = await strategyOf(w.id, (await basketOf([{ token: PRIMARY, weightBps: 10_000 }])).id);
+    const hold = refuse("price_impact");
+    expect(await depositUsdt(w, 10_000_000n)).toEqual([]);
+    expect(await retryAt(s.id)).toBe(new Date(hold.nextCheckAt).toISOString());
+
+    const run = await call<{ executions: number }>("POST", `/api/strategies/${s.id}/run-now`);
+    expect([run.status, run.body.executions]).toEqual([200, 1]);
+    expect(await retryAt(s.id)).toBeNull();
+  });
+
+  it("leaves a wait that is not a failed buy's", async () => {
+    const w = await setupWallet();
+    const s = await strategyOf(w.id, (await basketOf([{ token: PRIMARY, weightBps: 10_000 }])).id);
+    refuse("halted");
+    expect(await depositUsdt(w, 10_000_000n)).toEqual([]);
+    expect(await retryAt(s.id)).toBeNull();
+    expect((await call("POST", `/api/strategies/${s.id}/run-now`)).status).toBe(409);
+  });
+});

@@ -13,6 +13,7 @@ import { AttentionNotice } from "./attention-notice";
 import { BooksNotice } from "@/features/books/books-status";
 import { LaneProposalNotice } from "@/features/strategies/lane-proposal";
 import { HeldCallout } from "./held-callout";
+import { RetryNotice } from "./retry-notice";
 import { arrange, useHomeLayout, type WidgetId } from "./layout";
 import { SetupChecklist } from "./setup-checklist";
 import { WIDGETS } from "./widgets";
@@ -53,6 +54,7 @@ export default function HomePage() {
         <LaneStuckNotice />
         <LaneProposalNotice />
         {overview.data && <HeldCallout held={overview.data.counts.held} killSwitch={overview.data.killSwitch} live={overview.data.tradingMode === "live"} />}
+        <RetryNotice />
       </div>
       <SetupChecklist />
       {blocks.length === 0 && <EmptyPage title={t("home.customize.emptyTitle")} description={t("home.customize.emptyDesc")} />}

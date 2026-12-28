@@ -220,6 +220,10 @@ for (const how of ["transit", "refunded", "stuck"] as const) {
   const bsc = db.strategies.find((s) => s.id === "s_lanes")?.state.lanes.find((l) => l.chain === "bsc");
   if (bsc && how === "transit") Object.assign(bsc, { inTransitUsd: 5.8, owed: [] });
 }
+// ?mock=retry: the first strategy's buy failed and waits for its next try.
+if (flags.has("retry") && db.strategies[0]) {
+  Object.assign(db.strategies[0].state, { retryAt: new Date(Date.now() + 13 * 60_000).toISOString(), potUsd: db.strategies[0].state.potUsd || 25 });
+}
 // ?mock=small,nofee: the move waits on a fee that couldn't be read.
 if (flags.has("nofee"))
   for (const w of db.strategies.flatMap((s) => s.state.lanes.flatMap((l) => l.owed)))
@@ -2550,6 +2554,7 @@ route("POST", "/strategies/:id/preview", ({ params }) => previewOf(find(db.strat
 route("POST", "/strategies/:id/next-split", ({ params, body }) => nextSplitOf(find(db.strategies, params.id, "Strategy"), body.basket));
 route("POST", "/strategies/:id/run-now", ({ params }) => {
   const s = find(db.strategies, params.id, "Strategy");
+  s.state.retryAt = null;
   if ((s.state.potUsd ?? 0) === 0) throw new MockHttpError(400, "empty_pot", "The pot is empty.");
   return { executions: runBatch(s) };
 });

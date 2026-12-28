@@ -25,6 +25,8 @@ export function registerStrategyFundingRoutes(r: ZodApi, app: App): void {
     if (app.store.getSettings().killSwitch) throw new HttpError(409, "kill_switch", "Emergency stop is on");
     const s = strategyOr404(app, req.params.id);
     if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed", "Create a new strategy.");
+    // Only the owner's own press: an agent asking again and again must not wear the waits down.
+    if (isOwner(req)) app.scheduler.releaseFailed(s);
     const ids = await app.scheduler.run(s, forcedBy(req), keyBuyer(app, req));
     if (!ids.length) throw new HttpError(409, "nothing_to_do", app.scheduler.state(s).waitingReason ?? "The pot is empty");
     void app.executor.tick();
