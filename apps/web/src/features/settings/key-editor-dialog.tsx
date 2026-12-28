@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { ExternalLinkIcon, KeyRoundIcon, LockIcon, PlugZapIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, LockIcon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -102,12 +102,6 @@ export function KeyEditorDialog({
   }
 
   const title = env ? text.label : t(saved ? "settings.connections.keyDialog.replaceTitle" : "settings.connections.keyDialog.setUpTitle", { name: text.label });
-  const now = !saved
-    ? t("settings.connections.keyDialog.nowNone")
-    : env
-      ? t("settings.connections.keyDialog.nowEnv", { value: saved, env: item.effect })
-      : t("settings.connections.keyDialog.nowPanel", { value: saved });
-
   return (
     <Modal
       open={open}
@@ -115,9 +109,34 @@ export function KeyEditorDialog({
       size="md"
       figure={<Mascot mood={testMood(testing, result, typed)} live className="size-15" />}
       title={title}
-      description={text.purpose}
+      description={
+        <>
+          {text.purpose}{" "}
+          {!env && item.getItAt.startsWith("https://") ? (
+            <a href={item.getItAt} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-medium text-link hover:underline">
+              {t("settings.connections.keyDialog.getKey")}
+              <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">{t("auth.picker.newTab")}</span>
+            </a>
+          ) : (
+            <HelpLink topic="service-keys" />
+          )}
+        </>
+      }
       footer={
         <>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="ml-auto shrink-0"
+            loading={testing}
+            disabled={!typed && !saved}
+            onClick={() => void runTest()}
+          >
+            <ZapIcon data-icon="inline-start" aria-hidden="true" />
+            {typed ? t("settings.connections.keyDialog.testTyped") : saved ? t("settings.connections.keyDialog.testSaved") : t("settings.connections.test")}
+          </Button>
           <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
             {env ? t("common.close") : t("common.cancel")}
           </Button>
@@ -130,27 +149,19 @@ export function KeyEditorDialog({
       }
     >
       <form id={formId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
-        <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 text-sm">
-          <dt className="text-muted-foreground">{t("settings.connections.keyDialog.now")}</dt>
-          <dd className={saved ? "font-mono [overflow-wrap:anywhere]" : undefined}>{now}</dd>
-        </dl>
-
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col">
           {env ? (
-            <p className="text-sm text-muted-foreground">{t("settings.connections.envNote", { env: item.effect })}</p>
+            <p className="text-sm text-muted-foreground">
+              {saved && (
+                <span className="block font-mono text-foreground">{t("settings.connections.keyDialog.nowEnv", { value: saved, env: item.effect })}</span>
+              )}
+              {t("settings.connections.envNote", { env: item.effect })}
+            </p>
           ) : (
             <BareField
               id={fieldId}
               label={t("settings.connections.keyDialog.field")}
-              aside={
-                item.getItAt.startsWith("https://") && (
-                  <a href={item.getItAt} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 text-link hover:underline">
-                    {t("settings.connections.keyDialog.getKey")}
-                    <ExternalLinkIcon className="size-3" aria-hidden="true" />
-                    <span className="sr-only">{t("auth.picker.newTab")}</span>
-                  </a>
-                )
-              }
+              aside={saved && <span className="font-mono [overflow-wrap:anywhere]">{t("settings.connections.keyDialog.nowPanel", { value: saved })}</span>}
               note={
                 <span className="flex items-start gap-1.5">
                   <LockIcon className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
@@ -173,26 +184,10 @@ export function KeyEditorDialog({
             </BareField>
           )}
 
-          <div className="flex items-center justify-between gap-x-3">
-            <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0 px-3">
-              {result && <CheckLine result={result} />}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="ml-auto shrink-0"
-              loading={testing}
-              disabled={!typed && !saved}
-              onClick={() => void runTest()}
-            >
-              <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
-              {typed ? t("settings.connections.keyDialog.testTyped") : saved ? t("settings.connections.keyDialog.testSaved") : t("settings.connections.test")}
-            </Button>
+          <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0 px-3 *:pt-2">
+            {result && <CheckLine result={result} />}
           </div>
         </div>
-
-        <HelpLink topic="service-keys" className="self-start px-3" />
 
         {failure && (
           <Alert variant="destructive">

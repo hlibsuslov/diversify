@@ -3655,8 +3655,6 @@ export const uk: typeof en = {
         getKey: "Отримати ключ",
         setUpTitle: "Налаштувати: {name}",
         replaceTitle: "Замінити: {name}",
-        now: "Зараз",
-        nowNone: "Не задано",
         nowPanel: "{value}, збережено тут",
         nowEnv: "{value}, із {env}",
         field: "Новий ключ",

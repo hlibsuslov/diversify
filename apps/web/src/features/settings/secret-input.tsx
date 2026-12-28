@@ -7,7 +7,8 @@ import { BARE } from "./bare-field";
 /** Plain-http panels have no clipboard to read; there the keyboard or the phone's own menu pastes. */
 const canPaste = () => typeof navigator !== "undefined" && window.isSecureContext && typeof navigator.clipboard?.readText === "function";
 
-const INSIDE =
+/** A button that stands inside a field. */
+export const INSIDE =
   "flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring/60";
 
 /** Paste, offered only where the browser lets the page read the clipboard. */

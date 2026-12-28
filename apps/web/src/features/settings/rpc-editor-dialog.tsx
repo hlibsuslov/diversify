@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlugZapIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlusIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -28,7 +28,7 @@ import {
 } from "./connections-model";
 import type { ProviderText } from "./connections-text";
 import { BARE, BareField } from "./bare-field";
-import { PasteButton } from "./secret-input";
+import { INSIDE, PasteButton } from "./secret-input";
 import { HelpLink } from "@/features/help/help-link";
 
 const NO_URLS: string[] = [];
@@ -224,7 +224,11 @@ export function RpcEditorDialog({
       size="md"
       figure={<TestedMascot testing={testing} typed={typed} current={current} list={list} results={results} />}
       title={text.label}
-      description={text.purpose}
+      description={
+        <>
+          {text.purpose} <HelpLink topic="rpc" />
+        </>
+      }
       footer={
         <>
           <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
@@ -250,12 +254,13 @@ export function RpcEditorDialog({
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="ghost"
+                className="text-link"
                 loading={testing}
                 disabled={list.length === 0 && item.source === "none"}
                 onClick={() => void runTest()}
               >
-                <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
+                <ZapIcon data-icon="inline-start" aria-hidden="true" />
                 {list.length === 0 ? t("settings.connections.rpcDialog.testCurrent") : t("settings.connections.rpcDialog.testAll")}
               </Button>
             </div>
@@ -370,16 +375,17 @@ export function RpcEditorDialog({
                   autoComplete="off"
                   aria-invalid={error !== null || undefined}
                 />
-                <PasteButton className="absolute top-1.5 right-1" onPaste={(text) => changeDraft(typed ? `${draft.trimEnd()}\n${text}` : text)} />
+                {typed ? (
+                  <button type="button" className={cn(INSIDE, "absolute top-1.5 right-1 text-link")} onClick={() => void add()}>
+                    <PlusIcon className="size-3.5" aria-hidden="true" />
+                    {t("settings.connections.rpcDialog.add")}
+                  </button>
+                ) : (
+                  <PasteButton className="absolute top-1.5 right-1" onPaste={changeDraft} />
+                )}
               </div>
             </BareField>
-            <Button type="button" size="sm" variant="secondary" className="self-end" disabled={!typed} onClick={() => void add()}>
-              <PlusIcon data-icon="inline-start" aria-hidden="true" />
-              {t("settings.connections.rpcDialog.add")}
-            </Button>
           </div>
-
-          <HelpLink topic="rpc" />
 
           {failure && (
             <Alert variant="destructive">

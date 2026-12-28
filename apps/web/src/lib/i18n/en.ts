@@ -3644,8 +3644,6 @@ export const en = {
         getKey: "Get a key",
         setUpTitle: "Set up {name}",
         replaceTitle: "Replace {name}",
-        now: "Now",
-        nowNone: "Not set",
         nowPanel: "{value}, saved here",
         nowEnv: "{value}, from {env}",
         field: "New key",

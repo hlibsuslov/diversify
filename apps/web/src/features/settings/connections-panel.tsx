@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { KeyRoundIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
+import { InfoIcon, KeyRoundIcon, PencilIcon, PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { CHAINS, JUPITER_MIN_INTERVAL_MS, type ChainKey } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -137,15 +137,7 @@ function RpcRow({ item }: { item: ProviderItem }) {
       }
       actions={
         <>
-          <Button
-            type="button"
-            variant="outline"
-            aria-haspopup="dialog"
-            aria-label={t("settings.connections.rowAction", { action, name: text.label })}
-            onClick={() => setOpen(true)}
-          >
-            {action}
-          </Button>
+          <RowAction icon={item.source === "none" ? PlusIcon : PencilIcon} label={action} name={text.label} onClick={() => setOpen(true)} />
           <RpcEditorDialog item={item} text={text} open={open} onOpenChange={setOpen} />
         </>
       }
@@ -156,6 +148,25 @@ function RpcRow({ item }: { item: ProviderItem }) {
       </div>
       {chain === "solana" && (item.source === "default" || item.source === "none") && <Hint>{t("settings.connections.items.rpc.speedSolana")}</Hint>}
     </Row>
+  );
+}
+
+/** A row's one action: an icon and a word, no ground under them. */
+function RowAction({ icon: Icon, label, name, onClick }: { icon: LucideIcon; label: string; name: string; onClick: () => void }) {
+  const t = useT();
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="text-link"
+      aria-haspopup="dialog"
+      aria-label={t("settings.connections.rowAction", { action: label, name })}
+      onClick={onClick}
+    >
+      <Icon data-icon="inline-start" aria-hidden="true" />
+      {label}
+    </Button>
   );
 }
 
@@ -192,15 +203,12 @@ function KeyRow({ item }: { item: ProviderItem }) {
       }
       actions={
         <>
-          <Button
-            type="button"
-            variant="outline"
-            aria-haspopup="dialog"
-            aria-label={t("settings.connections.rowAction", { action, name: text.label })}
+          <RowAction
+            icon={item.source === "env" ? InfoIcon : item.source === "none" ? PlusIcon : PencilIcon}
+            label={action}
+            name={text.label}
             onClick={() => setOpen(true)}
-          >
-            {action}
-          </Button>
+          />
           {item.source === "panel" && (
             <Button
               type="button"
