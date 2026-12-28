@@ -15,7 +15,7 @@ import { type BoundsErrors, changeOf, draftOf, missingFor } from "./key-bounds-m
 export function KeyBoundsDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
   return (
     <Dialog open={apiKey !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex h-[min(40rem,90dvh)] max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl">
+      <DialogContent className="flex h-[min(40rem,90dvh)] max-h-[90dvh] flex-col overflow-y-auto sm:max-w-xl">
         {apiKey && <BoundsForm key={apiKey.id} apiKey={apiKey} onClose={onClose} />}
       </DialogContent>
     </Dialog>
@@ -54,7 +54,7 @@ function BoundsForm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }
         <DialogDescription>{t("settings.keys.boundsDesc")}</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" noValidate>
-        <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
+        <div className="-mx-2 flex min-h-32 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
           <KeyBoundsFields
             id="edit-key"
             remote={apiKey.remote}

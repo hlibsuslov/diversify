@@ -26,6 +26,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **Color palettes**: four for light and four for dark, chosen separately in Settings › Account. The dark theme is black now.
+- **Strategies are two in a row**, each card with its pot, rules and basket. Settings pages, notices on Home and sign-in wallets are tidier.
 - **Deposit addresses on Home** are two calm lines each: gas as the swaps it pays for, with the balance and address in tooltips; a strategy on several
   chains opens to its addresses.
 - **The first block of Home**: the total bought, a period you choose, its purchases as bars, and four figures without lines or small charts. Success rate, fee

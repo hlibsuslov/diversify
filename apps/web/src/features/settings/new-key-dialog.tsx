@@ -79,12 +79,12 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           onOpenChange(next);
         }}
       >
-        <DialogContent className="flex h-[min(40rem,90dvh)] max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl">
+        <DialogContent className="flex h-[min(40rem,90dvh)] max-h-[90dvh] flex-col overflow-y-auto sm:max-w-xl">
           <FigureHeader mood={writingMood(name)} title={t("settings.shell.newKey.title")}>
             {t("settings.shell.newKey.desc")}
           </FigureHeader>
           <form onSubmit={submit} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" noValidate>
-            <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
+            <div className="-mx-2 flex min-h-32 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
               <Field className="gap-1.5">
                 <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
                 <Input

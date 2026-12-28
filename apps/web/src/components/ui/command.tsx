@@ -1,7 +1,5 @@
 "use client";
 
-import type { DialogProps } from "@radix-ui/react-dialog";
-import { MagnifyingGlassIcon } from "@radix-ui/react-icons";
 import type * as React from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { cn } from "cn";
@@ -27,7 +25,7 @@ function CommandDialog({
   className,
   showCloseButton = false,
   ...props
-}: DialogProps & {
+}: React.ComponentProps<typeof Dialog> & {
   title?: string;
   description?: string;
   className?: string;
@@ -53,7 +51,7 @@ function CommandInput({ className, palette, children, ...props }: React.Componen
   if (palette)
     return (
       <div data-slot="command-input-wrapper" className="flex shrink-0 items-center gap-3 border-b border-border/70 px-5">
-        <MagnifyingGlassIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <SearchIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <CommandPrimitive.Input
           data-slot="command-input"
           className={cn("h-13 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm", className)}
