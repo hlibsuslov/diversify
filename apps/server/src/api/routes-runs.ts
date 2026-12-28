@@ -156,7 +156,7 @@ function buysWithin(forUsd: number | null, smallest: number | null, worth: numbe
 
 const moreTokens = (worth: number | null): string =>
   worth
-    ? `"auto" counts buys of $${worth.toFixed(4)} or more, whose fee is a quarter of the limit; the tokens left out go first in the next batches.`
+    ? `"auto" counts buys of $${worth.toFixed(4)} or more, the smallest worth making at this fee; the tokens left out go first in the next batches.`
     : "More money, or a higher fee limit, buys more tokens per batch.";
 
 /**
@@ -186,7 +186,7 @@ async function allocationOf(app: App, s: StrategyRow, funding: Preflight["fundin
   const feeUsd = fee === null ? null : await app.prices.valueUsd(s.chain, NATIVE, fee).catch(() => null);
   const feePct = planFeePct(s);
   const smallest = feeUsd === null ? null : minBuyUsd(feeUsd, feePct);
-  const worth = s.maxAssetsPerBuy === "auto" && s.catchUpBps === 0 && feeUsd !== null ? minBuyUsd(feeUsd, worthFeePct(s)) : null;
+  const worth = s.maxAssetsPerBuy === "auto" && s.catchUpBps === 0 && feeUsd !== null ? minBuyUsd(feeUsd, worthFeePct(s, feeUsd)) : null;
   const byFees = buysWithin(forUsd, smallest, worth);
   const setting = typeof s.maxAssetsPerBuy === "number" ? s.maxAssetsPerBuy : items;
   const feasible = byFees === null ? null : Math.min(items, byFees);

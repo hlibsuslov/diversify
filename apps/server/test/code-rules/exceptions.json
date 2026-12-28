@@ -100,7 +100,7 @@
     "apps/server/src/engine/bridge.ts resolveLane": 28,
     "apps/server/src/engine/bridge.ts stepBridgePending": 31,
     "apps/server/src/engine/bridge.ts track": 28,
-    "apps/server/src/engine/buy-checks.ts checkQuote": 122,
+    "apps/server/src/engine/buy-checks.ts checkQuote": 121,
     "apps/server/src/engine/convert.ts out": 39,
     "apps/server/src/engine/costs.ts batchCosts": 28,
     "apps/server/src/engine/crosschain.ts bridgeOption": 34,
@@ -134,7 +134,7 @@
     "apps/server/src/engine/reconcile.ts repairOrphans": 49,
     "apps/server/src/engine/scheduler.ts fitRent": 27,
     "apps/server/src/engine/scheduler.ts plan.legs.forEach((leg, i) => {": 30,
-    "apps/server/src/engine/scheduler.ts planFree": 148,
+    "apps/server/src/engine/scheduler.ts planFree": 139,
     "apps/server/src/engine/scheduler.ts planPot": 46,
     "apps/server/src/engine/scheduler.ts this.store.transaction(() => {": 118,
     "apps/server/src/engine/stock-waits.ts stockWaits": 32,
@@ -201,7 +201,7 @@
     "packages/shared/src/market-data.ts marketFigures": 42,
     "packages/shared/src/placement-compare.ts return ranked.map((o) => {": 29,
     "packages/shared/src/placement-compare.ts whyOf": 41,
-    "packages/shared/src/placement.ts checksOf": 91,
+    "packages/shared/src/placement.ts checksOf": 86,
     "packages/shared/src/portfolio.ts buildPortfolio": 38
   },
   "long": {

@@ -56,7 +56,7 @@ export const TICKERS = [
 ] as const;
 /** No reference price from the issuer (it answers null), and no other source configured. */
 export const NO_REFERENCE = new Set(["NOW", "IBM"]);
-/** A pool of $10 a side: $0.19 moves the price by about 2%, over the 1% limit. */
+/** A pool of $5 a side: $0.19 moves the price by about 4%, over the 1% limit and the small change a buy may pass it by (ADR 0034). */
 export const THIN = new Set(["ORCL", "CRM"]);
 export const tokenOf = (ticker: string) => `0x${(0xf00 + TICKERS.indexOf(ticker as (typeof TICKERS)[number])).toString(16).padStart(40, "0")}`;
 export const INTU = tokenOf("INTU");
@@ -88,7 +88,7 @@ export async function registerBasketTokens(): Promise<void> {
       name: `${ticker} xStock`,
       decimals: 8,
       priceUsd: 200,
-      ...(THIN.has(ticker) ? { poolDepthUsd: 10 } : {}),
+      ...(THIN.has(ticker) ? { poolDepthUsd: 5 } : {}),
     });
     await app.catalog.ensure("mock", address);
     app.store.setTokenStock("mock", address, {

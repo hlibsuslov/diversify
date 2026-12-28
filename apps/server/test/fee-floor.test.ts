@@ -869,7 +869,7 @@ describe("one approval for the buys of a batch through one router", () => {
     expect(one.map(amountUsd)).toEqual([expect.closeTo(4.7, 2)]);
   });
 
-  it("a fee that rose by a fifth since the plan still lets every leg through; by a half it returns the money", async () => {
+  it("a fee that rose by a fifth since the plan still lets every leg through, by a half it is small change over the limit; doubled, it returns the money", async () => {
     const items = [
       { token: AAVE!, weightBps: 7_000 },
       { token: UNI!, weightBps: 3_000 },
@@ -879,9 +879,14 @@ describe("one approval for the buys of a batch through one router", () => {
     issueFees(0.0216 * 1.2, 0.0072 * 1.2);
     expect((await drive(legs)).map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
     mainnetFees();
+    // $0.0324 on a $1.41 buy: 2.3% against 2%, $0.004 over (ADR 0034).
+    const half = await deposit(w, mUSD, usd(4.7));
+    issueFees(0.0216 * 1.5, 0.0072 * 1.5);
+    expect((await drive(half)).map((e) => e.status)).toEqual(["confirmed", "confirmed"]);
+    mainnetFees();
     const again = await deposit(w, mUSD, usd(4.7));
     expect(again).toHaveLength(2);
-    issueFees(0.0216 * 1.5, 0.0072 * 1.5);
+    issueFees(0.0216 * 2, 0.0072 * 2);
     const [large, small] = await drive(again);
     expect(large!.status).toBe("confirmed");
     expect(small!).toMatchObject({ status: "skipped", txs: [] });

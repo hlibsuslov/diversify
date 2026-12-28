@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { owedAfter, splitBatch, type SplitInput } from "../src/engine/allocator.ts";
+import { worthFeePct } from "../src/engine/execution-mode.ts";
 import { minBuyUsd } from "../src/engine/fees.ts";
 
-// ADR 0024: "auto" counts only buys whose network fee is at most a quarter of the fee limit. A pot that can't make one such buy still buys
-// one token within the whole limit, and the ledger of ADR 0016 gives every token its turn.
+// ADR 0024 and 0034: "auto" counts only buys whose network fee is at most a quarter of the fee limit, or at most a cent for a buy of ten
+// cents or more within it. A pot that can't make one such buy still buys one token within the whole limit, and the ledger of ADR 0016
+// gives every token its turn.
 
 const items = (weights: number[]) => weights.map((weightBps, i) => ({ token: `T${i}`, weightBps }));
 const equal = (n: number) => {
@@ -72,6 +74,50 @@ describe("a buy worth making", () => {
   });
 });
 
+describe("the smallest buy worth making", () => {
+  it("a quarter of the limit where the fee is over a cent; within the limit and ten cents or more where it is not", () => {
+    // Ethereum at $0.029: as ADR 0024 has it.
+    expect(worthUsdOf(0.029)).toBeCloseTo(5.8, 6);
+    // BNB Smart Chain at $0.0064: the smallest buy within the limit, where a quarter asked for $1.28.
+    expect(worthUsdOf(0.0064)).toBeCloseTo(0.32, 6);
+    // Solana at $0.00095: ten cents, not the $0.0475 the limit allows, and not the $0.19 of a quarter.
+    expect(worthUsdOf(0.00095)).toBeCloseTo(0.1, 6);
+    // Where a quarter already allows less than ten cents it still does: nothing is asked for that wasn't before.
+    expect(worthUsdOf(0.0001)).toBeCloseTo(0.02, 6);
+  });
+
+  it("never less than the fee limit allows, never more than a quarter of it asked for", () => {
+    for (const maxFeePct of [0.5, 1, 2, 5, 10])
+      for (let fee = 0.0001; fee < 0.1; fee *= 1.13) {
+        const worth = worthUsdOf(fee, maxFeePct);
+        expect(worth).toBeGreaterThanOrEqual(minBuyUsd(fee, maxFeePct) - 1e-12);
+        expect(worth).toBeLessThanOrEqual(minBuyUsd(fee, maxFeePct / 4) + 1e-12);
+      }
+  });
+
+  // The weights of both live Titans baskets, and the fees of the live buys up to 2026-12-28; limit 2%.
+  const TITANS = [1_200, 1_200, 1_100, 1_000, 800, 800, 800, 600, 500, 500, 400, 400, 300, 200, 200];
+  it.each([
+    { chain: "BNB Smart Chain", feeUsd: 0.0064, usd: 5, was: 3, now: 8 },
+    { chain: "BNB Smart Chain", feeUsd: 0.0064, usd: 10, was: 6, now: 12 },
+    { chain: "Solana", feeUsd: 0.00095, usd: 5, was: 12, now: 15 },
+    { chain: "Solana", feeUsd: 0.00095, usd: 1, was: 4, now: 7 },
+    { chain: "Ethereum", feeUsd: 0.029, usd: 5, was: 1, now: 1 },
+    { chain: "Ethereum", feeUsd: 0.029, usd: 10, was: 1, now: 1 },
+  ])("$$usd into the 15 titans on $chain: $now tokens where a quarter alone gave $was", ({ feeUsd, usd, was, now }) => {
+    const i = auto({ items: items(TITANS), batchUsd: usd, minLegUsd: minBuyUsd(feeUsd, LIMIT_PCT) });
+    expect(splitBatch({ ...i, worth: { minLegUsd: minBuyUsd(feeUsd, LIMIT_PCT / 4) } }).length).toBe(was);
+    expect(splitBatch({ ...i, worth: { minLegUsd: worthUsdOf(feeUsd) } }).length).toBe(now);
+  });
+
+  it("a dollar on Solana is no dust: 7 buys of ten cents or more, where the limit alone makes 10 from five cents", () => {
+    const i = auto({ items: items(TITANS), batchUsd: 1, minLegUsd: minBuyUsd(0.00095, LIMIT_PCT) });
+    expect(splitBatch({ ...i, worth: undefined }).length).toBe(10);
+    const worth = { ...i, worth: { minLegUsd: worthUsdOf(0.00095) } };
+    for (const usd of usdOf(worth, splitBatch(worth))) expect(usd).toBeGreaterThanOrEqual(0.1);
+  });
+});
+
 /** Seeded, so a failure repeats. */
 function rng(seed: number) {
   let a = seed;
@@ -93,7 +139,9 @@ const LANES = [
   { name: "ethereum", feeUsd: 0.0288 },
 ] as const;
 const LIMIT_PCT = 2;
-const QUARTER = 4;
+/** The smallest buy worth making at a fee, USD, by the engine's own rule. */
+const worthUsdOf = (feeUsd: number, maxFeePct = LIMIT_PCT) =>
+  minBuyUsd(feeUsd, (fee) => worthFeePct({ executionMode: "adaptive", maxAssetsPerBuy: "auto", maxFeePct }, fee));
 
 interface LaneRun {
   list: { token: string; weightBps: number }[];
@@ -157,7 +205,7 @@ function day(lane: LaneRun, depositUsd: number, thrifty: boolean): void {
     maxAssets: "auto",
     minLegUsd: min,
     owedUsd: lane.owed,
-    ...(thrifty ? { worth: { minLegUsd: min * QUARTER } } : {}),
+    ...(thrifty ? { worth: { minLegUsd: worthUsdOf(lane.feeUsd) } } : {}),
   };
   const legs = splitBatch(i);
   // Nothing that bought before waits now: the pot is held only below one smallest buy.
@@ -172,7 +220,7 @@ function day(lane: LaneRun, depositUsd: number, thrifty: boolean): void {
   for (const l of legs) {
     const usd = (l.shareBps / 10_000) * lane.pot;
     // Each buy is worth making, or it is the one buy of a pot that can't make such a one.
-    if (thrifty) expect(usd >= min * QUARTER - 1e-9 || legs.length === 1).toBe(true);
+    if (thrifty) expect(usd >= worthUsdOf(lane.feeUsd) - 1e-9 || legs.length === 1).toBe(true);
     expect(usd).toBeGreaterThanOrEqual(min - 1e-9);
     lane.bought.set(l.token, (lane.bought.get(l.token) ?? 0) + usd);
     lane.since.set(l.token, 0);
@@ -187,7 +235,7 @@ function day(lane: LaneRun, depositUsd: number, thrifty: boolean): void {
 
 /** After the last day: how long each token went without a buy, and how much it was owed, against the size of one buy. */
 function measure(lane: LaneRun, depositUsd: number): void {
-  const buyUsd = Math.max(minBuyUsd(lane.feeUsd, LIMIT_PCT) * QUARTER, lane.largestPot);
+  const buyUsd = Math.max(worthUsdOf(lane.feeUsd), lane.largestPot);
   for (const { token, weightBps } of lane.list) {
     const stretch = lane.stretch.get(token) ?? 0;
     lane.longest = Math.max(lane.longest, stretch);
@@ -225,19 +273,19 @@ function run(seed: number, n: number, depositUsd: number, days: number, skewed: 
 }
 
 describe("months of deposits into 55 to 60 tokens on three lanes", () => {
-  it("$10 a day into 55 equal tokens for 180 days: the fees fall by two fifths and every token is bought within its lane's round", () => {
+  it("$10 a day into 55 equal tokens for 180 days: a fee of a cent or less no longer keeps a token out, and every token is bought within its lane's round", () => {
     const before = run(1, 55, 10, 180, false, false);
     const after = run(1, 55, 10, 180, false, true);
     console.info(
       `fewer-larger $10 x 55: fees ${before.feePct.toFixed(2)}% -> ${after.feePct.toFixed(2)}%, buys a month ${Math.round(before.buys / 6)} -> ${Math.round(after.buys / 6)}, longest without a buy ${after.lanes.map((l) => l.longest).join(" / ")} days (before ${before.lanes.map((l) => l.longest).join(" / ")})`,
     );
-    expect(before.feePct).toBeGreaterThan(1);
-    expect(after.feePct).toBeLessThan(0.65);
-    expect(after.buys).toBeLessThan(before.buys);
+    // By the quarter alone (ADR 0024) this basket paid 0.63% and BNB Smart Chain bought 2 of its 17 a day: $0.04 a day saved.
+    expect(after.feePct).toBeLessThan(1.05);
+    expect(after.buys).toBe(before.buys);
     for (const lane of after.lanes) for (const { token } of lane.list) expect(lane.bought.get(token) ?? 0, token).toBeGreaterThan(0);
-    // Solana buys its 27 every day; BNB Smart Chain 2 of 17 a day where it bought 10; Ethereum 1 of 11, as it did. A round is not always in
-    // the same order (one weight is a basis point larger), so a token can wait nearly two.
-    expect(after.lanes.map((l) => l.longest)).toEqual([1, 17, 20]);
+    // Solana buys its 27 every day; BNB Smart Chain 10 of 17; Ethereum, whose fee is over a cent, 1 of 11. A round is not always in the
+    // same order (one weight is a basis point larger), so a token can wait nearly two.
+    expect(after.lanes.map((l) => l.longest)).toEqual([1, 3, 20]);
     expect(before.lanes.map((l) => l.longest)).toEqual([1, 3, 20]);
   });
 
@@ -289,7 +337,7 @@ describe("with a catch-up speed the count is ADR 0016's", () => {
         maxAssets: "auto",
         minLegUsd: min,
         owedUsd: o.catchUpBps > 0 ? undefined : owed,
-        ...(o.worth ? { worth: { minLegUsd: min * QUARTER } } : {}),
+        ...(o.worth ? { worth: { minLegUsd: worthUsdOf(o.feeUsd) } } : {}),
       };
       const legs = splitBatch(i);
       picks.push(legs.map((l) => `${l.token}:${l.shareBps}`).join());
@@ -353,7 +401,7 @@ describe("with a catch-up speed the count is ADR 0016's", () => {
       weights[1]! += 10_000 - weights.reduce((a, b) => a + b, 0);
       const usd = [2, 5, 10, 25, 50, 100][Math.floor(r() * 6)]!;
       const feeUsd = LANES[seed % 3]!.feeUsd;
-      const worthUsd = minBuyUsd(feeUsd, LIMIT_PCT) * QUARTER;
+      const worthUsd = worthUsdOf(feeUsd);
       // Long enough for the 1% token's share to add up to three buys worth making (or three pots).
       const days = Math.max(365, Math.ceil((3 * Math.max(worthUsd, usd)) / (usd * 0.01)) + 1);
       const what = `seed ${seed}: ${n} tokens, $${usd}, fee $${feeUsd}, ${days} days`;

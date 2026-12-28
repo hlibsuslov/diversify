@@ -1,4 +1,4 @@
-import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
+import { buysWithoutReference, NATIVE, softAllowanceUsd, softLimitPct, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
 import type { AssetHoldDetail, SeenFee, StrategyRow } from "../db/store.ts";
 import { mintSaysHalt, type TokenCatalog } from "../tokens/catalog.ts";
@@ -129,8 +129,24 @@ export interface QuoteCheckInput {
    * stockRules value; without a strategy and without this, the premium isn't checked, as for a manual buy.
    */
   maxPremiumPct?: number | null;
+  /** An automatic buy: small change over the impact limit doesn't refuse it (softLimitPct, ADR 0034). Any other buy is held to the limit as it is. */
+  smallChange?: boolean;
   /** Quoted with venues left out: held to the impact limit alone, since a refusal only means every venue is asked again. */
   venuesExcluded?: boolean;
+}
+
+/** The impact limit with the buy's small change: it is what refuses, while a refusal names the owner's limit. */
+const impactLimitBps = (i: QuoteCheckInput): number => (i.smallChange ? softLimitPct(i.maxImpactBps / 100, i.usdIn) * 100 : i.maxImpactBps);
+
+function overImpact(impactBps: number | null, maxImpactBps: number, limitBps: number): Verdict | null {
+  if (impactBps === null || impactBps <= limitBps) return null;
+  const reason = `Price impact ${(impactBps / 100).toFixed(2)}% exceeds the ${(maxImpactBps / 100).toFixed(2)}% limit`;
+  return overLimit(refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" }), {
+    kind: "price_impact",
+    measured: impactBps / 100,
+    limit: maxImpactBps / 100,
+    unit: "pct",
+  });
 }
 
 /**
@@ -148,6 +164,7 @@ async function haltedNow(catalog: TokenCatalog, token: Token): Promise<string | 
 
 export async function checkQuote(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput): Promise<Verdict> {
   const { quote } = i;
+  const limitBps = impactLimitBps(i);
   if (quote.expectedOut <= 0n) {
     return refuse(
       "no_route",
@@ -167,7 +184,8 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   const ourUsd = async (asset: string, amount: bigint): Promise<number | null> =>
     (await deps.prices.limitValueUsd(i.chain, asset, amount).catch(() => null)) ??
     (quote.dex === "jupiter" ? await deps.prices.lastValueUsd(i.chain, asset, amount).catch(() => null) : null);
-  const ownPrice = async (allowedBps: number): Promise<Verdict | null> => {
+  const ownPrice = async (roomBps: number): Promise<Verdict | null> => {
+    const allowedBps = i.maxImpactBps + roomBps;
     const [inUsd, outUsd] = await Promise.all([ourUsd(quote.assetIn, quote.amountIn), ourUsd(quote.assetOut, quote.expectedOut)]);
     // Our sources contradict each other: whatever the quote pays, nothing says that it is fair.
     const unclear = [quote.assetOut, quote.assetIn].find((a) => deps.prices.inConflict(i.chain, a));
@@ -179,7 +197,7 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
       return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
     }
-    if (inUsd === null || outUsd === null || inUsd <= 0 || outUsd >= inUsd * (1 - allowedBps / 10_000)) return null;
+    if (inUsd === null || outUsd === null || inUsd <= 0 || outUsd >= inUsd * (1 - (limitBps + roomBps) / 10_000)) return null;
     const minUsd = smallBuyMinimum(inUsd, outUsd, allowedBps);
     const reason =
       `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(allowedBps / 100).toFixed(2)}% below our own prices` +
@@ -195,19 +213,12 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     );
   };
   if (aggregator) {
-    const refused = await ownPrice(i.maxImpactBps);
+    const refused = await ownPrice(0);
     if (refused) return refused;
   }
 
-  if (quote.priceImpactBps !== null && quote.priceImpactBps > i.maxImpactBps) {
-    const reason = `Price impact ${(quote.priceImpactBps / 100).toFixed(2)}% exceeds the ${(i.maxImpactBps / 100).toFixed(2)}% limit`;
-    return overLimit(refuse("price_impact", reason, { scope: "asset", code: "price_impact", class: "market" }), {
-      kind: "price_impact",
-      measured: quote.priceImpactBps / 100,
-      limit: i.maxImpactBps / 100,
-      unit: "pct",
-    });
-  }
+  const impact = overImpact(quote.priceImpactBps, i.maxImpactBps, limitBps);
+  if (impact) return impact;
 
   let reference: ReferenceRecord | undefined;
   if (i.token?.assetClass === "stock") {
@@ -349,7 +360,7 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
   // no impact, and it wins when the owner pinned its DEX or the better ones are left out. Impact leaves the pools' own fees out and this
   // comparison has them in, so they are added to what is allowed, with how far a fair price of ours may be off.
   if (!aggregator) {
-    const refused = await ownPrice(i.maxImpactBps + (i.venuesExcluded ? 0 : (quote.routeFeeBps ?? 0) + PRICE_TOLERANCE_BPS));
+    const refused = await ownPrice(i.venuesExcluded ? 0 : (quote.routeFeeBps ?? 0) + PRICE_TOLERANCE_BPS);
     if (refused) return refused;
   }
   return reference ? { ok: true, reference } : { ok: true };
@@ -387,6 +398,8 @@ export async function checkFee(
     usdIn: number;
     /** A buy of a shared fee budget (feePolicy portfolio, hybrid): its share, USD, which takes the place of maxFeePct of it. */
     allowanceUsd?: number;
+    /** An automatic buy: small change over its limit doesn't refuse it (ADR 0034). */
+    smallChange?: boolean;
   },
 ): Promise<Verdict & { feeUsd?: number | null; fee?: bigint | null }> {
   const next = await buyFee(i.driver, i.level, i.assetIn, {
@@ -408,7 +421,7 @@ export async function checkFee(
     const reason = fee === null ? "the network fee can't be estimated right now" : "the network fee can't be valued in dollars right now";
     return { ...refuse("fee_unknown", reason, { scope: "strategy", cooldownMs: 2 * 60_000 }), feeUsd, fee };
   }
-  if (feeUsd <= allowed) return { ok: true, feeUsd, fee };
+  if (feeUsd <= (i.smallChange ? softAllowanceUsd(allowed) : allowed)) return { ok: true, feeUsd, fee };
   const reason =
     i.allowanceUsd !== undefined
       ? `fee ~${usdText(feeUsd)} is over this ${usdText(i.usdIn)} buy's share of the batch's fee budget (${usdText(i.allowanceUsd)})`

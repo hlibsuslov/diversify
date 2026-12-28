@@ -3,6 +3,7 @@ import { MAX_BASKET_ITEMS } from "./api.ts";
 import { ChainKey } from "./chains.ts";
 import { isUsMarketOpen } from "./market-hours.ts";
 import { buyCostPct, DEFAULT_PLACEMENT_RULES, isMarketMakerVenue, MeasureWait, provesFailure, sizeFails } from "./placement.ts";
+import { softLimitPct } from "./soft-limit.ts";
 import { NO_FILL_STATUSES, quotedBothWays, type Tradability } from "./tradability.ts";
 
 /**
@@ -45,7 +46,7 @@ export const LiquidityProfile = z.object({
    * the size covering the buy doesn't. Never extrapolated: "tested up to" says how far it was measured.
    */
   comfortableUsd: z.number().nullable(),
-  /** The same at the placement limit (maxOneWayCostPct). */
+  /** The same at the placement limit (maxOneWayCostPct, with this buy's small change). */
   limitUsd: z.number().nullable(),
   /** That limit, %. */
   limitPct: z.number(),
@@ -101,13 +102,14 @@ function capacity(steps: LiquidityStep[], limitPct: number): number | null {
 
 export function liquidityProfile(chain: ChainKey, token: string, t: Tradability | null, opts: LiquidityProfileOptions): LiquidityProfile {
   const buyUsd = opts.buyUsd ?? 100;
-  const limit = opts.maxOneWayCostPct ?? 1.5;
+  const limitPct = opts.maxOneWayCostPct ?? 1.5;
+  const limit = softLimitPct(limitPct, buyUsd);
   const maxAge = (opts.maxAgeHours ?? 24) * 3_600_000;
   const base = {
     chain,
     token,
     buyUsd,
-    limitPct: limit,
+    limitPct,
     poolsUsd: opts.market?.poolsUsd ?? null,
     volume24hUsd: opts.market?.volume24hUsd ?? null,
   };
@@ -177,11 +179,12 @@ export function liquidityRefreshMs(t: Tradability): number {
  * doesn't fit proves nothing about a smaller buy. `limit`: the most the asker lets the buy cost, one way, %.
  */
 export function measurementCovers(t: Tradability, buyUsd: number, limit: number = DEFAULT_PLACEMENT_RULES.maxOneWayCostPct): boolean {
+  const maxPct = softLimitPct(limit, buyUsd);
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
   const below = sizes.filter((s) => s.usd < buyUsd).at(-1);
-  const smallerFails = below !== undefined && sizeFails(below, limit);
+  const smallerFails = below !== undefined && sizeFails(below, maxPct);
   const covering = sizes.find((s) => s.usd >= buyUsd && s.status !== "PROVIDER_UNAVAILABLE");
-  if (covering) return !sizeFails(covering, limit) || provesFailure(covering.usd, buyUsd, smallerFails);
+  if (covering) return !sizeFails(covering, maxPct) || provesFailure(covering.usd, buyUsd, smallerFails);
   const last = sizes.at(-1);
   return last !== undefined && NO_FILL_STATUSES.has(last.status);
 }
@@ -297,8 +300,9 @@ export function basketLiquidityAdvice(
     }
     // The largest smaller size that is comfortable: what one buy could be capped at.
     const smaller = p.steps.filter((s) => s.usd < covering.usd && s.costPct !== null && s.costPct <= COMFORT_COST_PCT).at(-1)?.usd ?? null;
-    if (covering.costPct === null || covering.costPct > p.limitPct) {
-      if (!provesFailure(covering.usd, buyUsd, smallerStepFails(p.steps, buyUsd, p.limitPct))) {
+    const limitPct = softLimitPct(p.limitPct, buyUsd);
+    if (covering.costPct === null || covering.costPct > limitPct) {
+      if (!provesFailure(covering.usd, buyUsd, smallerStepFails(p.steps, buyUsd, limitPct))) {
         out.push({ token: row.token, code: "unmeasured", buyUsd, boundUsd: null });
         continue;
       }

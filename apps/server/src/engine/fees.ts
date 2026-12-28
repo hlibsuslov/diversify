@@ -59,8 +59,11 @@ export async function buyFee(
   return opts.vault ? (fee * VAULT_FEE_NUM) / VAULT_FEE_DEN : fee;
 }
 
+/** The most a fee may be of its buy, %: one figure, or one that depends on the fee itself (worthFeePct). */
+export type FeeLimit = number | ((feeUsd: number) => number);
+
 /** The smallest buy whose fee stays within `maxFeePct` of it, USD. */
-export const minBuyUsd = (feeUsd: number, maxFeePct: number): number => feeUsd / (maxFeePct / 100);
+export const minBuyUsd = (feeUsd: number, maxFeePct: FeeLimit): number => feeUsd / ((typeof maxFeePct === "number" ? maxFeePct : maxFeePct(feeUsd)) / 100);
 
 /** A dollar amount for a message: cents from $0.10 up, two significant digits below (a fee of $0.024 is not "$0.02"). */
 export const usdText = (usd: number): string => `$${usd >= 0.1 ? usd.toFixed(2) : usd.toPrecision(2)}`;
@@ -110,7 +113,7 @@ export function feeFloor(assets: AssetFee[], maxFeePct: number, legsWanted: numb
 }
 
 /** The smallest leg of a batch spending `assets`, USD: the batch over the fewest legs one of its assets can pay for. */
-export function legFloor(assets: AssetFee[], maxFeePct: number): number {
+export function legFloor(assets: AssetFee[], maxFeePct: FeeLimit): number {
   const batchUsd = assets.reduce((s, a) => s + a.usd, 0);
   let fewest = Number.POSITIVE_INFINITY;
   for (const a of assets) {
@@ -171,7 +174,7 @@ export interface LegNeed extends PlannedRoute {
  * The smallest leg of each token whose last route is known. An allowance belongs to the wallet, the token paid with and the router, and
  * the executor approves what all open buys need at once (Executor.allowanceTarget): one leg pays the approval, the others only their swap.
  */
-export function legNeeds(assets: AssetFee[], maxFeePct: number, minTradeUsd: number, routes: ReadonlyMap<string, PlannedRoute>): Map<string, LegNeed> {
+export function legNeeds(assets: AssetFee[], maxFeePct: FeeLimit, minTradeUsd: number, routes: ReadonlyMap<string, PlannedRoute>): Map<string, LegNeed> {
   const need = (feeOf: (f: AssetFee) => number) =>
     Math.max(
       minTradeUsd,

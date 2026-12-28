@@ -1,6 +1,7 @@
 # ADR 0024: "auto" counts only buys worth making
 
-- Status: accepted; the decision was delegated by the owner on 2026-12-25
+- Status: accepted; the decision was delegated by the owner on 2026-12-25. Point 1 is changed by [ADR 0034](0034-small-change-over-a-limit.md): a fee of
+  a cent or less is worth paying within the limit. The figures below are of the rule before it
 - Date: 2026-12-25
 - Scope: `maxAssetsPerBuy` "auto" for real money with the catch-up off (`catchUpBps` 0, the default), in every execution mode; `engine/{allocator,execution-mode,scheduler}.ts`
 - Changes ADR 0016 point 1: how many tokens "auto" buys with a pot. Its ledger (point 2), the tokens that wait (point 3), the rule for

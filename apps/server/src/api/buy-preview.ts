@@ -86,7 +86,16 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
     }
     let verdict = await checkQuote(
       { prices: app.prices, catalog: app.catalog },
-      { chain: s.chain, quote, usdIn: base.usdValue, token, strategy: s, maxImpactBps: s.maxPriceImpactBps, minLiquidityUsd: s.minLiquidityUsd },
+      {
+        chain: s.chain,
+        quote,
+        usdIn: base.usdValue,
+        token,
+        strategy: s,
+        maxImpactBps: s.maxPriceImpactBps,
+        minLiquidityUsd: s.minLiquidityUsd,
+        smallChange: true,
+      },
     );
     if (verdict.ok && realMoney && base.usdValue !== null) {
       verdict = await checkFee(
@@ -99,6 +108,7 @@ export async function checkBuys(app: App, s: StrategyRow, w: WalletRow, plan: Ba
           vault: w.keySource === "contract",
           maxFeePct: s.maxFeePct,
           usdIn: base.usdValue,
+          smallChange: true,
         },
       );
     }
