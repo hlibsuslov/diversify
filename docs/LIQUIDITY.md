@@ -42,7 +42,12 @@ and the weight never changes by itself (ADR 0004).
   A pot in USDT is converted to USDC first when that fills better (PR #52), and the panel says "+ market maker" next to a thin pool
   (PR #56). A quote from a market maker can still be declined at fill time (last look).
 - *Where they trade (measured 2026-12-17).* Solana: xStocks and Ondo both deep to $10k. BNB Chain: bStocks deep for big names;
-  Ondo and xStocks there are not. Ethereum: Ondo for some names only. xStocks on Ethereum and BNB Chain: no usable size.
+  Ondo and xStocks there are not. Ethereum: Ondo for some names only. xStocks on Ethereum and BNB Chain: no usable size **in pools**.
+- *What market makers add (measured 2026-12-28, before the session).* Of 50 random xStocks at $100, pools filled 3 within 3% of the share. Market makers priced 20 on Solana (Jupiter's order venue; 15 as an order for a real
+  wallet, from about $10 up) and CoW Protocol 24 on Ethereum and 42 on BNB Chain. The engine buys only the first kind, only with `venues.jupiterOrder` on, and doesn't yet count it as proof for xStocks
+  ([why, and the proposal](design/liquidity-providers.md)). [The measurements](research/2026-12-28-stock-routes.md).
+- *A price only.* CoW's price is shown beside the others on Ethereum and BNB Chain. Nothing can be bought there from here, so it never makes a token buyable, never changes a grade or a status, and an outage of CoW leaves no size
+  "not measured". A price more than the impact limit under our own price, or with none of ours to compare, is no price: the line says why.
 - *No market at all.* Some issuer tokens exist on a chain where nobody trades them. KYIVx (Kyivstar xStock) on Solana is one:
   Jupiter answers "No routes found" to every buy (production, 2026-12-18, `HANDOFF.md`). This is a fact about the market, not a bug.
 
@@ -67,6 +72,7 @@ are usually thin (Wormhole UNI on Solana: 56.9% to buy $10k, 2026-12-17); when a
 | #56 | 2026-12-17 | Tradability and readiness judge the best executable path; "+ market maker" in the token list. |
 | #57 | 2026-12-17 | Placement by rules; liquidity as one profile per token (ADR 0003); thin tokens bought in slices (ADR 0004). |
 | #58 | 2026-12-18 | Baskets across chains (lanes); KyberSwap as a second EVM venue; cash stays where it landed. |
+| `feat/liquidity-providers` | 2026-12-28 | CoW Protocol's price on Ethereum and BNB Chain, a price only; a venue that is off and quotes far from our own price no longer reads as an alternative route. |
 | #72 (#64) | 2026-12-18 | Every status explained with an action in the panel; KYIVx-like "no market" said at once. |
 
 ## The liquidity chip
@@ -156,7 +162,7 @@ the chip takes that status's label ("No market here") and its table starts with 
 the placement limit) and a fill that costs over the limit get no advice line: their cost is in the table.
 
 **Catalog availability** (`TradingStatus`, the token list): available now, available from $X, waiting for market, insufficient
-liquidity, alternative route (only a read-only venue quotes it), restricted, data unavailable, not checked. Unchanged here.
+liquidity, alternative route (only a venue that is off quotes it; a price-only venue, CoW Protocol, doesn't count), restricted, data unavailable, not checked. Unchanged here.
 
 ## Design: where the panel says it
 

@@ -24864,6 +24864,9 @@
          },
          "source": {
           "type": "string"
+         },
+         "verified": {
+          "type": "boolean"
          }
         },
         "required": [
@@ -24921,6 +24924,9 @@
           },
           "source": {
            "type": "string"
+          },
+          "verified": {
+           "type": "boolean"
           }
          },
          "required": [
@@ -25062,6 +25068,9 @@
           },
           "source": {
            "type": "string"
+          },
+          "verified": {
+           "type": "boolean"
           }
          },
          "required": [
@@ -25160,6 +25169,9 @@
           },
           "source": {
            "type": "string"
+          },
+          "verified": {
+           "type": "boolean"
           }
          },
          "required": [
@@ -25217,6 +25229,9 @@
            },
            "source": {
             "type": "string"
+           },
+           "verified": {
+            "type": "boolean"
            }
           },
           "required": [
@@ -25358,6 +25373,9 @@
            },
            "source": {
             "type": "string"
+           },
+           "verified": {
+            "type": "boolean"
            }
           },
           "required": [

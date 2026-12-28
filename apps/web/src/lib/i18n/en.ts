@@ -1827,6 +1827,8 @@ export const en = {
     premium: "{pct} vs the share price",
     venue: "{venue}, off here, pays {pct} more",
     venueOnly: "Only {venue} quotes it, and it is off here",
+    priceOnly: "{venue} quotes {pct} more; price only, no buying there yet",
+    priceOnlyOnly: "Only {venue} quotes it; price only, no buying there yet",
     legend: "Cost of a {usd} buy: price impact, network fee and moving the money.",
     unlisted: "Not on the issuer's list any more",
     ownerPicked: "Not vetted: your pick only",

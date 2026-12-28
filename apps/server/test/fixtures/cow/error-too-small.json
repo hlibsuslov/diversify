@@ -1,0 +1,7 @@
+{
+ "status": 400,
+ "body": {
+  "errorType": "InsufficientLiquidity",
+  "description": "Insufficient liquidity for the requested trade size"
+ }
+}

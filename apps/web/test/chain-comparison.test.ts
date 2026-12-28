@@ -107,6 +107,11 @@ describe("note", () => {
     expect(noteText(option({ betterVenue: { venue: "kyberswap", gainPct: 1.5 } }), t)).toBe("KyberSwap, off here, pays 1.5% more");
     expect(noteText(option({ betterVenue: { venue: "jupiter-order", gainPct: null } }), t)).toBe("Only JupiterZ quotes it, and it is off here");
   });
+
+  it("says that a venue whose price is only read can't be bought at", () => {
+    expect(noteText(option({ betterVenue: { venue: "cow", gainPct: 1.5 } }), t)).toBe("CoW Protocol quotes 1.5% more; price only, no buying there yet");
+    expect(noteText(option({ betterVenue: { venue: "cow", gainPct: null } }), t)).toBe("Only CoW Protocol quotes it; price only, no buying there yet");
+  });
 });
 
 it("more than two failing options fold; the token in hand never does", () => {

@@ -2,7 +2,7 @@
  * The words of an asset's chain comparison, as plain data (test/chain-comparison.test.ts). The ranking, the states and their reasons
  * come from the server (packages/shared/src/placement-compare.ts); nothing is judged here.
  */
-import { type ChainKey, ownSizeUsd, type Placement, type PlacementOption, type PlacementRequest } from "@diversify/shared";
+import { type ChainKey, isPriceOnly, ownSizeUsd, type Placement, type PlacementOption, type PlacementRequest, PRICE_ONLY_VENUES } from "@diversify/shared";
 import { formatFeeUsd, formatPct } from "@/lib/format";
 import type { Translate } from "@/lib/i18n";
 import { issuerName } from "@/lib/stocks";
@@ -63,10 +63,11 @@ export function noteText(o: PlacementOption, t: Translate): string | null {
   if (o.premiumPct !== null && Math.abs(o.premiumPct) >= PREMIUM_SHOWN_PCT)
     parts.push(t("compare.premium", { pct: formatPct(o.premiumPct, { sign: true, digits: 1 }) }));
   if (o.betterVenue) {
-    const venue = VENUE_NAME[o.betterVenue.venue] ?? o.betterVenue.venue;
-    parts.push(
-      o.betterVenue.gainPct === null ? t("compare.venueOnly", { venue }) : t("compare.venue", { venue, pct: formatPct(o.betterVenue.gainPct, { digits: 1 }) }),
-    );
+    const { venue: id, gainPct } = o.betterVenue;
+    const venue = VENUE_NAME[id] ?? PRICE_ONLY_VENUES[id]?.name ?? id;
+    // One can be turned on; the other only says what the market would pay.
+    const [only, more] = isPriceOnly(id) ? (["compare.priceOnlyOnly", "compare.priceOnly"] as const) : (["compare.venueOnly", "compare.venue"] as const);
+    parts.push(gainPct === null ? t(only, { venue }) : t(more, { venue, pct: formatPct(gainPct, { digits: 1 }) }));
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }

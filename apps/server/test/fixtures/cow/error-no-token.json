@@ -1,0 +1,7 @@
+{
+ "status": 404,
+ "body": {
+  "errorType": "NoLiquidity",
+  "description": "no route found"
+ }
+}

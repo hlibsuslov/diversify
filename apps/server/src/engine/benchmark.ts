@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChainKey, TradabilityStatus } from "@diversify/shared";
+import { type ChainKey, isPriceOnly, type TradabilityStatus } from "@diversify/shared";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Store } from "../db/store.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
@@ -112,7 +112,7 @@ export async function runBenchmark(
       }
       const mid = t.sizes.find((s) => s.usd === middle);
       const executableOut = mid?.buy?.amountOut ? BigInt(mid.buy.amountOut) : 0n;
-      if (mid?.alternatives.some((a) => a.amountOut !== null && BigInt(a.amountOut) * 100n > executableOut * 105n)) betterElsewhere++;
+      if (mid?.alternatives.some((a) => !isPriceOnly(a.source) && a.amountOut !== null && BigInt(a.amountOut) * 100n > executableOut * 105n)) betterElsewhere++;
       if (t.maxTradableUsd !== null) usable.push({ token, symbol: t.symbol, maxTradableUsd: t.maxTradableUsd });
     } catch {
       errors++;

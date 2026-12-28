@@ -1,6 +1,7 @@
 # Issuers and execution venues
 
-As of 2026-12-14. Each fact is marked **live** (seen in a read-only request from this repo's checks), **docs** (official
+As of 2026-12-14, with what a date beside it says was read later. **On 2026-12-28 the market makers' side was measured anew**: see "How many xStocks can
+actually be traded" below, [the measurements](research/2026-12-28-stock-routes.md) and the proposal that follows from them, [liquidity-providers.md](design/liquidity-providers.md). Each fact is marked **live** (seen in a read-only request from this repo's checks), **docs** (official
 documentation, linked) or **secondary** (news or aggregators). No trade was made for any of it, and no transaction seen here was
 signed or sent.
 
@@ -8,6 +9,7 @@ signed or sent.
 
 | | Catalog | Reference price | Quotes | Execution |
 |---|---|---|---|---|
+| xStocks (Ethereum, BNB) | yes (the same API) | the same | on-chain pools, KyberSwap; CoW Protocol, a price only (2026-12-28) | pools where they exist, which is for few names; what CoW prices can't be bought from here |
 | xStocks (Solana) | yes (public API, no key) | yes (xStocks price, multiplier; Pyth with a key) | Jupiter Metis + `/swap/v2/order` | Jupiter Metis, checked by the swap guard; or the `/swap/v2/order` RFQ route when `venues.jupiterOrder` is on and it pays more (below) |
 | Ondo Stocks (Solana) | via the Jupiter token list | xStocks price of the same share where one exists | `/swap/v2/order` only (in market hours) | **yes, with `venues.jupiterOrder` on**: JupiterZ RFQ fills, checked by the order guard. Metis answers `TOKEN_NOT_TRADABLE` (live) |
 | Ondo Stocks (Ethereum, BNB) | yes (Ondo's own token list) | xStocks price of the same share where one exists | on-chain pools, KyberSwap, Uniswap Trading API (key) | **only where a pool route exists**: the on-chain routers, KyberSwap (`venues.kyberswap` on) or a classic V2/V3 route (`venues.uniswapApi` on, key set). Ondo's UniswapX routes are quoted, never executed (below) |
@@ -45,7 +47,26 @@ program ignores. For ASMLx the RFQ fill paid 749 385 units for 10 USDC (74 939 p
 single-pool route gave for 1 USDC earlier the same day (not re-measured at 10 USDC): the better price of the first finding exists on
 the RFQ route too, not only on OKX. The recorded answers are the fixture `apps/server/test/solana/fixtures/jupiter-order.json`.
 
-### How many xStocks can actually be traded (live, 2026-12-14 00:42 UTC)
+### How many xStocks can actually be traded
+
+**Through market makers about half, through pools almost none (live, 2026-12-28, 11:20 to 11:43 UTC, before the session; `scripts/liquidity/measure.mjs`).** 50 of 1,153 US xStocks at $100, against the
+share's price:
+
+| | Quoted | Within 3% |
+|---|---|---|
+| Jupiter Metis; KyberSwap on Ethereum, on BNB Chain | 6; 14, 10 | 3; 0, 0 |
+| Jupiter `/swap/v2/order`, a price for nobody | 44 | 20 |
+| the same, an order built for a named wallet | 31, and 12 more once the wallet has the token's account | 15 |
+| CoW Protocol on Ethereum, on BNB Chain (prices it can't verify) | 50, 50 | 24, 42 |
+
+- The order venue builds nothing under **$10** for the thin names, for some nothing under $100; names with a pool from $5. This is a minimum, not the account's rent. Why the engine doesn't see
+  these orders yet: the proposal, 2.1.
+- CoW fills such orders on Ethereum (65 stock buys in 33.5 hours, read from its contract); none was seen on BNB Chain in 75 minutes.
+- Not measured with the US session open.
+
+What follows is the measurement of two weeks before. It holds for the **pool route**; its "2-3% of the listed tokens are usable" is not true of the order venue.
+
+**2026-12-14 00:42 UTC, Sunday evening in New York, the market closed.**
 
 The xStocks API lists 1 557 tokens, 1 542 of them on Solana. A seeded random sample of 120 was quoted through the executable
 route (Jupiter Metis): buy at $1, $10 and $100, then sell exactly what the buy got; plus `/swap/v2/order` at $10. Rules as in
@@ -127,8 +148,14 @@ UniswapX; Dinari's current chains; xStocks and Ondo API rate limits.
 | KyberSwap aggregator (used when `venues.kyberswap` is on; priced always) | none; `x-client-id` (a generic name); optional `X-Api-Key` to the keyed gateway | MetaAggregationRouterV2 `swap` with the input sent to Kyber's executor; exact ERC-20 approval to the router | you | pools and RFQ market makers (`pmm-*`); see ASSET_PLACEMENT.md, "KyberSwap" |
 | Uniswap Trading API: UniswapX | `x-api-key` [20b] | a signed Dutch-auction order (typed data) | fillers | **quoted only**; about $300+ per order [21]; Ondo listed 2026-06-30 [15] secondary |
 | 0x Swap v2 | required; stocks opt-in by email [18][19] | Permit2 / AllowanceHolder | you | |
-| CoW | none for basics [29] | EIP-712 order | solvers | |
+| CoW Protocol (its **price** is read since 2026-12-28; never bought at) | none; 10 quotes a second [29], 120 a minute and 1,000 an hour by its answers' headers | EIP-712 order | solvers | Ethereum, BNB Chain. Fee 2 bps, 0.3 for "correlated assets (stables, RWAs)"; the quotes of stocks said 0. `verified` only when asked for with `priceQuality: "verified"`. Refuses addresses on its deny list (403) |
 | 1inch | Business Portal key [28] | — | — | |
+
+## CoW Protocol's price (Ethereum, BNB Chain; 2026-12-28)
+
+Read beside the other quotes and never bought at: the engine has no way to sign an order, and no setting changes that (ADR 0033, *proposed*, would). `chains/evm/cow-api.ts` sends the two tokens, the amount and an address that is nobody's; no
+wallet, no key. The answer is what would arrive after the network's and CoW's fees. It counts as a price only within the impact limit of our own price of the token and is labelled when CoW couldn't verify it; otherwise the line keeps the reason
+and no amount (`engine/price-only.ts`). KyberSwap's and the Uniswap API's prices are held to the same while they are off.
 
 ## How the Uniswap Trading API is executed (Ethereum, BNB Chain)
 

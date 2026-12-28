@@ -1347,6 +1347,27 @@ export const ENGINE: ServerTextTable = [
   ["{why:say}; {venue} quotes it ({how:say})", "{why}; {venue} дає котирування ({how})"],
   ["executable with the venue on, when the wallet is funded", "увімкніть цю біржу, щоб купувати", "turn this venue on to buy there"],
   ["not executable here", "тут купити не можна", "it can't be bought here"],
+  ["a price only: nothing can be bought there from here", "лише ціна, купити там звідси не можна", "price only, no buying there yet"],
+  [
+    "a price only, not verified by the venue: nothing can be bought there from here",
+    "лише ціна, біржа її не підтвердила; купити там звідси не можна",
+    "price only, not verified by the venue; no buying there yet",
+  ],
+  [
+    "a price only, and there is no price of ours to hold it against: not counted as a route",
+    "лише ціна, і порівняти її нема з чим: не враховано",
+    "price only, with nothing to compare it to: not counted",
+  ],
+  [
+    "pays {n:num}% less than our own price of the token: not counted as a route",
+    "дає на {n}% менше за нашу ціну токена: не враховано",
+    "pays {n}% less than the token is worth: not counted",
+  ],
+  [
+    "pays {n:num}% more than our own price of the token, which can't be right",
+    "дає на {n}% більше за нашу ціну токена, цього не може бути",
+    "pays {n}% more than the token is worth, which can't be right",
+  ],
   ["the route returns nothing for this amount", "за цю суму маршрут нічого не дає"],
   ["no current reference share price", "немає поточної ціни акції", "there is no current share price"],
   ["buying works, selling back doesn't: {why:say}", "купити можна, продати назад ні: {why}", "it can be bought but not sold back: {why}"],

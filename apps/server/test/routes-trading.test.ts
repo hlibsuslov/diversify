@@ -1108,6 +1108,7 @@ describe("execution venues", () => {
     expect(venue(before, "bsc", "kyberswap")).toMatchObject({ executable: false, note: expect.stringMatching(/quotes only/) });
     expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("uniswap-api");
     expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("kyberswap");
+    expect(before.chains.find((c) => c.chain === "sepolia")!.venues.map((v) => v.id)).not.toContain("cow");
 
     expect((await call<Err>("PATCH", "/api/settings", on, await apiKey("admin"))).body).toMatchObject({ error: "forbidden" });
     expect((await call<Venues>("GET", "/api/settings")).body.venues.jupiterOrder.enabled).toBe(false);
@@ -1120,6 +1121,9 @@ describe("execution venues", () => {
     expect(venue(after, "solana", "jupiter-order")).toMatchObject({ executable: true, note: expect.stringMatching(/at least 1\.2% more than Metis/) });
     // The Uniswap route also needs its key; KyberSwap needs none.
     expect(venue(after, "ethereum", "uniswap-api")).toMatchObject({ executable: false, note: expect.stringMatching(/not connected/) });
+    // A price only: with every venue on it is still nothing to buy at.
+    for (const chain of ["ethereum", "bsc"])
+      expect(venue(after, chain, "cow")).toMatchObject({ executable: false, note: expect.stringMatching(/no setting changes that/) });
     expect(venue(after, "ethereum", "kyberswap")).toMatchObject({
       executable: true,
       note: expect.stringMatching(/at least 0.3% more than the on-chain routes/),

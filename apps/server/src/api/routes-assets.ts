@@ -33,6 +33,7 @@ import { DEFAULT_SIZES_USD, assessTradability, lastTradability } from "../engine
 /** Token × size pairs one assessment may quote (each is a buy, a sell and a read-only quote). */
 const MAX_SIZES_PER_ASSESSMENT = 60;
 import { HttpError, requireAdmin, type ZodApi } from "./request.ts";
+import { venuesOf } from "./venue-facts.ts";
 import { benchmarkReports, runBenchmark } from "../engine/benchmark.ts";
 
 /** An asset that can't be placed, as the API refuses it: an ambiguous one with what it may mean. */
@@ -83,52 +84,6 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
 
   r.get("/api/capabilities", { schema: { response: { 200: Capabilities } } }, async () => {
     const enabled = (Object.keys(CHAINS) as ChainKey[]).filter((c) => app.chains.enabled(c));
-    const settings = app.store.getSettings().venues;
-    const venues = (chain: ChainKey) => {
-      const kind = CHAINS[chain].kind;
-      if (kind === "solana")
-        return [
-          { id: "jupiter-metis", executable: true, note: "Jupiter Swap API: AMM and aggregator routes, checked and signed here" },
-          {
-            id: "jupiter-order",
-            executable: settings.jupiterOrder.enabled,
-            note: settings.jupiterOrder.enabled
-              ? `Jupiter Swap API V2 /order + /execute: RFQ market makers (JupiterZ; Ondo tokens trade there in market hours). Used when it pays at least ${settings.jupiterOrder.minAdvantageBps / 100}% more than Metis and its transaction passes the order guard; bought to the wallet, forwarded afterwards if need be`
-              : "Jupiter Swap API V2 /order (formerly Ultra): quotes only until venues.jupiterOrder is turned on in Settings. OKX and DFlow routes are never used: their transactions can't be verified",
-          },
-        ];
-      if (kind === "evm") {
-        const own = CHAINS[chain].dexes.map((d) => ({ id: d, executable: true, note: "on-chain quoter, router pinned in code" }));
-        // Each venue covers the chains whose router it has pinned; the Trading API also needs its key to be available at all.
-        const keyed = Boolean(app.config.uniswapApiKey);
-        const uniswap = app.chains.uniswapRouterPinned(chain)
-          ? [
-              {
-                id: "uniswap-api",
-                executable: keyed && settings.uniswapApi.enabled,
-                note: !keyed
-                  ? "Uniswap Trading API: not connected (needs DIVERSIFY_UNISWAP_API_KEY)"
-                  : settings.uniswapApi.enabled
-                    ? `Uniswap Trading API classic routes (V2/V3 pools) through the Universal Router, used when they pay at least ${settings.uniswapApi.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet. UniswapX is quoted only`
-                    : "Uniswap Trading API: quotes only until venues.uniswapApi is turned on in Settings; UniswapX is never executed",
-              },
-            ]
-          : [];
-        const kyber = app.chains.kyberRouterPinned(chain)
-          ? [
-              {
-                id: "kyberswap",
-                executable: settings.kyberswap.enabled,
-                note: settings.kyberswap.enabled
-                  ? `KyberSwap aggregator (pools and market makers) through its pinned router, used when it pays at least ${settings.kyberswap.minAdvantageBps / 100}% more than the on-chain routes; exact-amount approvals, bought to the wallet`
-                  : "KyberSwap aggregator: quotes only until venues.kyberswap is turned on in Settings",
-              },
-            ]
-          : [];
-        return [...own, ...uniswap, ...kyber];
-      }
-      return [{ id: "simulator", executable: true, note: "in-memory pools, no real funds" }];
-    };
     const rows = app.store.db
       .prepare(
         `SELECT chain, json_extract(stock, '$.provider') provider, COUNT(*) n, SUM(CASE WHEN liquidity_usd IS NOT NULL THEN 1 ELSE 0 END) liq
@@ -136,7 +91,7 @@ export function registerAssetRoutes(r: ZodApi, app: App): void {
       )
       .all() as { chain: ChainKey; provider: string | null; n: number; liq: number }[];
     return {
-      chains: (Object.keys(CHAINS) as ChainKey[]).map((chain) => ({ chain, enabled: enabled.includes(chain), venues: venues(chain) })),
+      chains: (Object.keys(CHAINS) as ChainKey[]).map((chain) => ({ chain, enabled: enabled.includes(chain), venues: venuesOf(app, chain) })),
       referencePrices: app.catalog.references.status().map((p) => ({
         id: p.id,
         configured: p.configured,

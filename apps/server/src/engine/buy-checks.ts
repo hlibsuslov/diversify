@@ -54,7 +54,7 @@ export type Verdict =
     };
 
 /** A buy this far under the share price is no bargain but a sign that one token is fewer shares than its multiplier says. */
-const UNBELIEVABLE_DISCOUNT_PCT = -10;
+export const UNBELIEVABLE_DISCOUNT_PCT = -10;
 
 /** A stock buy's price per share against the reference, in percent. */
 const premiumOf = (usdIn: number, tokens: number, ref: { priceUsd: number; unitsPerToken: number }): number =>

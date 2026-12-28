@@ -1,0 +1,28 @@
+{
+ "status": 200,
+ "body": {
+  "quote": {
+   "sellToken": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+   "buyToken": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+   "receiver": "0x0000000000000000000000000000000000000000",
+   "sellAmount": "99893028",
+   "buyAmount": "259100399262679891",
+   "validTo": 1798458748,
+   "appData": "0x0000000000000000000000000000000000000000000000000000000000000000",
+   "feeAmount": "106972",
+   "gasAmount": "606869",
+   "gasPrice": "114583863",
+   "sellTokenPrice": "650054096.5268318653106689453125",
+   "kind": "sell",
+   "partiallyFillable": false,
+   "sellTokenBalance": "erc20",
+   "buyTokenBalance": "erc20",
+   "signingScheme": "eip712"
+  },
+  "from": "0x0000000000000000000000000000000000000001",
+  "expiration": "2026-12-28T11:24:28.479981584Z",
+  "id": 5897804135,
+  "verified": false,
+  "protocolFeeBps": "0"
+ }
+}

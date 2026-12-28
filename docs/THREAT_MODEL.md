@@ -257,6 +257,10 @@ taxes or freezes transfers, will be bought if the user chose it.
   capped while it streams (8 MiB by default; 32 MiB for whole token lists; CoinGecko sets its own caps) before it is
   parsed and schema-validated. Third-party text is stripped of control and bidi characters.
 
+- **Prices of venues nothing is bought at** (`chains/evm/cow-api.ts`, `engine/price-only.ts`): CoW Protocol is asked for a price with the two tokens, the amount and an address that is nobody's; it learns the server's address and
+  which token is looked at (a basket's tokens too, at about the size of their buys, so what a server holds can be guessed), never a wallet. Its answer is shown and decides nothing: not whether a token can be bought, not a buy's price. An answer far from our own price is shown as such. Orders signed off chain would need
+  a threat list of their own: [design/liquidity-providers.md](design/liquidity-providers.md), section 11 (proposed, not built).
+
 ### Telegram bot (`notify/telegram.ts`)
 
 - The token is not in the vault, so that after a restart with a locked vault the bot can say that buying waits. It is sealed with a

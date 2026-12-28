@@ -124,6 +124,14 @@ describe("recommend_asset_placement", () => {
     expect(text).toContain("waiting for a measurement (3 in the queue)");
   });
 
+  it("says of a price-only venue that nothing can be bought there, not that it is off", async () => {
+    const option = { ...options[0]!, betterVenue: { venue: "cow", gainPct: null } };
+    const { api } = fakeApi({ "POST /api/assets/placement": { body: { ...placement, options: [option] } } });
+    const text = textOf(await tool("recommend_asset_placement").call({ query: "KMB", buyUsd: 50 }, createToolContext(api)));
+    expect(text).toContain("«cow» quotes this buy, but it is a price only: nothing can be bought there from here");
+    expect(text).not.toContain("turned off here");
+  });
+
   it("is read-only", () => {
     expect(Object.keys(tool("recommend_asset_placement").inputSchema)).toContain("kind");
     expect(tool("recommend_asset_placement").annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });

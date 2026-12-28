@@ -54,7 +54,6 @@
     "apps/server/src/api/funding.ts fundingSources": 53,
     "apps/server/src/api/http.ts server.setErrorHandler((err, req, reply) => {": 27,
     "apps/server/src/api/routes-activity.ts r.get(\"/api/activity/feed\", { schema: { querystring: ActivityFeedQuery, response": 28,
-    "apps/server/src/api/routes-assets.ts venues": 35,
     "apps/server/src/api/routes-convert.ts queued": 58,
     "apps/server/src/api/routes-convert.ts r.post(\"/api/convert/execute\", { schema: { body: ConvertExecuteRequest, response": 39,
     "apps/server/src/api/routes-lifecycle.ts (req) => {": 75,

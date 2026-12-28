@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tradability } from "./tradability.ts";
+import { isPriceOnly } from "./venues.ts";
 
 /**
  * How the catalog says whether a token can be bought, from its last tradability assessment (quotes both ways, never executed).
@@ -65,7 +66,7 @@ export function tradabilitySummary(t: Tradability | null): TradabilitySummary | 
 /**
  * Which size decides: any size that works makes the token available (from the smallest that works; "now" when that is the smallest size
  * quoted). Without one, the reason the smallest size failed decides, and a route only a read-only venue quotes shows as an alternative
- * route. Its time is the latest answer that says so: a size kept from an earlier check doesn't make a new one look old.
+ * route; a price-only venue's (isPriceOnly) doesn't, because no setting would make it one. Its time is the latest answer that says so: a size kept from an earlier check doesn't make a new one look old.
  */
 function summaryOf(t: Pick<Tradability, "checkedAt" | "sizes">): TradabilitySummary {
   const working = t.sizes.filter((s) => WORKS.has(s.status));
@@ -84,7 +85,7 @@ function summaryOf(t: Pick<Tradability, "checkedAt" | "sizes">): TradabilitySumm
   if (working.length > 0) return { ...base, status: from !== null && quotedFrom !== null && from > quotedFrom ? "available_from" : "available_now" };
   const reasons = new Set(t.sizes.map((s) => s.status));
   const has = (...codes: string[]) => codes.some((c) => reasons.has(c as never));
-  const alternative = t.sizes.some((s) => s.buy === null && s.alternatives.some((a) => a.amountOut !== null));
+  const alternative = t.sizes.some((s) => s.buy === null && s.alternatives.some((a) => a.amountOut !== null && !isPriceOnly(a.source)));
   let status: TradingStatus;
   if (has("HALTED", "ACCESS_RESTRICTED")) status = "restricted";
   else if (has("MARKET_CLOSED")) status = "waiting_for_market";

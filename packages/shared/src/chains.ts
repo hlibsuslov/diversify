@@ -55,6 +55,8 @@ export interface ChainSlugs {
   coingeckoPlatform?: string;
   coingeckoCoin?: string;
   kyber?: string;
+  /** CoW Protocol's order book API (docs.cow.fi; both networks answered 2026-12-28). */
+  cow?: string;
 }
 
 export const CHAINS: Record<ChainKey, ChainMeta> = {
@@ -82,6 +84,7 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
       coingeckoPlatform: "ethereum",
       coingeckoCoin: "ethereum",
       kyber: "ethereum",
+      cow: "mainnet",
     },
   },
   bsc: {
@@ -106,6 +109,7 @@ export const CHAINS: Record<ChainKey, ChainMeta> = {
       coingeckoPlatform: "binance-smart-chain",
       coingeckoCoin: "binancecoin",
       kyber: "bsc",
+      cow: "bnb",
     },
   },
   solana: {

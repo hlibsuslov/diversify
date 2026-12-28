@@ -1,5 +1,36 @@
 # HANDOFF
 
+## 2026-12-28 12:00 UTC — Liquidity and providers rethought, CoW's price read-only (Claude Code, feat/liquidity-providers)
+
+The owner asked for a rethink of liquidity and providers so that thin tokenized stocks can be bought: no KYC or KYB, no exchange, tiny buys. No database change, no switch changed, nothing signs anything new.
+
+**Done**
+- The design: `docs/design/liquidity-providers.md`. Decisions for the owner, all *proposed*: ADR 0031 (what a quote may decide), 0032 (stocks only a market maker fills), 0033 (orders signed off chain).
+- Measured before the US session (`docs/research/2026-12-28-stock-routes.md`, `scripts/liquidity/measure.mjs`): of 50 random xStocks at $100, pools fill 3 within 3% of the share, Jupiter's market makers price 20 (15 as an order for a
+  wallet), CoW 24 on Ethereum and 42 on BNB Chain. CoW really settles stocks on Ethereum; on BNB Chain no such fill was seen.
+- Built: CoW Protocol's price in tradability, the chain comparison, MCP and capabilities, `executable: false` always (`packages/shared/src/venues.ts`, `chains/evm/cow-*.ts`, `engine/price-only.ts`). HTTP contract: the optional `verified`
+  on a venue's quote (`pnpm contracts:update` was run on purpose).
+
+**Found, not fixed**
+- With `venues.jupiterOrder` on, a stock without a pool passes every price check when there is neither a DEX price nor a share price (a weekend, `ANY_TIME_DEX`): `checkQuote` refuses that for KyberSwap, not for Jupiter. The switch is off by
+  default. ADR 0032, point 1, closes it. Until then, with the switch on, a strategy with such stocks wants a pool minimum (it refuses them) or the last-close guard (`maxLastClosePremiumPct`; it holds while a close of the last four days is known).
+- With the same switch on, thin xStocks still read "No market here": a measurement names no wallet, and only Ondo's priced orders count.
+- "Missing associated token account" from the order venue is a dead end for about a quarter of the sample.
+
+**Plan for whoever continues** (short; the reasons and exit tests are in section 12 of the design)
+
+Phase 1 is finished in code; the work was handed over here at the owner's word. In this order:
+1. [ ] **Review phase 1** (`chains/evm/cow-*.ts`, `engine/price-only.ts`, `packages/shared/src/venues.ts`) and look at the chain comparison in the panel at desktop width and 360 px: not looked at in a browser yet, e2e not run.
+2. [ ] **Measure with the US session open** (14:30 to 21:00 UTC on a trading day) with the three commands in the research note, and add the result to it. Every figure so far is from before the open.
+3. [ ] **Close the price gap first, as a change of its own**: a stock only a market maker fills is not bought without a current share price (ADR 0032, point 1; `checkQuote` in `engine/buy-checks.ts`). Leave `venues.jupiterOrder` off for
+   strategies with such stocks until then.
+4. [ ] **The owner decides** ADR 0031, 0032, 0033 and the six questions in section 13 of the design. Accepted ones change `AGENTS.md` rule 4 with the code, not before.
+5. [ ] **Phase 2, makers on Solana** (needs 0031 and 0032): a wallet-bound check in the measurement, a learned minimum per token, the token account opened when the venue asks for it, thin names saving up together, what fills shown first.
+6. [ ] **Phase 3, fills**: keep quote against fill per venue and source.
+7. [ ] **Phase 4, CoW orders** (needs 0033 and proof of a fill on the chosen chain; the owner's $5 order by hand on CoW's page would give it for BNB Chain). Nothing signs an order today.
+
+Merging to main restarts the live server and locks the vault: it waits for the owner's word.
+
 ## 2026-12-28 11:50 — README pictures retaken (Claude Code, docs/readme-shots)
 
 - PR #148 (palettes, strategies two per row, settings) is merged. All 46 framed pictures retaken from it with `capture-screens.mjs`, which passed every icon check; light ones looked through.

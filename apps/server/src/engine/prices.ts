@@ -5,7 +5,7 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
 
 const TTL_MS = 5 * 60_000;
 /** The oldest market price a limit may rest on: the ordinary refresh (TTL_MS) and two failed ones. */
-const LIMIT_MAX_AGE_MS = 15 * 60_000;
+export const LIMIT_MAX_AGE_MS = 15 * 60_000;
 
 /**
  * Approximate USD prices for limits and reporting. Never used to size on-chain minimum outputs —

@@ -31,6 +31,8 @@ import {
   type LiquidityGrade,
   type MeasureWait,
   MAX_BASKET_ITEMS,
+  isPriceOnly,
+  type VenueQuote,
 } from "@diversify/shared";
 import { TRADING_WORDS, untrusted, usd } from "./format.ts";
 
@@ -47,7 +49,7 @@ function comparisonText(o: PlacementT["options"][number]): string[] {
   if (o.session === "closed") parts.push("measured with the US market closed");
   if (o.betterVenue)
     parts.push(
-      `${untrusted(o.betterVenue.venue, 40)} ${o.betterVenue.gainPct === null ? "quotes this buy" : `would pay ${o.betterVenue.gainPct.toFixed(2)}% more`}, but is turned off here`,
+      `${untrusted(o.betterVenue.venue, 40)} ${o.betterVenue.gainPct === null ? "quotes this buy" : `would pay ${o.betterVenue.gainPct.toFixed(2)}% more`}, but ${isPriceOnly(o.betterVenue.venue) ? "it is a price only: nothing can be bought there from here" : "is turned off here"}`,
     );
   if (o.wait) parts.push(waitText(o.wait));
   else if (o.queued) parts.push(`waiting for a measurement${o.position === null ? "" : ` (${o.position} in the queue)`}`);
@@ -180,13 +182,23 @@ export function alternativesText(a: BasketAlternatives): string[] {
     });
 }
 
+/** What another venue offers for the same buy; a price-only venue says that no setting makes it a route. */
+function offerText(a: VenueQuote): string {
+  const how = isPriceOnly(a.source)
+    ? `a price only${a.verified === false ? ", not verified by the venue" : ""}; nothing can be bought there from here`
+    : "quotes only, not executable here";
+  return `${a.source} (${how}) offers ${a.amountOut} base units out`;
+}
+
 export function tradabilityText(t: TradabilityT): string {
   const name = t.symbol ? untrusted(t.symbol, 24) : t.token;
   const lines = [
     `${name} (${t.chain} ${t.token}): ${t.status}; largest tradable size ${t.maxTradableUsd === null ? "none" : usd(t.maxTradableUsd)}; quoted ${t.checkedAt}.`,
   ];
   for (const s of t.sizes) {
-    const alt = s.alternatives.find((a) => a.amountOut !== null);
+    const quoted = s.alternatives.filter((a) => a.amountOut !== null);
+    // The first venue that could become a route, and the first that can't.
+    const offers = [quoted.find((a) => !isPriceOnly(a.source)), quoted.find((a) => isPriceOnly(a.source))].filter((a) => a !== undefined);
     lines.push(
       `- ${usd(s.usd)}: ${s.status}${s.reason ? ` (${untrusted(s.reason, 200)})` : ""}` +
         (s.buy
@@ -194,7 +206,7 @@ export function tradabilityText(t: TradabilityT): string {
           : "") +
         (s.roundTripCostPct !== null ? `; round trip costs ${pct(s.roundTripCostPct)}` : "") +
         (s.referenceDeviationPct !== null ? `; ${pct(s.referenceDeviationPct)} vs the share price` : "") +
-        (alt ? `; ${alt.source} (quotes only, not executable here) offers ${alt.amountOut} base units out` : ""),
+        offers.map((a) => `; ${offerText(a)}`).join(""),
     );
     // From the chain's other stablecoins: straight, or through the hub (a conversion first), weighed against the buy above.
     const from = new Map<string, NonNullable<typeof s.paths>>();

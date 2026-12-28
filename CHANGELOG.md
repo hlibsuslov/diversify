@@ -21,6 +21,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Films and stills of all 22 moods** for documents: `docs/media/mascot`.
 - **The mascot in Telegram**: on the bot's portfolio picture, and 32 moods as stickers and custom emoji, still and moving
   ([docs/design/mascot.md](docs/design/mascot.md)).
+- **CoW Protocol's price** on Ethereum and BNB Chain, beside KyberSwap's: its solvers reach market makers no pool shows, for tokenized stocks above all. It is a price only: nothing is bought there and no
+  setting changes that, it is labelled when CoW couldn't verify it, and it never makes a token look buyable. The API's venue quotes have a new optional field, `verified`. What could follow:
+  [docs/design/liquidity-providers.md](docs/design/liquidity-providers.md) and three proposed decisions (ADR 0031 to 0033).
 - **A three-page PDF** for people who have never heard of diversify: [docs/diversify-how-it-works.pdf](docs/diversify-how-it-works.pdf), printed by
   `node apps/web/scripts/one-pager/build.mjs`.
 
@@ -53,6 +56,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A venue that is turned off and quotes a token at a fraction of its worth (KyberSwap for stocks without a pool: 83% and more off the share) was shown as "alternative route available". A quote further from our own price of the token
+  than a buy may be is now shown with the reason and counts for nothing. A token measured before the update keeps the old label until it is measured again.
 - A window opened from a menu lost the first letters you typed when the menu was slow to go.
 - Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
 - A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the
