@@ -395,7 +395,10 @@ the simplest calls, and the sweep path exists). (3) The approval and the swaps. 
 `engine/{executor,wallet-work}.ts`, `chains/types.ts`, settings, the wallet window, the README's diagram of a buy's steps.
 Phase 1 should wait for Glamsterdam (2027-01-26): it changes the number that justifies the rest.
 
-### 4.6 CoW Protocol as a venue (step 1 build; then owner)
+### 4.6 CoW Protocol as a venue (step 1 built 2026-12-28; then owner)
+
+**Step 1 is built**: CoW's price stands in `readOnlyQuotes` ([liquidity-providers.md](liquidity-providers.md), section 9). Whether solvers fill Ondo's tokens is answered: yes, on Ethereum, and some xStocks too
+([measurements](../research/2026-12-28-stock-routes.md)). There is a practical minimum of about $10 on Ethereum. Step 2 is ADR [0033](../adr/0033-orders-signed-off-chain.md), proposed. The text below is of 2026-12-24.
 
 Why this one of the intent venues: the order is typed data the engine writes itself (sell token, buy token, receiver, sell
 amount, minimum buy amount, expiry, kind), so nothing a provider built is signed, which is stricter than rule 4 asks; solvers pay
