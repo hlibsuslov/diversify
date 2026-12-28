@@ -70,7 +70,7 @@ export function AccountForm({ status, onDone }: { status: TelegramStatus; onDone
   return (
     <SettingsPanel>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <div className="sm:max-w-sm">
+        <div className="max-w-md">
           <OwnerField
             id="tg-account"
             label={t("settings.telegram.accountField")}

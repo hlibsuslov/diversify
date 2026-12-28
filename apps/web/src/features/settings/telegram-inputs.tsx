@@ -78,30 +78,30 @@ export function OwnerField({
   const t = useT();
   const [byId, setById] = useState(() => /^\d+$/.test(value));
   return (
-    <BareField
-      id={id}
-      label={label}
-      error={error}
-      note={byId ? t("settings.telegram.idHelp") : note}
-      aside={
-        <button
-          type="button"
-          className="rounded-sm text-link outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
-          onClick={() => {
-            setById(!byId);
-            onChange("");
-          }}
-        >
-          {t(byId ? "settings.telegram.useUsername" : "settings.telegram.useId")}
-        </button>
-      }
-    >
-      <div className="relative">
-        {!byId && (
-          <span aria-hidden="true" className="absolute inset-y-0 left-3 flex items-center text-muted-foreground">
-            @
-          </span>
-        )}
+    <BareField id={id} label={label} error={error} note={byId ? t("settings.telegram.idHelp") : note}>
+      {/* What the value is, chosen where it is written: a username or, for an account without one, its id. */}
+      <div className="flex items-center rounded-xl bg-muted/60 transition-colors focus-within:bg-muted has-aria-invalid:bg-destructive/10">
+        <div className="m-1 flex shrink-0 gap-0.5">
+          {[false, true].map((id) => (
+            <button
+              key={String(id)}
+              type="button"
+              aria-label={t(id ? "settings.telegram.useId" : "settings.telegram.useUsername")}
+              aria-pressed={byId === id}
+              className={cn(
+                "h-7 min-w-8 rounded-lg px-1.5 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                byId === id && "bg-background text-foreground shadow-xs",
+              )}
+              onClick={() => {
+                if (byId === id) return;
+                setById(id);
+                onChange("");
+              }}
+            >
+              {id ? "ID" : "@"}
+            </button>
+          ))}
+        </div>
         <input
           id={id}
           value={value}
@@ -114,7 +114,7 @@ export function OwnerField({
           autoFocus={autoFocus}
           aria-invalid={Boolean(error)}
           placeholder={byId ? "123456789" : "username"}
-          className={cn(BARE, !byId && "pl-8")}
+          className="min-w-0 flex-1 bg-transparent py-2 pr-3 pl-1.5 text-base outline-none placeholder:text-muted-foreground md:text-sm"
         />
       </div>
     </BareField>

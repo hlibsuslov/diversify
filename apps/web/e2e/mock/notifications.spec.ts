@@ -27,7 +27,7 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
 
   const token = page.getByLabel(t("settings.telegram.botToken"));
   await token.fill(TOKEN);
-  await page.getByLabel(t("settings.telegram.username")).fill("@satoshi_owner");
+  await page.getByLabel(t("settings.telegram.accountField"), { exact: true }).fill("@satoshi_owner");
   await page.getByRole("button", { name: t("settings.telegram.connect") }).click();
   // A wrong password is said in the dialog and costs nothing that was typed.
   await confirmPassword(page, "settings.telegram.connect", "wrong");
@@ -92,7 +92,7 @@ test("notifications: delivering — reports counted the same on both pages, movi
     const change = telegram(page).getByRole("button", { name: t("settings.telegram.changeAccount") });
     await expect(telegram(page)).toContainText("@satoshi_owner");
     await change.click();
-    const field = page.getByLabel(t("settings.telegram.accountField"));
+    const field = page.getByLabel(t("settings.telegram.accountField"), { exact: true });
     await expect(field).toBeFocused();
     // Closing the form gives the focus back to the row it was opened from.
     await telegram(page)
@@ -174,12 +174,12 @@ test("notifications: changing the bot can be cancelled; the token does not stay 
   await expect(page.getByLabel(t("settings.telegram.botToken"))).toHaveValue("");
 });
 
-test("notifications: disconnecting names the bot and the recipient and asks first", async ({ page }) => {
+test("notifications: disconnecting asks first, without repeating names", async ({ page }) => {
   await page.goto("/settings/notifications?mock=tg-active");
   await page.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("@diversify_demo_bot");
-  await expect(dialog).toContainText("@satoshi_owner");
+  await expect(dialog).toContainText(t("settings.telegram.disconnectTitle"));
+  await expect(dialog).not.toContainText("@");
   await dialog.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
   await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
   await expect(reports(page)).toHaveCount(0);

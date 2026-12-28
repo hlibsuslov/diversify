@@ -59,13 +59,13 @@ export function SetupForm({ current, onDone, onCancel }: { current?: TelegramSta
 
   return (
     <SettingsPanel>
-      <form onSubmit={submit} className="flex flex-col gap-4" noValidate autoComplete="off">
+      <form onSubmit={submit} className="flex max-w-md flex-col gap-4" noValidate autoComplete="off">
         {current && <p className="text-sm text-muted-foreground">{t("settings.telegram.replaceNote")}</p>}
-        <div className="grid gap-3 sm:grid-cols-2 sm:items-start">
+        <div className="flex flex-col gap-3">
           <TokenField value={botToken} onChange={setBotToken} error={errors.botToken} autoFocus={Boolean(current)} />
           <OwnerField
             id="tg-owner"
-            label={t("settings.telegram.username")}
+            label={t("settings.telegram.accountField")}
             value={owner}
             onChange={setOwner}
             note={t("settings.telegram.usernameHelp")}
