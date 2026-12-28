@@ -314,6 +314,14 @@ const MOVED_COINS = new Set(
     .map((s) => s.address.toLowerCase()),
 );
 
+/** What is wrong with the coins it is paid in, or null. */
+function triggersError(d: StrategyDraft): string | null {
+  if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) return tNow("strategies.errors.triggers");
+  if (d.depositChains.length > 0 && triggerAssets(d).some((a) => a !== "*" && !MOVED_COINS.has(a.toLowerCase())))
+    return tNow("strategies.errors.depositTriggers");
+  return null;
+}
+
 /** Stand-in for the wallet the server will pick while the draft is validated; the caller leaves it out of the request. */
 export const NEW_ADDRESS_WALLET = "new-address";
 
@@ -370,9 +378,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
-  if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) errors.triggerMode = tNow("strategies.errors.triggers");
-  else if (d.depositChains.length > 0 && triggerAssets(d).some((a) => a !== "*" && !MOVED_COINS.has(a.toLowerCase())))
-    errors.triggerMode = tNow("strategies.errors.depositTriggers");
+  const triggers = triggersError(d);
+  if (triggers) errors.triggerMode = triggers;
   if (d.allocMode === "basket" && !d.basketId) errors.basketId = tNow("strategies.errors.basket");
   if (d.allocMode === "rotation") {
     if (d.rotationBasketIds.length < 2) errors.rotationBasketIds = tNow("strategies.errors.rotationMin");

@@ -5,7 +5,8 @@
 - A strategy may take USDT and USDC on chains its basket doesn't buy on (`depositChains`, ADR 0031): USDT sent to BNB Smart Chain is moved to Solana or
   Ethereum by the existing lane transfers. Panel: Strategy, Deposits, "Also take deposits on", with a free wallet of the owner's choice. Also in MCP and the setup file. No migration.
 - `strategyChains` is now every chain with a wallet; `buyingChains` is where money may be moved to. `owePots` splits money on a deposit-only chain before each funder round.
-- Known: two `gas-history` tests fail on Windows (EPERM on their temp folder), on main too.
+- Security review done, its four findings fixed with tests: the owner's approval now also names which chains buy, so a basket that starts to buy on a deposit chain asks again.
+- Known on Windows, on main too: two `gas-history` tests (EPERM on their temp folder) and six in `apps/mcp` (file modes, SIGTERM).
 - Not merged: waits for the owner's word (the merge restarts the server and locks the vault). First live use: a little BNB on the new wallet, then approve the first move.
 
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)

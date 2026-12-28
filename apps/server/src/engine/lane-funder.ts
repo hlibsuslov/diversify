@@ -4,7 +4,7 @@ import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { RelayQuoteResult } from "../chains/relay/client.ts";
 import { relayStable, type RelayChain, type RelayMove } from "../chains/relay/contracts.ts";
 import { errorMessage } from "../chains/registry.ts";
-import { hasLaneApproval, insertBridgeOp, laneBatchId, lanesHashOf, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
+import { hasLaneApproval, insertBridgeOp, laneBatchId, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store, StrategyRow, WalletRow } from "../db/store.ts";
 import { backoffMs } from "../lib/backoff.ts";
 import type { Config } from "../config.ts";
@@ -20,7 +20,7 @@ import type { PriceService } from "./prices.ts";
 import { gasUsdOf, hasMoveGas, laneBalance, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
 import { owePots } from "./deposit-chains.ts";
-import { buyingChains, endMoves, releaseStrandedReservations } from "./lanes.ts";
+import { buyingChains, endMoves, lanesHashNow, releaseStrandedReservations } from "./lanes.ts";
 import {
   attemptsOf,
   gateOf,
@@ -181,7 +181,7 @@ export function startLaneTransfer(store: Store, i: StartLaneTransfer): StartResu
       if (strategy.minDepositUsd !== i.minDepositUsd) throw new Refused("the smallest deposit that counts was changed: the deposits are checked again");
       // Paper moves only test money: what a real deposit owes a lane waits for live trading (ADR 0005).
       if (i.paper && !i.simulated) throw new Refused("live trading is off");
-      const lanesHash = lanesHashOf(store.lanesOf(strategy).map((l) => l.chain));
+      const lanesHash = lanesHashNow(store, strategy);
       const policyHash = policyHashOf(cc, i.paper ? "paper" : "live");
       // A live transfer starts by policy only after the owner's approval of these lanes under this policy; else it is a proposal.
       const proposal = !i.paper && !hasLaneApproval(store, i.strategyId, lanesHash, policyHash);

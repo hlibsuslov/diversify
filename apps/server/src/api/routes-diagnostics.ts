@@ -70,7 +70,8 @@ async function lanesReadiness(app: App, s: StrategyRow, primaryPlan?: BatchPlan 
   const minimums = parts.flatMap((p, i) => {
     const m = p.basketMinimum;
     const share = shares.find((x) => x.chain === views[i]?.chain)?.bps ?? 10_000;
-    return m ? [{ ...m, depositUsd: m.depositUsd === null ? null : m.depositUsd / (share / 10_000) }] : [];
+    // A chain it only takes deposits on buys nothing, so it asks for no minimum.
+    return m && m.tokens > 0 ? [{ ...m, depositUsd: m.depositUsd === null ? null : m.depositUsd / (share / 10_000) }] : [];
   });
   const known = minimums.every((m) => m.batchUsd !== null && m.depositUsd !== null);
   return {

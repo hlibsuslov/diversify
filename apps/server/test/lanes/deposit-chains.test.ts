@@ -315,3 +315,48 @@ it("keeps the books balanced while money is owed, set aside later and on its way
   expect(await funder.tick()).toMatchObject([{ outcome: "started" }]);
   await balanced();
 });
+
+describe("what the owner approved", () => {
+  const TWO: Items = [
+    { token: ETH_TOKEN, weightBps: 1_000 },
+    { token: BSC_TOKEN, weightBps: 9_000, chain: "bsc" },
+  ];
+  const editBasket = (id: string, items: Items) => rig.call("PUT", `/api/baskets/${id}`, { name: "Two", chain: "ethereum", items });
+
+  it("covers moves to the chains it bought on then: once the basket buys on a deposit chain, the first move there asks again", async () => {
+    const { s, basket } = await world();
+    approveLanes(store(), s.id);
+    // Another edit of the basket, with the same chains, keeps the approval.
+    expect((await editBasket(basket.id, ALL_ETH)).status).toBe(200);
+    expect(store().db.prepare("SELECT COUNT(*) n FROM lane_approvals WHERE strategy_id = ?").get(s.id)).toEqual({ n: 1 });
+    expect((await editBasket(basket.id, TWO)).status).toBe(200);
+    land(s, "ethereum", 500);
+    const out = await funder.tick();
+    expect(out.filter((o) => o.outcome === "started")).toEqual([]);
+    expect(out).toMatchObject([{ outcome: "proposed" }]);
+    // Going back does not bring the old approval back.
+    expect((await editBasket(basket.id, ALL_ETH)).status).toBe(200);
+    expect(store().db.prepare("SELECT COUNT(*) n FROM lane_approvals WHERE strategy_id = ?").get(s.id)).toEqual({ n: 0 });
+  });
+});
+
+it("leaves a coin that can't move where it is: it can be spent there again, or withdrawn", async () => {
+  const { s } = await world({ laneTransfers: false });
+  land(s, "bsc", 20);
+  store().db.prepare("UPDATE credits SET asset = 'native' WHERE strategy_id = ?").run(s.id);
+  await flip(s, true);
+  expect(owePots(store(), row(s.id))).toBe(0);
+  expect(lines(s)).toEqual([["bsc", 20, null]]);
+});
+
+it("says the smallest deposit of the chains it buys on, not of one it only takes money on", async () => {
+  const { s } = await world();
+  const r = await rig.call<{ basketMinimum?: { tokens: number; note: string | null } }>("GET", `/api/strategies/${s.id}/readiness`);
+  expect(r.body.basketMinimum).toMatchObject({ tokens: 1 });
+  expect(r.body.basketMinimum?.note ?? "").not.toMatch(/no token to buy/);
+});
+
+it("refuses a wallet named for a chain that a one-chain strategy doesn't use", async () => {
+  const { s } = await world({ depositChains: [] });
+  expect((await edit(s, { laneWallets: { bsc: "nonsense" } })).status).toBe(409);
+});

@@ -11,7 +11,7 @@ import {
   type Basket,
   type ChainKey,
 } from "@diversify/shared";
-import { laneBatchId, listBridgeOps, transitionBridgeOp } from "../db/bridge-store.ts";
+import { laneBatchId, lanesHashOf, listBridgeOps, transitionBridgeOp } from "../db/bridge-store.ts";
 import type { Store, StrategyRow } from "../db/store.ts";
 
 /**
@@ -48,6 +48,16 @@ export function buyingChains(store: Store, s: Pick<StrategyRow, "chain" | "alloc
     for (const chain of basket ? basketChains(basket) : []) if (!out.includes(chain)) out.push(chain);
   }
   return out;
+}
+
+/** The strategy's lanes as they are now, the way the owner's approval of its transfers names them. */
+export function lanesHashNow(store: Store, s: StrategyRow): string {
+  const chains = store.lanesOf(s).map((l) => l.chain);
+  const buys = buyingChains(store, s);
+  return lanesHashOf(
+    chains,
+    chains.filter((c) => !buys.includes(c)),
+  );
 }
 
 /** Whether any basket of the strategy (all rotation slots) has a token on `chain`. */

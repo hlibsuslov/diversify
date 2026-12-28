@@ -711,7 +711,7 @@ export class Store {
     const added = this.db.prepare("INSERT OR IGNORE INTO strategy_lanes (strategy_id, chain, wallet_id) VALUES (?, ?, ?)").run(strategyId, chain, walletId);
     if (added.changes === 0) return;
     openLease(this.db, walletId, strategyId, { height: leaseFrom, exclusive: true });
-    dropOtherLaneSets(this, strategyId);
+    dropOtherLaneSets(this, strategyId, null);
   }
   /**
    * `laneTransfers`: where the switch "Moves between chains" of a new strategy starts; an edit never changes it (setLaneTransfers does).

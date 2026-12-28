@@ -1,4 +1,4 @@
-import { type ChainKey, laneShares, splitDeposit } from "@diversify/shared";
+import { type ChainKey, laneCoinAddress, laneShares, splitDeposit, StableCoin } from "@diversify/shared";
 import type { CreditRow, Store, StrategyRow } from "../db/store.ts";
 import { activeBasket } from "./allocator.ts";
 import { isShut, isSingle, pointAt } from "./lane-netting.ts";
@@ -41,13 +41,19 @@ function owe(store: Store, c: CreditRow, from: ChainKey, targets: { chain: Chain
   return parts.length > 0;
 }
 
+/** Only USDT and USDC move between chains; any other coin would be owed to a chain it can never reach. */
+const moves = (chain: ChainKey, asset: string): boolean => StableCoin.options.some((coin) => laneCoinAddress(chain, coin) === asset);
+
 /** Sets a strategy's own money on its deposit-only chains aside for the chains it buys on. Returns how many credits; nothing while its moves are off. */
 export function owePots(store: Store, s: StrategyRow): number {
   const chains = s.laneTransfers ? depositOnlyChains(store, s) : [];
   const wallets = new Map(store.lanesOf(s).flatMap((l) => (chains.includes(l.chain) ? [[l.walletId, l.chain] as const] : [])));
   if (wallets.size === 0) return 0;
   return store.transaction(() => {
-    const own = store.openCredits(s.id).filter((c) => wallets.has(c.walletId) && c.reservedForLane === null && c.reservedFor === null);
+    const own = store.openCredits(s.id).filter((c) => {
+      const chain = wallets.get(c.walletId);
+      return chain !== undefined && c.reservedForLane === null && c.reservedFor === null && moves(chain, c.asset);
+    });
     const targets = own.length > 0 ? targetsOf(store, s) : [];
     return own.filter((c) => owe(store, c, wallets.get(c.walletId)!, targets)).length;
   });

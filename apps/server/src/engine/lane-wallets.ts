@@ -20,7 +20,6 @@ export type NamedWallets = Partial<Record<ChainKey, string>>;
 export function ensureLaneWallets(app: App, s: StrategyRow, facts: LeaseFacts, named: NamedWallets = {}): Lane[] {
   const chains = strategyChains(app.store, s);
   const existing = app.store.lanesOf(s);
-  if (chains.length === 1 && existing.length === 0) return [];
   const have = new Set(existing.map((l) => l.chain));
   const missing = chains.filter((chain) => !have.has(chain));
   // A choice that can't be followed is refused: money would be sent to the address the owner has in mind.
@@ -33,7 +32,7 @@ export function ensureLaneWallets(app: App, s: StrategyRow, facts: LeaseFacts, n
         : `This strategy doesn't use ${CHAINS[chain].name}, so no wallet can be chosen there`,
     );
   }
-  if (missing.length === 0) return existing;
+  if (missing.length === 0 || (chains.length === 1 && existing.length === 0)) return existing;
 
   const primary = app.store.getWallet(s.walletId);
   if (!primary || primary.keySource !== "seed" || primary.hdIndex === null)

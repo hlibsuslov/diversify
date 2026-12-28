@@ -1,10 +1,11 @@
 import { laneSwitchOff } from "@diversify/shared";
 import { verifyRelayQuote } from "../chains/relay/checks.ts";
 import type { Config } from "../config.ts";
-import { getBridgeOp, insertLaneApproval, lanesHashOf, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
+import { getBridgeOp, insertLaneApproval, policyHashOf, transitionBridgeOp, type BridgeOpRow } from "../db/bridge-store.ts";
 import type { Store } from "../db/store.ts";
 import { LANE_START_DEADLINE_MS } from "./bridge.ts";
 import { LANE_QUOTE_MAX_AGE_MS, relayMoveOf } from "./bridge-relay.ts";
+import { lanesHashNow } from "./lanes.ts";
 import type { EventBus } from "../db/events.ts";
 import { gasUsdOf, originGas, type OriginGasDeps } from "./lane-gas.ts";
 import { laneCapRefusal } from "./lane-funder.ts";
@@ -44,7 +45,7 @@ function current(store: Store, config: LaneApprovalDeps["config"], strategyId: s
   const strategy = store.getStrategy(strategyId);
   if (!strategy || strategy.lifecycle !== "active") throw new LaneApprovalError(409, "strategy_inactive", "The strategy is not active");
   if (!strategy.laneTransfers) throw new LaneApprovalError(409, "lane_transfers_off", "Moves between chains are off for this strategy");
-  return { cc, strategy, lanesHash: lanesHashOf(store.lanesOf(strategy).map((l) => l.chain)), policyHash: policyHashOf(cc, "live") };
+  return { cc, strategy, lanesHash: lanesHashNow(store, strategy), policyHash: policyHashOf(cc, "live") };
 }
 
 /**

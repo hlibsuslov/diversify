@@ -15,6 +15,7 @@ import { isAddress } from "viem";
 import { isValidSolanaAddress } from "../chains/solana/keys.ts";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
+import { dropOtherLaneSets } from "../db/bridge-store.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { assertNotLookalike, HttpError, isOwner, requireOwner } from "./request.ts";
 import { recipientsNow } from "./funding.ts";
@@ -27,7 +28,7 @@ import { ensureLaneWallets, type NamedWallets } from "../engine/lane-wallets.ts"
 import { isRelayChain } from "../engine/bridge-relay.ts";
 import { leaseFacts, type LeaseFacts, takeWallet } from "../engine/wallet-pool.ts";
 import { toHttp } from "./routes-keys.ts";
-import { buyingChains, strategyChains } from "../engine/lanes.ts";
+import { buyingChains, lanesHashNow, strategyChains } from "../engine/lanes.ts";
 import { sameDestination } from "../engine/delivery.ts";
 
 /** What a strategy has to meet before it is saved, and what goes with saving one: its wallet, its lanes, its share of the deposits. */
@@ -321,6 +322,8 @@ export function ensureLanes(app: App, s: StrategyRow, facts: LeaseFacts, named: 
   } catch (err) {
     throw toHttp(err);
   }
+  // Which of its lanes buy may have changed with no lane added: an approval of the lanes as they were ends here, for good.
+  dropOtherLaneSets(app.store, s.id, lanesHashNow(app.store, s));
 }
 
 /** The wallet the pool gives a new strategy (engine/wallet-pool.ts), called in the transaction that creates it. */

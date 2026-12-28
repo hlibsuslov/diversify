@@ -36,7 +36,8 @@ route model of 2026-12-24) pays the same: $0.035 for one deposit of $10, $0.35 f
    off, wallet money put into the pot by hand, a share whose chain left the basket. There is nothing else it could be spent on. This
    is books only. On a chain that is not listed ADR 0011 holds as before: turning moves on changes only later deposits.
 5. **Moves stay the owner's.** An API key may list a chain, and that never turns moves on: a strategy that goes from one chain to several has
-   them turned off. A new lane asks for a new approval. In the panel, choosing a network says that its money is moved, and saving turns the switch on.
+   them turned off. A new lane asks for a new approval, and so does a chain that
+   only took deposits once the basket buys on it: the owner had approved moves away from it, never to it. In the panel, choosing a network says that its money is moved, and saving turns the switch on.
 6. **The strategy is paid in USDT and USDC only** once it lists a chain: no other coin moves, so any other would wait there for good.
 7. **The address is the engine's pick, or a free pool wallet the owner names** (`laneWallets`, in the request only): an address already on an
    exchange's withdrawal list can be used again. A wallet that isn't free is refused, never shared.
