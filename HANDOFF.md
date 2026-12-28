@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-29 00:33 — Data path audit and plan (feat/data-speed)
+
+- `docs/design/data-speed.md`: measured baseline, findings, 5 independent steps for now and 3 for later. Scripts: `scripts/data-speed`. No product code changed; not pushed.
+- Next: step 1 (analytics stops waiting for prices), then step 2 (Home stops adding test buys and sales to its total). Two questions for the owner at the end of the document.
+
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 
 - Disabled Recharts' 400 ms tooltip movement on portfolio and asset price charts. Verified direction changes at 2043, 1440 and 360 px, 7 mock portfolio tests, Biome and web typecheck. Ready for integration.
