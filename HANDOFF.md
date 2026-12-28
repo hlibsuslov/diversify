@@ -1,5 +1,9 @@
 # HANDOFF
 
+## 2026-12-28 09:29 — Orange settings indicators (Codex, feat/ui-polish)
+
+- Used orange-500 for sidebar warning dots only. Checked Chromium at 1440 and 360 px on port 5212. No console errors. Ready for integration with the UI branch.
+
 ## 2026-12-28 09:29 — Basket details and settings polish (Codex, feat/ui-polish)
 
 - Separated network costs and issuer comparison from same-chain fallback assets. Moved appearance to Overview with a redirect. Slimmed down trading mode, kept live transfer warnings, clarified client selection and key permissions, and stabilized key dialogs. No changes to execution or permissions.

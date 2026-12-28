@@ -8,7 +8,7 @@ import { useSettingsStatus } from "./use-settings-status";
 
 const TONE_DOT: Record<PageTone, string> = {
   danger: "bg-destructive",
-  warning: "bg-warning",
+  warning: "bg-orange-500",
   hint: "bg-muted-foreground/50",
   unchecked: "border border-muted-foreground/70",
 };
