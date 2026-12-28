@@ -195,7 +195,10 @@ export class IconService {
     });
   }
 
-  /** For a stock, the logos other issuers published for their own tokens of the same share (sameShare: never by ticker alone). */
+  /**
+   * For a stock, the logos other issuers published for their own tokens of the same share. sameShare compares ISINs where both are known, else
+   * the share's ticker as the issuers' lists give it (bStocks, Ondo and Backpack have no ISIN), with foreign xStocks tickers told apart.
+   */
   private lent(token: Token): Candidate[] {
     return this.store.sameShare(token).flatMap((t) => {
       const issuer = t.stock?.provider;
