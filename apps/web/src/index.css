@@ -330,7 +330,7 @@
   --ring: #6e56cf;
   --link: #5b43c0;
   --chart-1: #6e56cf;
-  --chart-2: #5b6bbd;
+  --chart-2: #64748b;
   --chart-3: #2b8ad6;
   --chart-4: oklch(0.84 0.05 295);
   --chart-5: oklch(0.36 0.14 290);
@@ -352,7 +352,7 @@
   --chart-3: #64b5f6;
   --sidebar-primary: #a48fff;
   --sidebar-ring: #a48fff;
-  --chart-2: #7986cb;
+  --chart-2: #64748b;
 }
 
 .dark[data-palette="graphite"],
