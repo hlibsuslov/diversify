@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TelegramBind, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
+import type { TelegramBind, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramAvatar, TelegramStatus } from "@diversify/shared";
 import type { z } from "zod";
 import { type Answers, turned } from "@/components/common/mascot-answers";
 import { api } from "@/lib/api";
@@ -62,6 +62,14 @@ export function usePatchTelegram() {
     mutationFn: (v: PatchInput) => api.patch<TelegramStatus>("/integrations/telegram", v),
     onSuccess: (status) => qc.setQueryData(qk.telegram, status),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.telegram }),
+  });
+}
+/** Gives the bot one of the mascot pictures. */
+export function useSetTelegramAvatar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (avatar: TelegramAvatar) => api.put<TelegramStatus>("/integrations/telegram/avatar", { avatar }),
+    onSuccess: (status) => qc.setQueryData(qk.telegram, status),
   });
 }
 export function useRemoveTelegram() {

@@ -3247,6 +3247,7 @@ route("PUT", "/integrations/telegram", ({ body }) => {
     boundUsername: null,
     lastError: null,
     notifications: { ...db.telegram.notifications, ...body.notifications },
+    avatar: "calm",
   };
   return mockBind();
 });
@@ -3266,6 +3267,10 @@ route("PATCH", "/integrations/telegram", ({ body }) => {
     ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }),
     notifications: { ...db.telegram.notifications, ...body.notifications },
   };
+  return db.telegram;
+});
+route("PUT", "/integrations/telegram/avatar", ({ body }) => {
+  db.telegram = { ...db.telegram, avatar: body.avatar };
   return db.telegram;
 });
 route("DELETE", "/integrations/telegram", () => {

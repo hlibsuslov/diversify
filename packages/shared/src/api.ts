@@ -2010,6 +2010,11 @@ export const TelegramNotifications = z.object({
   dailySummaryAtUtc: z.string().regex(/^\d{2}:\d{2}$/),
 });
 export type TelegramNotifications = z.infer<typeof TelegramNotifications>;
+/** The mascot pictures the bot can wear (apps/server/src/notify/avatars). */
+export const TELEGRAM_AVATARS = ["calm", "hello", "happy", "send", "look", "sleep"] as const;
+export const TelegramAvatar = z.enum(TELEGRAM_AVATARS);
+export type TelegramAvatar = z.infer<typeof TelegramAvatar>;
+export const TelegramAvatarSet = z.object({ avatar: TelegramAvatar });
 export const TelegramStatus = z.object({
   configured: z.boolean(),
   botUsername: z.string().nullable(),
@@ -2027,6 +2032,8 @@ export const TelegramStatus = z.object({
   bindExpiresAt: Iso.nullable(),
   lastError: z.string().nullable(),
   notifications: TelegramNotifications,
+  /** The picture the panel last gave the bot; null: the bot's own, never set from here. */
+  avatar: TelegramAvatar.nullable(),
 });
 export type TelegramStatus = z.infer<typeof TelegramStatus>;
 /** A one-time bind code: returned only by the owner-only setup and re-bind calls, stored server-side as a hash. */

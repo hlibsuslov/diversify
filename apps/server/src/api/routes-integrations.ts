@@ -1,4 +1,13 @@
-import { OwnerQuestion, OwnerQuestionCreate, PasswordConfirm, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
+import {
+  OwnerQuestion,
+  OwnerQuestionCreate,
+  PasswordConfirm,
+  TelegramAvatarSet,
+  TelegramPatch,
+  TelegramSetup,
+  TelegramSetupResult,
+  TelegramStatus,
+} from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -74,6 +83,17 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     if (!app.telegram.config()) throw new HttpError(409, "not_configured", "Set up the Telegram bot first");
     return app.telegram.patch(req.body);
+  });
+
+  r.put("/api/integrations/telegram/avatar", { config: limited, schema: { body: TelegramAvatarSet, response: { 200: TelegramStatus } } }, async (req) => {
+    requireAdmin(req);
+    if (!app.telegram.config()) throw new HttpError(409, "not_configured", "Set up the Telegram bot first");
+    if (!app.vault.unlocked) throw new VaultLockedError();
+    try {
+      return await app.telegram.setAvatar(req.body.avatar);
+    } catch {
+      throw new HttpError(502, "telegram_error", "Telegram did not accept the picture. Try again in a minute.");
+    }
   });
 
   r.delete("/api/integrations/telegram", { schema: { response: { 200: TelegramStatus } } }, async (req) => {

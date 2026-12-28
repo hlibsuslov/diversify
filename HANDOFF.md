@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 2026-12-28 13:30, Claude: bot picture and avatars (PR #151, not merged)
+
+- Done: the portfolio picture uses the black palette and has no PAPER/LIVE badge; six avatars (`scripts/mascot/telegram/avatars.py`, owner approved all), chosen in a dialog on Settings › Notifications and sent with `setMyProfilePhoto`; a new bot gets `calm`.
+- Next: merge when the owner says so (restarts the server and locks the vault). The bot already connected keeps its old photo until one is picked.
+- Not checked: a real upload to Telegram (tests use a fake).
+
 ## 2026-12-28 11:50 — README pictures retaken (Claude Code, docs/readme-shots)
 
 - PR #148 (palettes, strategies two per row, settings) is merged. All 46 framed pictures retaken from it with `capture-screens.mjs`, which passed every icon check; light ones looked through.

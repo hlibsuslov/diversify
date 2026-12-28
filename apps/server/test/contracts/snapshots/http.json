@@ -2372,6 +2372,19 @@
    "read": false
   },
   {
+   "route": "PUT /api/integrations/telegram/avatar",
+   "body": "PUT /api/integrations/telegram/avatar body",
+   "response": {
+    "200": "DELETE /api/integrations/telegram 200"
+   },
+   "rateLimit": {
+    "max": 5,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "PUT /api/primary-wallets/:chain",
    "params": "DELETE /api/primary-wallets/:chain params",
    "body": "PUT /api/primary-wallets/:chain body",
@@ -2570,6 +2583,24 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "avatar": {
+     "anyOf": [
+      {
+       "enum": [
+        "calm",
+        "hello",
+        "happy",
+        "send",
+        "look",
+        "sleep"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "bindExpiresAt": {
      "type": [
       "string",
@@ -2665,7 +2696,8 @@
     "boundUsername",
     "bindExpiresAt",
     "lastError",
-    "notifications"
+    "notifications",
+    "avatar"
    ],
    "type": "object"
   },
@@ -34000,6 +34032,24 @@
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {
+    "avatar": {
+     "anyOf": [
+      {
+       "enum": [
+        "calm",
+        "hello",
+        "happy",
+        "send",
+        "look",
+        "sleep"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "bind": {
      "anyOf": [
       {
@@ -34126,6 +34176,7 @@
     "bindExpiresAt",
     "lastError",
     "notifications",
+    "avatar",
     "bind"
    ],
    "type": "object"
@@ -42262,6 +42313,26 @@
     "botToken",
     "ownerUsername",
     "password"
+   ],
+   "type": "object"
+  },
+  "PUT /api/integrations/telegram/avatar body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "avatar": {
+     "enum": [
+      "calm",
+      "hello",
+      "happy",
+      "send",
+      "look",
+      "sleep"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "avatar"
    ],
    "type": "object"
   },

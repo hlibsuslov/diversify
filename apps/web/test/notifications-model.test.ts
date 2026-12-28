@@ -18,6 +18,7 @@ function status(over: Partial<TelegramStatus>): TelegramStatus {
     boundUsername: "owner",
     bindExpiresAt: null,
     lastError: null,
+    avatar: null,
     notifications: ALL_ON,
     ...over,
   };

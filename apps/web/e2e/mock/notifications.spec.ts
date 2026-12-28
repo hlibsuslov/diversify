@@ -195,3 +195,12 @@ test("notifications: Telegram refuses the bot — the state says so and a failed
   await expect(page.getByText(t("settings.telegram.testFailed"))).toBeVisible();
   await expect(page.getByText(t("settings.telegram.testSent"))).toHaveCount(0);
 });
+
+test("notifications: the bot picture is chosen in a dialog", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await page.getByRole("button", { name: "Change the bot picture" }).click();
+  const dialog = page.getByRole("dialog", { name: "Bot picture" });
+  await dialog.getByRole("button", { name: "Asleep" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#telegram")).toContainText("Asleep");
+});

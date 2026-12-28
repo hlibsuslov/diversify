@@ -4078,6 +4078,11 @@ export const en = {
     telegram: {
       title: "Telegram",
       desc: "Reports in your own bot. It answers only to you.",
+      avatarRow: "Bot picture",
+      avatarSet: "Bot picture changed",
+      avatarOwn: "Its own",
+      changeAvatar: "Change the bot picture",
+      avatars: { calm: "Calm", hello: "Hello", happy: "Happy", send: "Coin", look: "Looking", sleep: "Asleep" },
       loading: "Loading Telegram status",
       evDeposits: "Deposit arrived",
       evDepositsHint: "Funds reach a watched wallet.",

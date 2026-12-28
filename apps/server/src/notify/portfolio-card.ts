@@ -7,7 +7,6 @@ import { Canvas, hex, textWidth, type Rgb } from "./raster.ts";
  */
 
 export interface PortfolioCard {
-  paper: boolean;
   valueUsd: number | null;
   pnlUsd: number | null;
   pnlPct: number | null;
@@ -32,10 +31,6 @@ const COLOR = {
   bar: hex("#638aff"),
   up: hex("#42e685"),
   down: hex("#ff5050"),
-  paper: hex("#ffa326"),
-  paperSoft: hex("#252525"),
-  live: hex("#42e685"),
-  liveSoft: hex("#092518"),
 };
 const SHARES: Rgb[] = ["#638aff", "#42e1cd", "#c0a0ff", "#ffb12b", "#949494"].map(hex);
 /** The legend has room for this many; what is left is one "Other". */
@@ -60,10 +55,6 @@ export function portfolioPicture(card: PortfolioCard): Buffer {
 
   c.image(mascot, PAD, 24);
   c.text("Diversify", PAD + mascot.width + 20, 90, 40, "bold", COLOR.text);
-  const mode = card.paper ? "PAPER" : "LIVE";
-  const modeWidth = textWidth(mode, 28, "bold");
-  c.rect(right - modeWidth - 40, 50, modeWidth + 40, 50, 25, card.paper ? COLOR.paperSoft : COLOR.liveSoft);
-  c.text(mode, right - 20, 85, 28, "bold", card.paper ? COLOR.paper : COLOR.live, "right");
 
   const value = card.valueUsd === null ? "$–" : money(card.valueUsd);
   const chartLeft = 760;

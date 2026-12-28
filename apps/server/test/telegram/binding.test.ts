@@ -80,7 +80,7 @@ describe("binding and authorization", () => {
   beforeEach(async () => {
     code = await configure(h);
   });
-  const others = () => h.tg.calls.filter((c) => c.method !== "getMe" && c.method !== "deleteWebhook");
+  const others = () => h.tg.calls.filter((c) => !["getMe", "deleteWebhook", "setMyProfilePhoto"].includes(c.method));
 
   it("issues a one-time code: URL-safe, 144 bits, 15 minutes, stored only as a hash, never in a GET", async () => {
     expect(code).toMatch(/^[A-Za-z0-9_-]{24}$/);
@@ -92,6 +92,14 @@ describe("binding and authorization", () => {
     const get = await h.call<TelegramStatus>("GET", "/api/integrations/telegram");
     expect(get.raw).not.toContain(code);
     expect(get.body.bindExpiresAt).not.toBeNull();
+  });
+
+  it("gives a new bot the mascot picture, and another one when the owner picks it", async () => {
+    expect(h.tg.of("setMyProfilePhoto")).toHaveLength(1);
+    expect(h.bot.status().avatar).toBe("calm");
+    const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram/avatar", { avatar: "sleep" });
+    expect(put.body.avatar).toBe("sleep");
+    expect(h.tg.of("setMyProfilePhoto")).toHaveLength(2);
   });
 
   it("returns a t.me deep link with the code", async () => {

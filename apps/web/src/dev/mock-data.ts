@@ -2420,6 +2420,7 @@ export function buildTelegram(status: TelegramStatus["status"]): TelegramStatus 
     boundUsername: status === "active" || status === "error" ? "satoshi_owner" : null,
     bindExpiresAt: null,
     lastError: status === "error" ? "Telegram answered: 401 Unauthorized (bot token revoked)." : null,
+    avatar: status === "off" ? null : "calm",
     notifications: { deposits: true, batches: true, confirmations: false, failures: true, lowGas: true, dailySummary: true, dailySummaryAtUtc: "08:00" },
   };
 }

@@ -15,6 +15,7 @@ import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { handle, recipientOf, TELEGRAM_STATUS } from "./notifications-model";
 import { SettingsSection, SURFACE } from "./settings-section";
+import { AvatarRow } from "./telegram-avatar";
 import { AccountForm, BindStep, Bound } from "./telegram-bind";
 import { TelegramReports } from "./telegram-reports";
 import { SetupForm } from "./telegram-setup";
@@ -133,6 +134,12 @@ function Channel({ status }: { status: TelegramStatus }) {
             <Account status={status} />
           </ChannelRow>
         )}
+        <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 py-2 pr-2 pl-4 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:pr-3 sm:pl-5">
+          <dt className="text-xs text-muted-foreground sm:text-sm">{t("settings.telegram.avatarRow")}</dt>
+          <dd className="flex items-center gap-2 text-sm font-medium">
+            <AvatarRow status={status} />
+          </dd>
+        </div>
       </dl>
       {editing === "account" && <AccountForm status={status} onDone={close} />}
       <div className="settings-flat flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
