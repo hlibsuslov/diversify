@@ -19,7 +19,8 @@ import { netDebts, nettedText, pegsToRead } from "./lane-netting.ts";
 import type { PriceService } from "./prices.ts";
 import { gasUsdOf, hasMoveGas, laneBalance, originGas, signingRoom, type OriginGasDeps } from "./lane-gas.ts";
 import { releaseHeldDeposits } from "./lane-holds.ts";
-import { endMoves, releaseStrandedReservations, strategyChains } from "./lanes.ts";
+import { owePots } from "./deposit-chains.ts";
+import { buyingChains, endMoves, releaseStrandedReservations } from "./lanes.ts";
 import {
   attemptsOf,
   gateOf,
@@ -402,6 +403,12 @@ export class LaneFunder {
             strategyId: strategy.id,
             credits: freed,
           });
+        const owed = strategy.lifecycle === "active" ? owePots(this.store, strategy) : 0;
+        if (owed > 0)
+          this.deps.bus.log("info", "lanes.owed", `${strategy.name}: money on a chain it only takes deposits on is set aside for the chains it buys on`, {
+            strategyId: strategy.id,
+            credits: owed,
+          });
       } catch (err) {
         this.deps.bus.logThrottled(
           `lanes.stranded:${strategy.id}`,
@@ -431,7 +438,7 @@ export class LaneFunder {
     if (!settled || !cc.enabled || !cc.autoLanes) return;
     const { strategy, groups } = settled;
     const lanes = this.store.lanesOf(strategy);
-    const chains = strategyChains(this.store, strategy);
+    const chains = buyingChains(this.store, strategy);
     let short: Map<string, PotNeed>;
     try {
       short = await potShortfalls(this.deps, strategy, lanes, groups);

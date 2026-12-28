@@ -10,6 +10,7 @@ import type {
   StrategyCloseResult,
   StrategyFundResult,
   StrategyInput,
+  StrategyUpdate,
   StrategyReadiness,
 } from "@diversify/shared";
 import { turned } from "@/components/common/mascot-answers";
@@ -57,7 +58,12 @@ export function useCloseStrategy() {
 }
 
 /** A new strategy may leave the wallet to the server; an edit always names the one it has. */
-type SaveInput = Omit<StrategyInput, "walletId"> & { walletId?: string; shareWallet?: boolean; laneTransfers?: boolean };
+type SaveInput = Omit<StrategyInput, "walletId"> & {
+  walletId?: string;
+  shareWallet?: boolean;
+  laneTransfers?: boolean;
+  laneWallets?: StrategyUpdate["laneWallets"];
+};
 
 export function useSaveStrategy() {
   const qc = useQueryClient();

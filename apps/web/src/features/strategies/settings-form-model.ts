@@ -14,7 +14,7 @@ export type FormSection = (typeof FORM_SECTIONS)[number];
  */
 export const SECTION_FIELDS: Record<FormSection, readonly (keyof StrategyDraft)[]> = {
   name: ["name"],
-  source: ["addressMode", "newChain", "walletId", "percent", "triggerMode", "triggerNative", "triggerTokens"],
+  source: ["addressMode", "newChain", "walletId", "percent", "triggerMode", "triggerNative", "triggerTokens", "depositChains", "depositWalletIds"],
   allocation: ["allocMode", "basketId", "rotationPeriod", "rotationBasketIds", "rotationAnchor"],
   timing: ["scheduleMode", "every", "atUtc", "weekday", ...CALENDAR_FIELDS, "thresholdUsd", "minBatchUsd"],
   stocks: ["pricingPolicy", "stockPremium", "stockLastClosePremium", "stockClosedMarket"],

@@ -27,8 +27,20 @@ export interface Lane {
   walletId: string;
 }
 
-/** Every chain the strategy's baskets touch (all rotation slots), its own chain first. */
-export function strategyChains(store: Store, s: Pick<StrategyRow, "chain" | "allocation">): ChainKey[] {
+/** What tells a strategy's chains: its own, its baskets and where else it takes deposits. */
+type ChainsOf = Pick<StrategyRow, "chain" | "allocation"> & { depositChains?: readonly ChainKey[] | undefined };
+
+/** Every chain the strategy has a wallet on: those it may buy on, then those it only takes deposits on (ADR 0031). */
+export const strategyChains = (store: Store, s: ChainsOf): ChainKey[] => [...new Set([...buyingChains(store, s), ...(s.depositChains ?? [])])];
+
+/** The chains the strategy only takes deposits on: what lands there is owed to the chains it buys on. */
+export function depositOnlyChains(store: Store, s: ChainsOf): ChainKey[] {
+  const buys = buyingChains(store, s);
+  return (s.depositChains ?? []).filter((c) => !buys.includes(c));
+}
+
+/** Every chain the strategy's baskets touch (all rotation slots), its own chain first: the only ones money is ever moved to. */
+export function buyingChains(store: Store, s: Pick<StrategyRow, "chain" | "allocation">): ChainKey[] {
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
   const out: ChainKey[] = [s.chain];
   for (const id of ids) {
@@ -54,7 +66,7 @@ export function basketsTouch(store: Store, s: Pick<StrategyRow, "allocation">, c
  * touched (a refund comes back through here on the funder's next pass).
  */
 export function releaseStrandedReservations(store: Store, s: StrategyRow): number {
-  return store.releaseLaneReservations(s.id, s.laneTransfers ? strategyChains(store, s) : []);
+  return store.releaseLaneReservations(s.id, s.laneTransfers ? buyingChains(store, s) : []);
 }
 
 /**

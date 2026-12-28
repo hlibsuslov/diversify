@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { InfoIcon, TriangleAlertIcon } from "lucide-react";
-import { CHAINS, type LaneShare, type StrategyLane, type Wallet } from "@diversify/shared";
+import { type Basket, type ChainKey, CHAINS, type LaneShare, type StrategyLane, type Wallet } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { CopyTextButton } from "@/components/common/copy-button";
 import { play } from "@/components/common/mascot-stage";
+import { chainShortName } from "@/features/wallets/chain-names";
 import { AddressMascot } from "@/features/wallets/address-mascot";
 import { QrCode } from "@/features/wallets/qr-code";
 import { formatUsd } from "@/lib/format";
@@ -11,7 +12,7 @@ import { useT } from "@/lib/i18n";
 import { depositGroups, groupLabel, sendPlan, type DepositGroup } from "./lane-model";
 import { UsedBefore } from "@/features/wallets/wallet-card";
 import { NetworkFees } from "./network-fees";
-import { SendShare, useSendAmount } from "./send-amounts";
+import { MoveText, SendShare, useSendAmount } from "./send-amounts";
 
 interface Props {
   lanes: readonly StrategyLane[];
@@ -26,6 +27,9 @@ interface Props {
   percentBps: number;
   /** The strategy moves money between chains itself. */
   moves: boolean;
+  /** Chains it only takes deposits on: what lands there is spent on the others. */
+  depositOnly: readonly ChainKey[];
+  basket: Basket | undefined;
 }
 
 function GroupCard({
@@ -35,7 +39,8 @@ function GroupCard({
   tokens,
   forwarding,
   amounts,
-}: Pick<Props, "wallets" | "gasTopUp" | "tokens" | "forwarding"> & { group: DepositGroup; amounts: ReactNode }) {
+  onward,
+}: Pick<Props, "wallets" | "gasTopUp" | "tokens" | "forwarding"> & { group: DepositGroup; amounts: ReactNode; onward: ReactNode }) {
   const t = useT();
   const label = groupLabel(group);
   // One address on two chains is two wallets: a strategy that had both is named once.
@@ -67,6 +72,7 @@ function GroupCard({
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
             {t("strategies.deposit.sendOnly", { chain: label })}
           </p>
+          {onward}
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-1">
@@ -95,7 +101,7 @@ function GroupCard({
  * The deposit addresses of a strategy with lanes: one entry per address, labelled with every chain it takes ("Ethereum · BNB Smart
  * Chain"), each with its own QR code, copy button and fee status. A deposit of USDT or USDC on any of them is split over the lanes.
  */
-export function LaneDeposits({ lanes, wallets, gasTopUp, tokens, forwarding, shares, minDepositUsd, percentBps, moves }: Props) {
+export function LaneDeposits({ lanes, wallets, gasTopUp, tokens, forwarding, shares, minDepositUsd, percentBps, moves, depositOnly, basket }: Props) {
   const t = useT();
   const groups = depositGroups(lanes);
   const { usd, picker } = useSendAmount();
@@ -151,6 +157,17 @@ export function LaneDeposits({ lanes, wallets, gasTopUp, tokens, forwarding, sha
           tokens={tokens}
           forwarding={forwarding}
           amounts={amounts(group)}
+          onward={group.lanes
+            .filter((l) => depositOnly.includes(l.chain))
+            .map((l) => (
+              <p key={l.chain} className="flex items-start gap-1.5 text-sm text-muted-foreground tabular-nums">
+                <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="font-medium text-foreground">{chainShortName(l.chain)}: </span>
+                  {!moves ? t("strategies.lanes.onwardOff") : basket && <MoveText basket={basket} landed={l.chain} />}
+                </span>
+              </p>
+            ))}
         />
       ))}
     </div>

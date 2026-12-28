@@ -1,5 +1,6 @@
 import {
   CATCH_UP_PRESETS,
+  CHAIN_STABLES,
   DEFAULT_PRICING_POLICY,
   defaultTriggerAssets,
   legacyHoursOf,
@@ -94,6 +95,10 @@ export interface StrategyDraft extends CalendarDraft {
   /** How long a batch may wait for a cheaper network fee on Ethereum, hours; 0: it never waits. The switch sets 12. */
   gasWaitHours: number;
   dex: "auto" | DexId;
+  /** Chains that also take deposits, besides those the baskets buy on (ADR 0031). */
+  depositChains: ChainKey[];
+  /** Free wallets the owner named for them, one per chain at most; a chain without one gets the engine's pick. */
+  depositWalletIds: string[];
   destMode: "hold" | "forward";
   forwardTo: string;
   /** The addresses of the chain families other than the strategy's own, for a basket across chains (`forwardTo` is the own family's). */
@@ -180,6 +185,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   retryMinutes: "30",
   gasWaitHours: 0,
   dex: "auto",
+  depositChains: [],
+  depositWalletIds: [],
   destMode: "hold",
   forwardTo: "",
   forwardEvm: "",
@@ -253,6 +260,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     retryMinutes: String(s.retryMinutes),
     gasWaitHours: s.gasWaitHours ?? 0,
     dex: s.dex,
+    depositChains: s.depositChains ?? [],
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
     forwardEvm: (s.destination.mode === "forward" && s.destination.family?.evm) || "",
@@ -298,6 +306,13 @@ export function scheduleOf(d: StrategyDraft): Schedule {
 /** The draft field that holds a family's address: the strategy's own family is `forwardTo`, each other family has one of its own. */
 export const familyField = (f: Pick<DeliveryFamily, "family" | "own">): "forwardTo" | "forwardEvm" | "forwardSolana" =>
   f.own ? "forwardTo" : f.family === "evm" ? "forwardEvm" : "forwardSolana";
+
+/** Every stablecoin's address: a strategy that takes deposits on several chains is paid in nothing else, as only these move. */
+const MOVED_COINS = new Set(
+  Object.values(CHAIN_STABLES)
+    .flat()
+    .map((s) => s.address.toLowerCase()),
+);
 
 /** Stand-in for the wallet the server will pick while the draft is validated; the caller leaves it out of the request. */
 export const NEW_ADDRESS_WALLET = "new-address";
@@ -356,6 +371,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
   if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) errors.triggerMode = tNow("strategies.errors.triggers");
+  else if (d.depositChains.length > 0 && triggerAssets(d).some((a) => a !== "*" && !MOVED_COINS.has(a.toLowerCase())))
+    errors.triggerMode = tNow("strategies.errors.depositTriggers");
   if (d.allocMode === "basket" && !d.basketId) errors.basketId = tNow("strategies.errors.basket");
   if (d.allocMode === "rotation") {
     if (d.rotationBasketIds.length < 2) errors.rotationBasketIds = tNow("strategies.errors.rotationMin");
@@ -405,6 +422,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     gasWaitHours: d.gasWaitHours,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
+    depositChains: d.depositChains,
     onClose: d.onClose,
     destination:
       d.destMode === "hold"

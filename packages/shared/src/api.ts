@@ -937,6 +937,12 @@ export const StrategyInput = z.object({
   /** "auto" picks the best quote across the chain's DEXes. */
   dex: z.union([z.literal("auto"), DexId]).default("auto"),
   destination: Destination.default({ mode: "hold" }),
+  /**
+   * Chains the strategy also takes USDT and USDC on, besides those its baskets buy on (ADR 0031): it gets a wallet there, and what lands
+   * on it moves to the chains it buys on while "Moves between chains" is on. The strategy's own chain is never listed.
+   * Left out: none for a new strategy, an edit keeps the strategy's.
+   */
+  depositChains: z.array(ChainKey).max(8).optional(),
 });
 export type StrategyInput = z.infer<typeof StrategyInput>;
 
@@ -1022,6 +1028,16 @@ export type StrategyState = z.infer<typeof StrategyState>;
  */
 export const DEFAULT_LANE_TRANSFERS = false;
 
+/**
+ * The wallet to use on a chain the strategy doesn't have one on yet: a free one of the pool (`use.state` "free"). A chain left out gets
+ * one from the engine (ADR 0014). Only the request carries it: a wallet, once given, stays the strategy's.
+ */
+const LaneWallets = z.partialRecord(ChainKey, Id);
+
+/** What editing a strategy takes: its settings, whole, and wallets for the chains the edit adds. */
+export const StrategyUpdate = StrategyInput.extend({ laneWallets: LaneWallets.optional() });
+export type StrategyUpdate = z.infer<typeof StrategyUpdate>;
+
 /** What creating a strategy takes: its settings and the owner's switch "Moves between chains", which an edit never carries. */
 export const StrategyCreate = StrategyInput.extend({
   laneTransfers: z.boolean().default(DEFAULT_LANE_TRANSFERS),
@@ -1029,6 +1045,7 @@ export const StrategyCreate = StrategyInput.extend({
   walletId: Id.optional(),
   /** false: refuse a named wallet that another strategy has. Left out (older clients): such a wallet becomes shared. */
   shareWallet: z.boolean().optional(),
+  laneWallets: LaneWallets.optional(),
 });
 export type StrategyCreate = z.infer<typeof StrategyCreate>;
 
@@ -1040,7 +1057,7 @@ export type StrategyCreate = z.infer<typeof StrategyCreate>;
 export const StrategyLifecycle = z.enum(["draft", "active", "paused", "closing", "settlement_pending", "archived"]);
 export type StrategyLifecycle = z.infer<typeof StrategyLifecycle>;
 
-/** One chain of a strategy with a multi-chain basket: its own wallet there (the first is the strategy's primary one). */
+/** One chain of a strategy on several (its baskets' and its deposit chains): its own wallet there (the first is the strategy's primary one). */
 export const StrategyLane = z.object({ chain: ChainKey, walletId: Id, address: z.string() });
 export type StrategyLane = z.infer<typeof StrategyLane>;
 
@@ -1059,7 +1076,9 @@ export const Strategy = StrategyInput.extend({
   retryMinutes: z.number().int().min(5).max(360).default(30),
   /** Always set: 0 for a strategy saved before the setting existed. */
   gasWaitHours: z.number().int().min(0).max(MAX_GAS_WAIT_HOURS).default(0),
-  /** The strategy's wallet on every chain its basket touches, primary first; empty when it runs on one chain. */
+  /** Always set: empty for a strategy saved before the setting existed. */
+  depositChains: z.array(ChainKey).default([]),
+  /** The strategy's wallet on every chain its basket touches or it takes deposits on, primary first; empty when it runs on one chain. */
   lanes: z.array(StrategyLane).default([]),
   /** The owner's switch "Moves between chains" for this strategy (ADR 0005, 0011). Absent from older servers: on. */
   laneTransfers: z.boolean().default(true),

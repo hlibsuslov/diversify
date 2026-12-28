@@ -102,10 +102,10 @@ describe("a saved destination and its draft", () => {
     const old: Strategy = { ...lanesStrategy(), destination: { mode: "forward", address: EVM, delivery: "forward" } };
     const draft = draftFromStrategy(old);
     expect([draft.forwardEvm, draft.forwardSolana]).toEqual(["", ""]);
-    // The calendar's fields came later still and are left out the same way.
+    // The calendar's fields and the deposit chains came later still and are left out the same way.
     // The base a draft is compared with: without another family it is what it was before the two fields existed, so no draft of an
     // older strategy turns stale; with one, it changes when the address does.
-    const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...before } = draft;
+    const { forwardEvm, forwardSolana, depositChains: _none, depositWalletIds: _unsaved, laneTransfers: _createOnly, onClose: _noControl, ...before } = draft;
     for (const field of CALENDAR_FIELDS) delete (before as Partial<StrategyDraft>)[field];
     expect(strategyBase(old)).toBe(fingerprint({ ...before, enabled: null, rotationAnchor: "" }));
     expect(strategyBase(withFamily())).not.toBe(strategyBase(old));

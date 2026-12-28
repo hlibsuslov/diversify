@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { laneShares, type Basket } from "@diversify/shared";
+import { laneShares, type Basket, type ChainKey } from "@diversify/shared";
 import { ChainIcon } from "@/components/common/chain-icon";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -98,12 +98,12 @@ export function spansChains(baskets: readonly Basket[], draft: StrategyDraft): b
   return basket !== undefined && laneShares(basket).length > 1;
 }
 
-/** What moving means for this basket at the usual size, in the engine's own figures; no figure while they are unknown. */
-function useMoveText(basket: Basket): string {
+/** What moving means for this basket at the usual size (sent to `landed`, else to its largest chain), in the engine's own figures; no figure while they are unknown. */
+function useMoveText(basket: Basket, landed?: ChainKey): string {
   const t = useT();
   const shares = laneShares(basket);
   const invested = shares.reduce((sum, s) => sum + s.bps, 0);
-  const home = shares.reduce((best, s) => (s.bps > best.bps ? s : best), shares[0]!).chain;
+  const home = landed ?? shares.reduce((best, s) => (s.bps > best.bps ? s : best), shares[0]!).chain;
   const request = lanePreviewRequest(
     shares.map((s) => ({ ...s, rows: [] })),
     10_000 - invested,
@@ -112,7 +112,7 @@ function useMoveText(basket: Basket): string {
   );
   const preview = useLanePreviewOf(request);
   const others = shares.filter((s) => s.chain !== home);
-  const chain = others[0]!.chain;
+  const chain = others[0]?.chain ?? home;
   const move = others.length === 1 && preview.data ? moveEstimate(preview.data, chain) : null;
   const usd = formatUsdWhole(SEND_SIZE);
   if (!move) return t("strategies.send.moveUnknown", { usd });
@@ -121,8 +121,8 @@ function useMoveText(basket: Basket): string {
   return move.deposits > 1 ? t.plural("strategies.send.moveWaits", move.deposits, vars) : t("strategies.send.moveAtOnce", vars);
 }
 
-export function MoveText({ basket }: { basket: Basket }) {
-  return useMoveText(basket);
+export function MoveText({ basket, landed }: { basket: Basket; landed?: ChainKey }) {
+  return useMoveText(basket, landed);
 }
 
 /** The whole choice of who carries money between chains, for a strategy being created. */

@@ -15,6 +15,7 @@ import { BatchFields, StepAllocation } from "./step-allocation";
 import { CostFields, LimitFields, ProtectionFields, VenueFields } from "./step-costs";
 import { DeliveryFields, StepDestination } from "./step-destination";
 import { ScheduleFields } from "./step-schedule";
+import { DepositChainsField } from "./deposit-chains";
 import { LaneTransfersSwitch } from "./lane-switch";
 import { StepSource } from "./step-source";
 import { StepTiming } from "./step-speed";
@@ -334,6 +335,17 @@ function SettingsPanelBody({
       return (
         <>
           <StepSource {...props} chains={props.newAddressChains} panel />
+          {props.canDeriveAddress && (
+            <DepositChainsField
+              draft={draft}
+              chain={chain}
+              chains={props.newAddressChains}
+              wallets={props.wallets}
+              baskets={baskets}
+              strategy={props.strategy}
+              onChange={onChange}
+            />
+          )}
           {props.strategy && <LaneTransfersSwitch strategy={props.strategy} baskets={props.baskets} />}
           {props.canChooseAddress && (
             <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-4">

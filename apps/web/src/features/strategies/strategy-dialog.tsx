@@ -101,6 +101,12 @@ function basketTokenRefs(d: StrategyDraft, baskets: Basket[]): { chain: ChainKey
   return [...new Map(refs.map((r) => [`${r.chain}:${r.address}`, r])).values()];
 }
 
+/** The free wallets a draft names for its deposit chains, by chain; those it has a wallet on already keep it. */
+function namedWallets(d: StrategyDraft, wallets: Wallet[], lanes: Strategy["lanes"]): Partial<Record<ChainKey, string>> | null {
+  const named = wallets.filter((w) => d.depositWalletIds.includes(w.id) && d.depositChains.includes(w.chain) && !lanes.some((l) => l.chain === w.chain));
+  return named.length > 0 ? Object.fromEntries(named.map((w) => [w.chain, w.id])) : null;
+}
+
 interface Proposal extends SuggestedSetting {
   before: StrategyDraft[keyof StrategyDraft];
 }
@@ -223,6 +229,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     enabled,
     addressMode: ownAddress ? "new" : "existing",
     newChain: newChainOf(draft),
+    depositChains: draft.depositChains.filter((c) => c !== chain),
     ...(!saved && !triggersTouched && defaultTriggers(chain)),
   };
   const depositWallet = live ? wallets.find((w) => w.id === live.walletId) : undefined;
@@ -383,7 +390,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
       // A second chain reaching a one-chain strategy: who carries money there is stored before the change is.
       const next = saved && { chain: saved.chain, allocation: input.allocation };
       let after: AfterSave | null = null;
-      if (saved && next && gainsChain(saved, baskets, { strategy: next, baskets })) {
+      if (saved && input.depositChains?.some((c) => !saved.depositChains.includes(c))) after = secondChain.carry(saved);
+      else if (saved && next && gainsChain(saved, baskets, { strategy: next, baskets })) {
         const ids = next.allocation.mode === "basket" ? [next.allocation.basketId] : next.allocation.basketIds;
         const basket = baskets.find((b) => ids.includes(b.id) && laneShares(b).some((x) => x.chain !== saved.chain));
         after = basket ? await secondChain.ask([{ strategy: saved, basket }]) : null;
@@ -398,8 +406,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
           ? {}
           : { walletId, shareWallet: (wallets.find((w) => w.id === walletId)?.use?.strategies.length ?? 1) > 0 };
       // Only a new strategy takes the switch with it; an edit never carries it. One chain has nothing to move.
-      const moves = !saved && form.laneTransfers && spansChains(baskets, form);
-      const result = await save.mutateAsync({ id: saved?.id, input: { ...rest, ...wallet, ...(moves && { laneTransfers: true }) } });
+      const moves = !saved && (form.depositChains.length > 0 || (form.laneTransfers && spansChains(baskets, form)));
+      const laneWallets = namedWallets(form, wallets, saved?.lanes ?? []);
+      const result = await save.mutateAsync({
+        id: saved?.id,
+        input: { ...rest, ...wallet, ...(moves && { laneTransfers: true }), ...(laneWallets && { laneWallets }) },
+      });
       await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
@@ -672,6 +684,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                   minDepositUsd={current.minDepositUsd}
                   percentBps={current.percentBps}
                   moves={current.laneTransfers !== false}
+                  depositOnly={activeBasket ? current.depositChains.filter((c) => !laneTokens.has(c)) : []}
+                  basket={activeBasket}
                 />
               ) : depositWallet ? (
                 <DepositAddress

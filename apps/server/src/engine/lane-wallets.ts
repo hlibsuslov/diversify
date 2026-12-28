@@ -1,11 +1,14 @@
-import { CHAINS } from "@diversify/shared";
+import { CHAINS, type ChainKey } from "@diversify/shared";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { strategyChains, type Lane } from "./lanes.ts";
 import { type LeaseFacts, takeLaneWallet, WalletPoolError } from "./wallet-pool.ts";
 
+/** Wallets the owner chose for chains the strategy has none on yet. */
+export type NamedWallets = Partial<Record<ChainKey, string>>;
+
 /**
- * Gives a strategy a wallet on every chain its baskets touch and writes down its lanes (the primary one included). Nothing
+ * Gives a strategy a wallet on every chain its baskets touch or it takes deposits on, and writes down its lanes (the primary one included). Nothing
  * changes for a strategy on one chain: it gets no lanes. A lane that exists is never touched: its wallet holds money and history.
  *
  * The wallets come from the recovery phrase like the strategy's own, so every lane's money is recoverable from it: a lane takes the primary wallet's account when that is free on its chain (on Ethereum and BNB Smart Chain the same address), else the
@@ -14,12 +17,22 @@ import { type LeaseFacts, takeLaneWallet, WalletPoolError } from "./wallet-pool.
  * strategy multi-chain, so a refusal leaves nothing half done. `facts`: what the network said about
  * the wallets it may take (wallet-pool.ts, leaseFacts).
  */
-export function ensureLaneWallets(app: App, s: StrategyRow, facts: LeaseFacts): Lane[] {
+export function ensureLaneWallets(app: App, s: StrategyRow, facts: LeaseFacts, named: NamedWallets = {}): Lane[] {
   const chains = strategyChains(app.store, s);
   const existing = app.store.lanesOf(s);
   if (chains.length === 1 && existing.length === 0) return [];
   const have = new Set(existing.map((l) => l.chain));
   const missing = chains.filter((chain) => !have.has(chain));
+  // A choice that can't be followed is refused: money would be sent to the address the owner has in mind.
+  for (const chain of Object.keys(named) as ChainKey[]) {
+    if (named[chain] === existing.find((l) => l.chain === chain)?.walletId || (chain !== s.chain && missing.includes(chain))) continue;
+    throw new WalletPoolError(
+      "wallet_not_free",
+      have.has(chain)
+        ? `This strategy already has a wallet on ${CHAINS[chain].name}, so another can't be chosen`
+        : `This strategy doesn't use ${CHAINS[chain].name}, so no wallet can be chosen there`,
+    );
+  }
   if (missing.length === 0) return existing;
 
   const primary = app.store.getWallet(s.walletId);
@@ -35,7 +48,7 @@ export function ensureLaneWallets(app: App, s: StrategyRow, facts: LeaseFacts): 
       continue;
     }
     if (!app.chains.enabled(chain)) throw new WalletPoolError("chain_disabled", `${CHAINS[chain].name} is disabled on this server (DIVERSIFY_CHAINS)`);
-    app.store.addLane(s.id, chain, takeLaneWallet(app, chain, primary.hdIndex, facts).id, facts.from.get(chain));
+    app.store.addLane(s.id, chain, takeLaneWallet(app, chain, primary.hdIndex, facts, named[chain]).id, facts.from.get(chain));
   }
   return app.store.lanesOf(s);
 }

@@ -360,6 +360,18 @@ export const REFUSALS: ServerTextTable = [
   ],
 
   // ---- chains, tokens, addresses
+  ["Money can't move between {chain} and other chains", "Гроші не можна переказувати між {chain} та іншими мережами"],
+  [
+    "A strategy that takes deposits on several chains is paid in USDT and USDC only",
+    "Стратегія, що приймає депозити в кількох мережах, платить лише USDT і USDC",
+  ],
+  [
+    "The wallet chosen for {chain} is not free: a strategy has it, money on it is not settled, or it isn't a deposit wallet of the recovery phrase on that chain",
+    "Вибраний гаманець у {chain} не вільний. Виберіть інший або залиште вибір застосунку.",
+    "The wallet chosen for {chain} is not free. Choose another or leave the choice to the engine.",
+  ],
+  ["This strategy already has a wallet on {chain}, so another can't be chosen", "Стратегія вже має гаманець у {chain}, тож інший вибрати не можна"],
+  ["This strategy doesn't use {chain}, so no wallet can be chosen there", "Стратегія не працює в {chain}, тож гаманець там вибрати не можна"],
   ["{chain} is disabled on this server", "Мережу {chain} вимкнено на сервері", "{chain} is off on this server"],
   [
     "{chain} is disabled on this server (DIVERSIFY_CHAINS)",
@@ -627,9 +639,9 @@ export const REFUSALS: ServerTextTable = [
     "This strategy's address already has deposits or buys, so it can't move. Create a new strategy for the other address.",
   ],
   [
-    "This strategy has a wallet on each chain of its basket, so it can't move to another address",
-    "Стратегія має гаманець у кожній мережі свого кошика, тож перенести її не можна. Створіть нову.",
-    "This strategy has a wallet on each chain of its basket, so it can't move. Create a new one.",
+    "This strategy has a wallet on each of its chains, so it can't move to another address",
+    "Стратегія має гаманець у кожній своїй мережі, тож перенести її не можна. Створіть нову.",
+    "This strategy has a wallet on each of its chains, so it can't move. Create a new one.",
   ],
   [
     "Money has moved through this strategy; deleting it would erase its financial history",

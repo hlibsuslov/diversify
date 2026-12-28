@@ -2002,6 +2002,7 @@ function strategyRow(r: Row): StrategyRow {
     retryMinutes: config.retryMinutes ?? 30,
     // Saved before the setting existed: a batch never waited for a cheaper network fee.
     gasWaitHours: config.gasWaitHours ?? 0,
+    depositChains: config.depositChains ?? [],
     stockRules: stock.rules,
     pricingPolicy: stock.policy,
     catchUpBps,

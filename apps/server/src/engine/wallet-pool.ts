@@ -32,7 +32,7 @@ const AND_OPEN_MOVE = "AND state NOT IN ('SETTLED', 'DELIVERED', 'FAILED') AND N
 /** A token worth less than this left on a wallet is a rest of a trade, not money. */
 const HOLDS_MIN_USD = 1;
 
-export type WalletPoolErrorCode = "vault_locked" | "no_seed" | "not_seed_wallet" | "chain_disabled" | "no_free_index";
+export type WalletPoolErrorCode = "vault_locked" | "no_seed" | "not_seed_wallet" | "chain_disabled" | "no_free_index" | "wallet_not_free";
 
 /** A strategy can't get a wallet on one of its chains; the message says what to do. The API turns it into a 4xx. */
 export class WalletPoolError extends Error {
@@ -52,6 +52,7 @@ export const WALLET_POOL_STATUS: Record<WalletPoolErrorCode, number> = {
   not_seed_wallet: 409,
   chain_disabled: 400,
   no_free_index: 409,
+  wallet_not_free: 409,
 };
 
 /** A deposit wallet of the recovery phrase that may belong to the pool. Imported keys, vault contracts and index 0 never do. */
@@ -256,9 +257,21 @@ export function takeWallet(app: App, chain: ChainKey, otherChains: readonly Chai
   );
 }
 
-/** The wallet of a lane: the strategy's own account when it is free on this chain, else the lowest free (one without money first), else a new one. */
-export function takeLaneWallet(app: App, chain: ChainKey, index: number, facts: LeaseFacts): WalletRow {
+/**
+ * The wallet of a lane: the strategy's own account when it is free on this chain, else the lowest free (one without money first), else a
+ * new one. `named`: the one the owner chose, which has to be free too, since a lane's wallet is never shared.
+ */
+export function takeLaneWallet(app: App, chain: ChainKey, index: number, facts: LeaseFacts, named?: string): WalletRow {
   const free = offered(app.store, chain, facts);
+  if (named !== undefined) {
+    const chosen = free.find((w) => w.id === named);
+    if (chosen) return chosen;
+    throw new WalletPoolError(
+      "wallet_not_free",
+      `The wallet chosen for ${CHAINS[chain].name} is not free: a strategy has it, money on it is not settled, or it isn't a deposit wallet of the recovery phrase on that chain`,
+      "Choose a free wallet, or leave the choice to the engine.",
+    );
+  }
   const empty = free.filter((w) => !facts.holding.has(w.id));
   const own = (w: WalletRow) => w.hdIndex === index;
   return empty.find(own) ?? empty[0] ?? free.find(own) ?? free[0] ?? newWallet(app, chain, index);

@@ -1161,6 +1161,13 @@ export class BatchScheduler {
   private nothingToBuyHere(s: StrategyRow, usd: number | null, potLabel: string): string {
     const chain = CHAINS[s.chain].name;
     if (basketsTouch(this.store, s, s.chain)) return `The active basket has no tokens on ${chain}`;
+    // Only takes deposits there (ADR 0031): the lane funder sets the money aside for the chains it buys on, while moves are on.
+    if (s.depositChains.includes(s.chain))
+      return s.laneTransfers
+        ? this.because(s, `${potLabel} on ${chain} is about to be set aside for the chains this strategy buys on`, "ready", { haveUsd: usd })
+        : this.because(s, `${potLabel} on ${chain} waits: this strategy only takes deposits there, and its moves between chains are off`, "off", {
+            haveUsd: usd,
+          });
     const reason = `No basket of this strategy has tokens on ${chain}: ${potLabel} stays on this wallet until it is withdrawn or a basket buys here again`;
     return this.because(s, reason, "other", { haveUsd: usd });
   }

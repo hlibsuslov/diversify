@@ -54,6 +54,8 @@ const STRATEGY_DOCS: Record<string, string> = {
     "How long a buy the market refused (the price moved, a venue failed) is tried again before its money returns to the pot, minutes (5-360, default 30).",
   gasWaitHours:
     'How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits). It is bought once the base fee is at or under the median of the last 7 days, and when the hours are up whatever the fee; with less than a day of fee samples it does not wait. The lane shows wait code "gas" with the latest time. run_strategy_now and a manual buy are not held, nor is a transfer between chains; no limit changes. Suggest 12 for a strategy that buys daily or less often on Ethereum.',
+  depositChains:
+    'Chains the strategy also takes USDT and USDC on, besides those its baskets buy on: "ethereum", "bsc", "solana". It gets an address there (list_strategy_lanes), and what lands on it is moved to the chains it buys on, while the owner has "Moves between chains" on; until then the money waits there. For a human who can send cheaply on one chain and buys on another (USDT withdrawn to BNB Smart Chain for a Solana basket). Then triggerAssets may name only USDT and USDC. That wallet needs a little of its chain\'s coin for fees. Default: none; left out of an update, they stay.',
   feePolicy:
     'What maxFeePct is held to: "individual" (default): every buy by itself; "portfolio": the batch as a whole, one buy up to maxLegFeePct; "hybrid": portfolio with a maxLegFeePct that you must give.',
   maxLegFeePct: "With feePolicy portfolio or hybrid: the most one buy's network fee may be of it, % (0.1-50). Null: three times maxFeePct.",
