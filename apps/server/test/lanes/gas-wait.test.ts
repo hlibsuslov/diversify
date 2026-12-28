@@ -435,7 +435,10 @@ describe("a batch that buys stocks", () => {
     await world({ gasWaitHours: 12, pricingPolicy: "STRICT_MARKET_HOURS" });
     for (const t of HOME) store().db.prepare("UPDATE tokens SET asset_class = 'stock' WHERE chain = 'ethereum' AND address = ?").run(t);
     // From the next session's opening: an hour after "now" is past the close when now is late in a session.
-    const opens = firstMinuteWhere(firstMinuteWhere(new Date(), (t) => !open(t)), open);
+    const opens = firstMinuteWhere(
+      firstMinuteWhere(new Date(), (t) => !open(t)),
+      open,
+    );
     const closes = firstMinuteWhere(opens, (t) => !open(t));
     vi.useFakeTimers({ now: opens.getTime() + H, toFake: ["Date"] });
     gas(0.5);
