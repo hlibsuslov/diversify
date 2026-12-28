@@ -128,8 +128,8 @@ export function SignInWalletsPanel() {
           </Button>
         </section>
       ) : (
-        <Button type="button" variant="outline" size="xl" className="self-start" onClick={() => setAdding(true)}>
-          <PlusIcon data-icon="inline-start" />
+        <Button type="button" variant="ghost" size="sm" className="-ml-2 self-start text-link pointer-coarse:min-h-11" onClick={() => setAdding(true)}>
+          <PlusIcon className="size-4" data-icon="inline-start" />
           {t("auth.wallets.add")}
         </Button>
       )}

@@ -197,7 +197,7 @@ const BODY = cn(
   SETTINGS_SURFACE,
   "grid min-w-0 overflow-clip grid-cols-[1rem_minmax(0,1fr)_1rem] group-data-[tone=danger]/section:ring-destructive/25 empty:hidden sm:grid-cols-[1.25rem_minmax(0,1fr)_1.25rem]",
   "[&>*]:col-start-2 [&>:not(.settings-flat)]:my-4 [&>.settings-flat]:col-span-full [&>.settings-flat]:col-start-1",
-  "[&>.settings-flat+.settings-flat]:border-t [&>.settings-flat+.settings-flat]:border-border/50",
+  "[&>.settings-flat:not(h3)+.settings-flat:not(h3)]:border-t [&>.settings-flat:not(h3)+.settings-flat:not(h3)]:border-border/50",
 );
 
 /** The section's icon inline with its title: a quiet marker, not a tile. */
@@ -222,7 +222,11 @@ export function SettingsPanel({ children, className }: { children: ReactNode; cl
 
 /** A small heading over a group of rows inside a card (the chains of one kind, the checks of one source). */
 export function SettingsSubhead({ children }: { children: ReactNode }) {
-  return <h3 className="settings-flat bg-muted/40 px-4 py-2 text-xs font-medium tracking-wide text-muted-foreground uppercase sm:px-5">{children}</h3>;
+  return (
+    <h3 className="settings-flat flex items-center gap-3 px-4 pt-4 pb-0.5 text-sm font-semibold text-foreground after:h-px after:flex-1 after:bg-border/60 sm:px-5">
+      {children}
+    </h3>
+  );
 }
 
 /**

@@ -1,7 +1,7 @@
 import { PaletteSection } from "./palette-section";
 import { useState } from "react";
 import type { AuthSession } from "@diversify/shared";
-import { LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
+import { PowerIcon, LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -103,7 +103,7 @@ function SessionSection() {
       icon={LogOutIcon}
       action={
         others.length > 1 && (
-          <Button variant="outline" loading={pending === "others"} onClick={() => signOut("others", others)}>
+          <Button variant="ghost" size="sm" loading={pending === "others"} onClick={() => signOut("others", others)}>
             {t("settings.account.signOutOthers")}
           </Button>
         )
@@ -146,14 +146,16 @@ function SessionSection() {
                 }
               >
                 <Button
-                  variant="outline"
-                  size="xl"
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground hover:text-danger pointer-coarse:size-11"
+                  title={s.current ? t("account.signOut") : t("settings.account.signOutOf", { name })}
                   loading={s.current ? logout.isPending : pending === s.id}
                   disabled={end.isPending}
-                  aria-label={s.current ? undefined : t("settings.account.signOutOf", { name })}
+                  aria-label={s.current ? t("account.signOut") : t("settings.account.signOutOf", { name })}
                   onClick={() => (s.current ? logout.mutate() : signOut(s.id, [s]))}
                 >
-                  {t("account.signOut")}
+                  <PowerIcon aria-hidden="true" className="size-4" />
                 </Button>
               </SettingsRow>
             );

@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 10:15 — Home notices and settings details (Codex, feat/ui-polish)
+
+- Removed the Home notice panel, grouped palette swatches in a standard section, simplified account actions and replaced network subhead bands with inline headings.
+- Checked Chromium at 360 and 1440 px, 14 targeted Playwright tests, typecheck and Biome. Ready for integration.
+
 ## 2026-12-28 10:07 — Unified Settings surfaces (Codex, feat/ui-polish)
 
 - Headings and section actions now sit above one surface for related rows. Added inset dividers and consistent Overview grouping. API key columns adapt to container width.
