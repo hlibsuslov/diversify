@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 16:10, Claude: key and endpoint fields (feat/key-fields)
+
+- `secret-input.tsx` is the one field for keys and tokens (Telegram, service keys): Paste, eye, Clear. RPC endpoints: an eye per endpoint with a hidden part, Paste in the add field. A saved key still never comes back from the server.
+- Owner asked to ship it to main: the merge restarts the server and locks the vault.
+
 ## 2026-12-28 15:45, Claude: Telegram card approved, merging PR #151
 
 - Owner approved the card: "Bot" and "Account" groups, no token change in place (disconnect, then connect), `@ | ID` inside the field, the mascot shuts its eyes over the token. Disconnecting still drops the report choices.
