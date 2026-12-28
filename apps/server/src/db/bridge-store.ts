@@ -446,7 +446,7 @@ export function dropOtherLaneSets(store: Pick<Store, "db">, strategyId: string, 
 }
 
 /**
- * A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted, and those of them it buys nothing on (ADR 0031). A
+ * A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted, and those of them it only takes deposits on (ADR 0031). A
  * chain added or removed asks the owner again, and so does one that starts to buy: money was only ever moved away from it.
  */
 export function lanesHashOf(chains: readonly ChainKey[], notBuying: readonly ChainKey[] = []): string {

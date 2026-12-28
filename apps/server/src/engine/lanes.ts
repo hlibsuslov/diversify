@@ -50,13 +50,16 @@ export function buyingChains(store: Store, s: Pick<StrategyRow, "chain" | "alloc
   return out;
 }
 
-/** The strategy's lanes as they are now, the way the owner's approval of its transfers names them. */
+/**
+ * The strategy's lanes as they are now, the way the owner's approval of its transfers names them. A chain the basket has left is not named as
+ * one that buys nothing: the owner approved moves to it once, and fewer directions than approved are no reason to ask again.
+ */
 export function lanesHashNow(store: Store, s: StrategyRow): string {
   const chains = store.lanesOf(s).map((l) => l.chain);
-  const buys = buyingChains(store, s);
+  const depositOnly = depositOnlyChains(store, s);
   return lanesHashOf(
     chains,
-    chains.filter((c) => !buys.includes(c)),
+    chains.filter((c) => depositOnly.includes(c)),
   );
 }
 
