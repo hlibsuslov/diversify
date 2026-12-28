@@ -449,3 +449,23 @@ html.privacy [data-slot="code-input"]:focus-within .font-mono {
     filter: blur(7px);
   }
 }
+
+/* Inset row dividers align with labels and leave controls at full width. */
+@layer components {
+  .settings-rows > :not(:first-child) {
+    position: relative;
+  }
+  .settings-rows > :not(:first-child)::before {
+    content: "";
+    position: absolute;
+    inset: 0 1rem auto;
+    height: 1px;
+    background: color-mix(in srgb, var(--border) 55%, transparent);
+    pointer-events: none;
+  }
+  @media (min-width: 40rem) {
+    .settings-rows > :not(:first-child)::before {
+      inset-inline: 1.25rem;
+    }
+  }
+}

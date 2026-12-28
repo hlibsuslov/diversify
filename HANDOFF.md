@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 10:07 — Unified Settings surfaces (Codex, feat/ui-polish)
+
+- Headings and section actions now sit above one surface for related rows. Added inset dividers and consistent Overview grouping. API key columns adapt to container width.
+- Checked all 11 settings pages at 360 and 1440 px, plus intermediate widths for keys. 12 Playwright checks, six code rules, web typecheck and Biome passed. Ready for integration.
+
 ## 2026-12-28 10:03 — Account color palettes (Codex, feat/ui-polish)
 
 - Four presets per mode, four overlapping swatches each, with a shortcut from Overview. Browser-local preferences apply at startup and follow system changes independently. Cobalt remains the default.

@@ -34,7 +34,7 @@ export default function OverviewSection() {
     <SettingsPage page="overview" lead={<Verdict input={status.input} clear={clear} />} {...(clear && { mood: "perk" })}>
       <AppearanceSection />
       <SearchButton onClick={openSearch} className="h-11 lg:hidden" />
-      <div className="flex flex-col">
+      <div className="flex flex-col gap-5">
         {status.attention.length > 0 && <Attention items={status.attention} />}
         {status.unchecked.length > 0 && <Unchecked status={status} />}
         <OverviewSheet input={status.input} />
@@ -137,7 +137,7 @@ function PageIndex({ status }: { status: Status }) {
   const t = useT();
   const summary = usePageSummary(status.input);
   return (
-    <nav aria-label={t("settings.nav.label")} className="flex flex-col lg:hidden">
+    <nav aria-label={t("settings.nav.label")} className="flex flex-col gap-5 lg:hidden">
       {SETTINGS_GROUPS.map((g) => (
         <Asked key={g.id} title={t(g.label)} label={t(g.label)}>
           <ul>

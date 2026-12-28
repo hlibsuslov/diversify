@@ -30,14 +30,14 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
       {t("settings.keys.none")}
     </div>
   ) : (
-    <div className={SURFACE}>
+    <div className={cn(SURFACE, "@container/keys")}>
       <Table aria-label={t("settings.keys.listLabel")}>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
             <TableHead className={`${HEAD} pl-4 sm:pl-5`}>{t("settings.keys.colName")}</TableHead>
             <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colAccess")}</TableHead>
-            <TableHead className={`${HEAD} hidden xl:table-cell`}>{t("settings.keys.colOwn")}</TableHead>
-            <TableHead className={`${HEAD} hidden xl:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
+            <TableHead className={`${HEAD} hidden @min-[45rem]/keys:table-cell`}>{t("settings.keys.colOwn")}</TableHead>
+            <TableHead className={`${HEAD} hidden @min-[45rem]/keys:table-cell`}>{t("settings.keys.colCreated")}</TableHead>
             <TableHead className={`${HEAD} hidden sm:table-cell`}>{t("settings.keys.colLastUsed")}</TableHead>
             <TableHead className={`${HEAD} w-24 pr-4 sm:pr-5`}>
               <span className="sr-only">{t("settings.keys.colActions")}</span>
@@ -47,12 +47,15 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
         <TableBody>
           {keys.data.map((k) => (
             <TableRow key={k.id}>
-              <TableCell className="max-w-0 min-w-32 py-3 md:min-w-48 pl-4 sm:pl-5">
-                <span className="block truncate font-medium">{k.name}</span>
+              <TableCell className="max-w-0 min-w-32 py-3 md:min-w-44 pl-4 sm:pl-5">
+                <span className="block whitespace-normal wrap-anywhere font-medium">{k.name}</span>
                 <span className="block truncate font-mono text-xs text-muted-foreground">
                   acr_•••• <span className="font-sans">· {t("settings.keys.keyId", { id: keyRef(k) })}</span>
                 </span>
-                <span className="xl:hidden">
+                <span className="hidden text-xs whitespace-normal text-muted-foreground sm:block @min-[45rem]/keys:hidden">
+                  {t("settings.keys.colCreated")} · {formatDateTime(k.createdAt)}
+                </span>
+                <span className="@min-[45rem]/keys:hidden">
                   <BoundsLine bounds={k.bounds} scope={k.scope} />
                 </span>
                 <span className="mt-1 flex flex-wrap gap-1 sm:hidden">
@@ -64,16 +67,18 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
                 </span>
               </TableCell>
               <TableCell className="hidden py-3 sm:table-cell">
-                <span className="flex flex-wrap gap-1">
+                <span className="flex min-w-13 flex-wrap gap-1">
                   <ScopeBadge scope={k.scope} compact />
                   {k.remote && <InternetBadge compact />}
                 </span>
               </TableCell>
-              <TableCell className="hidden max-w-40 py-3 xl:table-cell">
+              <TableCell className="hidden min-w-36 max-w-44 py-3 @min-[45rem]/keys:table-cell">
                 {isBounded(k.bounds) ? <BoundsLine bounds={k.bounds} scope={k.scope} /> : <span className="text-muted-foreground">—</span>}
               </TableCell>
-              <TableCell className="hidden py-3 whitespace-nowrap text-muted-foreground tabular-nums xl:table-cell">{formatDateTime(k.createdAt)}</TableCell>
-              <TableCell className={cn("hidden py-3 whitespace-nowrap sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
+              <TableCell className="hidden py-3 text-xs whitespace-normal text-muted-foreground tabular-nums @min-[45rem]/keys:table-cell">
+                {formatDateTime(k.createdAt)}
+              </TableCell>
+              <TableCell className={cn("hidden py-3 whitespace-normal sm:table-cell", !k.lastUsedAt && "text-muted-foreground")}>
                 {k.lastUsedAt ? timeAgo(k.lastUsedAt) : t("settings.keys.neverUsed")}
               </TableCell>
               <TableCell className="py-2 pr-3 text-right whitespace-nowrap sm:pr-4">
