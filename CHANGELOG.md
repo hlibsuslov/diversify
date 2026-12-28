@@ -27,6 +27,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Changed
 
 - **The bot's portfolio picture** matches the panel's black theme: two cards, cobalt bars, the same accent colors for the assets.
+- **Settings › Terminal** is one compact block: where the terminal is and how it connects in one row, the commands together, the code with Paste beside it.
 - **Color palettes**: four for light and four for dark, chosen separately in Settings › Account. The dark theme is black now.
 - **Strategies are two in a row**, each card with its pot, rules and basket. Settings pages, notices on Home and sign-in wallets are tidier.
 - **Deposit addresses on Home** are two calm lines each: gas as the swaps it pays for, with the balance and address in tooltips; a strategy on several

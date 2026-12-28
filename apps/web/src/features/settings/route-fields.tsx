@@ -39,7 +39,6 @@ interface Props {
 /** How the other computer reaches the server, and for SSH what to sign in as. */
 export function RouteFields({ id, via, onVia, address, ssh, onSsh }: Props) {
   const t = useT();
-  const bad = ssh !== "" && !validDestination(ssh);
   return (
     <>
       {address === null ? (
@@ -55,29 +54,36 @@ export function RouteFields({ id, via, onVia, address, ssh, onSsh }: Props) {
           </SegmentedControl>
         </Field>
       )}
-      {via === "ssh" && (
-        <Field data-invalid={bad || undefined}>
-          <FieldLabel htmlFor={`${id}-ssh`}>{t("settings.guide.ssh")}</FieldLabel>
-          <Input
-            id={`${id}-ssh`}
-            size="lg"
-            value={ssh}
-            placeholder="user@server"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            data-1p-ignore
-            data-lpignore="true"
-            onChange={(e) => onSsh(e.target.value.trim())}
-            aria-invalid={bad || undefined}
-            aria-describedby={`${id}-ssh-note`}
-            className="font-mono"
-          />
-          <div id={`${id}-ssh-note`}>
-            {bad ? <FieldError>{t("settings.guide.sshBad")}</FieldError> : <FieldDescription>{t("settings.guide.sshHelp")}</FieldDescription>}
-          </div>
-        </Field>
-      )}
+      {via === "ssh" && <SshField id={id} ssh={ssh} onSsh={onSsh} />}
     </>
+  );
+}
+
+/** What to sign in as over SSH. */
+export function SshField({ id, ssh, onSsh }: Pick<Props, "id" | "ssh" | "onSsh">) {
+  const t = useT();
+  const bad = ssh !== "" && !validDestination(ssh);
+  return (
+    <Field data-invalid={bad || undefined}>
+      <FieldLabel htmlFor={`${id}-ssh`}>{t("settings.guide.ssh")}</FieldLabel>
+      <Input
+        id={`${id}-ssh`}
+        size="lg"
+        value={ssh}
+        placeholder="user@server"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        data-1p-ignore
+        data-lpignore="true"
+        onChange={(e) => onSsh(e.target.value.trim())}
+        aria-invalid={bad || undefined}
+        aria-describedby={`${id}-ssh-note`}
+        className="font-mono"
+      />
+      <div id={`${id}-ssh-note`}>
+        {bad ? <FieldError>{t("settings.guide.sshBad")}</FieldError> : <FieldDescription>{t("settings.guide.sshHelp")}</FieldDescription>}
+      </div>
+    </Field>
   );
 }

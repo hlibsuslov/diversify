@@ -94,10 +94,11 @@ interface FormProps {
   label: string;
   device: ReturnType<typeof useDeviceCode>;
   texts: { after: string; next: string; unknownCode: string; done: (name: string) => string };
+  compact?: boolean;
 }
 
 /** The cells and what becomes of the code. Typed or pasted in full it goes by itself; the button shows only for one that waits. */
-export function DeviceCodeForm({ id, label, device, texts }: FormProps) {
+export function DeviceCodeForm({ id, label, device, texts, compact }: FormProps) {
   const t = useT();
   const { code, status, error, found, done } = device;
   const input = useRef<HTMLInputElement>(null);
@@ -133,6 +134,7 @@ export function DeviceCodeForm({ id, label, device, texts }: FormProps) {
         format={DEVICE_CODE}
         label={label}
         hideLabel
+        compact={compact}
         value={code}
         onChange={device.type}
         onComplete={device.lookUp}
@@ -143,7 +145,7 @@ export function DeviceCodeForm({ id, label, device, texts }: FormProps) {
         inputRef={input}
       >
         {device.waits && (
-          <Button type="submit" size="xl" className="min-w-40 animate-in self-center fade-in">
+          <Button type="submit" size={compact ? "lg" : "xl"} className="min-w-40 animate-in self-center fade-in">
             {texts.next}
           </Button>
         )}
