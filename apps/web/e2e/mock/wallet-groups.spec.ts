@@ -365,3 +365,42 @@ test("on a phone the address and the attach action are visible before choosing a
   await expect(submit).toBeEnabled();
   await expect(submit).toBeInViewport({ ratio: 1 });
 });
+
+test("deposit picker cycles and searches only the current network's strategy wallets", async ({ page }) => {
+  await page.goto("/wallets");
+  const picker = page.getByRole("button", { name: t("wallets.receive.whichAddress") });
+  const qr = page.locator("svg[data-private] path").first();
+  await expect(picker).toContainText(MAIN.strategies);
+  const initial = await qr.getAttribute("d");
+  await page.getByLabel(t("wallets.receive.nextAddress")).click();
+  await expect(qr).not.toHaveAttribute("d", initial!);
+  await page.getByLabel(t("wallets.receive.previousAddress")).click();
+  await expect(qr).toHaveAttribute("d", initial!);
+  await picker.click();
+  const input = page.getByPlaceholder(t("wallets.receive.searchAddress"));
+  await input.fill(SPARE);
+  await expect(page.getByText(t("wallets.receive.noMatch"))).toBeVisible();
+  await input.fill(MIX);
+  await page.getByRole("option", { name: new RegExp(MIX) }).click();
+  await expect(picker).toContainText(MIX);
+  await expect(qr).not.toHaveAttribute("d", initial!);
+});
+
+test("wallet rows remember their layout and expand on a phone", async ({ page }) => {
+  await page.goto("/wallets");
+  await page.getByLabel(t("wallets.receive.list"), { exact: true }).click();
+  await page.reload();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const main = card(page, "strategies", MAIN.label);
+  await main.getByLabel(t("wallets.receive.overview") + " · " + MAIN.label).click();
+  await expect(main.getByRole("button", { name: t("wallets.card.technical") })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test("a saved destination selected for Ethereum is reflected in the send action", async ({ page }) => {
+  await page.goto("/wallets");
+  await page.getByRole("combobox", { name: t("wallets.send.title") + " · Ethereum" }).click();
+  await page.getByRole("option", { name: /Exchange deposit/ }).click();
+  await page.getByRole("button", { name: t("wallets.send.sendAria", { from: MAIN.label, to: "Exchange deposit", chain: "Ethereum" }) }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName(t("wallets.transfer.button"));
+});

@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CoinsIcon,
+  FuelIcon,
   HistoryIcon,
   LinkIcon,
   PauseIcon,
@@ -70,10 +71,11 @@ function BalanceError({ error, onRetry }: { error: unknown; onRetry: () => void 
 const VISIBLE_ROWS = 4;
 
 /** The total first, as the number the card is about; the tokens under it, the biggest first. */
-function Balances({ wallet }: { wallet: Wallet }) {
+function Balances({ wallet, summary = false, assetsOnly = false }: { wallet: Wallet; summary?: boolean; assetsOnly?: boolean }) {
   const t = useT();
   const q = useWalletBalances(wallet.id);
   const [all, setAll] = useState(false);
+  if (assetsOnly && !q.data?.length) return null;
   if (q.isPending) {
     return (
       <div className="flex flex-col gap-2" role="status" aria-label={t("wallets.card.loadingBalances")}>
@@ -94,48 +96,52 @@ function Balances({ wallet }: { wallet: Wallet }) {
   const shown = all ? rows : rows.slice(0, VISIBLE_ROWS);
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-xs font-medium text-muted-foreground">{t("wallets.card.totalAvailable")}</span>
-        <span className="text-2xl font-semibold tracking-tight tabular-nums">
-          {formatUsd(total)}
-          {unpriced > 0 && (
-            <span className="ml-2 text-xs font-normal tracking-normal text-muted-foreground" title={t("market.unpricedHint")} data-testid="unpriced">
-              {t.plural("market.unpriced", unpriced)}
-            </span>
-          )}
-        </span>
-        {q.isError && (
-          // The last balance read, marked as such: it is not presented as current.
-          <Notice
-            role="status"
-            tone="warning"
-            className="text-xs"
-            title={t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
-            actions={
-              <Button variant="link" size="sm" onClick={() => void q.refetch()}>
-                {t("common.tryAgain")}
-              </Button>
-            }
-          />
-        )}
-      </div>
-      <ul className="flex flex-col divide-y">
-        {shown.map((b) => (
-          <li key={b.asset} className="flex items-center justify-between gap-3 py-1.5 text-sm">
-            <span className="flex min-w-0 items-center gap-2 font-medium">
-              <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="sm" />
-              <span className="truncate">{b.symbol}</span>
-            </span>
-            <span className="flex shrink-0 items-baseline gap-3 tabular-nums">
-              <span>{formatUnits(b.amount, b.decimals, 6)}</span>
-              <span className="w-20 text-right text-xs text-muted-foreground" title={b.usdValue === null ? t("market.none") : undefined}>
-                {formatUsd(b.usdValue)}
+      {!assetsOnly && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-xs font-medium text-muted-foreground">{t("wallets.card.totalAvailable")}</span>
+          <span className={cn("font-semibold tracking-tight tabular-nums", summary ? "text-lg" : "text-2xl")}>
+            {formatUsd(total)}
+            {unpriced > 0 && (
+              <span className="ml-2 text-xs font-normal tracking-normal text-muted-foreground" title={t("market.unpricedHint")} data-testid="unpriced">
+                {t.plural("market.unpriced", unpriced)}
               </span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      {rows.length > VISIBLE_ROWS && (
+            )}
+          </span>
+          {q.isError && (
+            // The last balance read, marked as such: it is not presented as current.
+            <Notice
+              role="status"
+              tone="warning"
+              className="text-xs"
+              title={t("wallets.card.staleBalance", { when: timeAgo(new Date(q.dataUpdatedAt).toISOString()) })}
+              actions={
+                <Button variant="link" size="sm" onClick={() => void q.refetch()}>
+                  {t("common.tryAgain")}
+                </Button>
+              }
+            />
+          )}
+        </div>
+      )}
+      {!summary && (
+        <ul className="flex flex-col divide-y">
+          {shown.map((b) => (
+            <li key={b.asset} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                <TokenIcon chain={wallet.chain} asset={b.asset} symbol={b.symbol} size="sm" />
+                <span className="truncate">{b.symbol}</span>
+              </span>
+              <span className="flex shrink-0 items-baseline gap-3 tabular-nums">
+                <span>{formatUnits(b.amount, b.decimals, 6)}</span>
+                <span className="w-20 text-right text-xs text-muted-foreground" title={b.usdValue === null ? t("market.none") : undefined}>
+                  {formatUsd(b.usdValue)}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!summary && rows.length > VISIBLE_ROWS && (
         <Button
           type="button"
           variant="ghost"
@@ -173,6 +179,12 @@ function Status({ wallet }: { wallet: Wallet }) {
         <span aria-hidden="true" className={cn("size-1.5 rounded-full", wallet.enabled ? "bg-success" : "bg-warning")} />
         {wallet.enabled ? t("wallets.card.statusActive") : t("home.brief.paused")}
       </span>
+      {wallet.hasKey && !gas.isError && gas.data?.runway != null && (
+        <span className={cn("inline-flex items-center gap-1 text-xs tabular-nums", gas.data.low ? "text-destructive" : "text-muted-foreground")}>
+          <FuelIcon className="size-3.5" aria-hidden="true" />
+          {t.plural("home.gas.swaps", gas.data.runway)}
+        </span>
+      )}
       {gas.data?.low && <Badge variant="danger">{t("home.lowGas.title")}</Badge>}
       {wallet.vault && !wallet.vault.deployed && <Badge variant="info">{t("wallets.card.vaultConfirming")}</Badge>}
     </>
@@ -197,6 +209,7 @@ export function UsedBefore({ before }: { before: NonNullable<Wallet["use"]>["bef
 }
 
 interface WalletCardProps {
+  layout?: "cards" | "dense" | "list";
   wallet: Wallet;
   /** The strategies in use at this address: they are listed on the card. */
   strategies?: Strategy[] | undefined;
@@ -217,7 +230,91 @@ interface WalletCardProps {
   onReclaim?: ((w: Wallet) => void) | undefined;
 }
 
+function WalletActions({ wallet, layout, onReceive, onSend }: Pick<WalletCardProps, "wallet" | "layout" | "onReceive" | "onSend">) {
+  const t = useT();
+  const list = layout === "list";
+  const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
+  return (
+    (canReceive || wallet.hasKey) && (
+      <div className={cn("grid auto-cols-fr grid-flow-col gap-2", list ? "lg:flex lg:justify-end" : "mt-auto")}>
+        {canReceive && (
+          <Button
+            variant="secondary"
+            size={layout === "cards" ? "lg" : "default"}
+            onClick={() => onReceive(wallet)}
+            aria-label={t("wallets.card.receiveAria", { label: wallet.label })}
+          >
+            <ArrowDownToLineIcon data-icon="inline-start" />
+            {t("wallets.card.receive")}
+          </Button>
+        )}
+        {wallet.hasKey && (
+          <Button size={layout === "cards" ? "lg" : "default"} onClick={() => onSend(wallet)} aria-label={t("wallets.card.sendAria", { label: wallet.label })}>
+            <ArrowUpFromLineIcon data-icon="inline-start" />
+            {t("wallets.transfer.button")}
+          </Button>
+        )}
+      </div>
+    )
+  );
+}
+function WalletContext({
+  wallet,
+  role,
+  list,
+  onAttach,
+  strategies,
+  lanes,
+  listed,
+}: Pick<WalletCardProps, "wallet" | "onAttach"> & { role: WalletRole; list: boolean; strategies: Strategy[]; lanes: Strategy[]; listed: Strategy[] }) {
+  const t = useT();
+  const before = wallet.use?.before ?? [];
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {" "}
+      <div className="flex min-w-0 flex-col gap-2">
+        {!list && <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />}
+        {listed.length > 0 && (
+          <p className="text-sm [overflow-wrap:anywhere]">
+            <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
+            {listed.map((s) => s.name).join(" · ")}
+          </p>
+        )}
+        {lanes.length > 0 && (
+          <p className="text-sm [overflow-wrap:anywhere]">
+            <span className="text-muted-foreground">{t("wallets.card.laneOf")}: </span>
+            {lanes.map((s) => s.name).join(" · ")}
+          </p>
+        )}
+        {before.length > 0 && <UsedBefore before={before} />}
+      </div>
+      {(role === "unassigned" || role === "free") && wallet.hasKey && (
+        <div className="relative flex items-center gap-3 rounded-xl bg-muted/50 px-4 py-3 transition-colors has-[button]:pr-10 has-[button:hover]:bg-primary/10">
+          <LinkIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            {onAttach && (
+              <button
+                type="button"
+                className="self-start text-left text-sm font-semibold text-link outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                onClick={() => onAttach(wallet)}
+                aria-label={t("wallets.card.attachAria", { label: wallet.label })}
+                aria-describedby={`attach-note-${wallet.id}`}
+              >
+                {t("wallets.card.attach")}
+                <ChevronRightIcon aria-hidden="true" className="absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted-foreground" />
+              </button>
+            )}
+            <p id={`attach-note-${wallet.id}`} className="text-[13px] leading-snug text-muted-foreground">
+              {role === "free" ? <FreeNote walletId={wallet.id} /> : t("wallets.card.unusedNote")}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 export function WalletCard({
+  layout = "cards",
   wallet,
   strategies = [],
   lanes = [],
@@ -236,11 +333,14 @@ export function WalletCard({
   const setPrimary = useSetPrimaryWallet();
   const [deleting, setDeleting] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const list = layout === "list";
   const [details, setDetails] = useState(false);
+  const collapsed = list && !expanded && !details;
   const isPrimary = primary.data?.primary.some((p) => p.chain === wallet.chain && p.walletId === wallet.id) ?? false;
   const role = walletRole({ wallet, strategies: [...strategies, ...lanes], archived, isPrimary });
   const roleMeta = ROLE[role];
-  const canReceive = wallet.role === "deposit" && wallet.keySource !== "watch";
+
   // The server says whose address it was, and until when; an older one leaves it to the closed strategies.
   const before = wallet.use?.before ?? [];
   const listed = strategies.length > 0 || lanes.length > 0 ? strategies : before.length > 0 ? [] : archived;
@@ -248,6 +348,7 @@ export function WalletCard({
   // is not where a closed strategy's money returns.
   const isLane = lanes.length > 0;
 
+  const actions = <WalletActions layout={layout} wallet={wallet} onReceive={onReceive} onSend={onSend} />;
   function togglePause() {
     const enabled = !wallet.enabled;
     update.mutate({ id: wallet.id, enabled }, { onSuccess: () => toast.success(enabled ? t("wallets.card.enabled") : t("wallets.card.pausedToast")) });
@@ -260,9 +361,11 @@ export function WalletCard({
       className={cn(
         "min-w-0 scroll-mt-24 rounded-3xl outline-none target:ring-2 target:ring-primary/45 focus-visible:ring-2 focus-visible:ring-ring/50 [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]",
         !wallet.enabled && "opacity-80",
+        layout !== "cards" && "rounded-2xl [--card-spacing:--spacing(4)] sm:[--card-spacing:--spacing(4)]",
+        list && "grid items-center gap-x-4 gap-y-3 px-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.75fr)_auto_auto]",
       )}
     >
-      <CardHeader className="gap-2 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]">
+      <CardHeader className={cn("gap-2 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto]", list && "px-0")}>
         <CardTitle className="min-w-0 text-base">
           <span className="line-clamp-2 [overflow-wrap:anywhere]" title={wallet.label}>
             {wallet.label}
@@ -346,67 +449,38 @@ export function WalletCard({
           </DropdownMenu>
         </CardAction>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <Balances wallet={wallet} />
-        <div className="flex min-w-0 flex-col gap-2">
-          <Address value={wallet.address} chain={wallet.chain} head={10} tail={8} />
-          {listed.length > 0 && (
-            <p className="text-sm [overflow-wrap:anywhere]">
-              <span className="text-muted-foreground">{t(strategies.length > 0 ? "wallets.card.strategies" : "wallets.card.closedStrategies")}: </span>
-              {listed.map((s) => s.name).join(" · ")}
-            </p>
-          )}
-          {lanes.length > 0 && (
-            <p className="text-sm [overflow-wrap:anywhere]">
-              <span className="text-muted-foreground">{t("wallets.card.laneOf")}: </span>
-              {lanes.map((s) => s.name).join(" · ")}
-            </p>
-          )}
-          {before.length > 0 && <UsedBefore before={before} />}
-        </div>
-        {(role === "unassigned" || role === "free") && wallet.hasKey && (
-          <div className="relative flex items-center gap-3 rounded-xl bg-muted/50 px-4 py-3 transition-colors has-[button]:pr-10 has-[button:hover]:bg-primary/10">
-            <LinkIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              {onAttach && (
-                <button
-                  type="button"
-                  className="self-start text-left text-sm font-semibold text-link outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
-                  onClick={() => onAttach(wallet)}
-                  aria-label={t("wallets.card.attachAria", { label: wallet.label })}
-                  aria-describedby={`attach-note-${wallet.id}`}
-                >
-                  {t("wallets.card.attach")}
-                  <ChevronRightIcon aria-hidden="true" className="absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted-foreground" />
-                </button>
-              )}
-              <p id={`attach-note-${wallet.id}`} className="text-[13px] leading-snug text-muted-foreground">
-                {role === "free" ? <FreeNote walletId={wallet.id} /> : t("wallets.card.unusedNote")}
-              </p>
-            </div>
+      {list && (
+        <>
+          <div className="min-w-0">
+            <Address value={wallet.address} chain={wallet.chain} head={8} tail={6} />
+            {collapsed && listed.length > 0 && <p className="mt-1 truncate text-xs text-muted-foreground">{listed.map((s) => s.name).join(" · ")}</p>}
           </div>
-        )}
-
-        {/* The card's verbs as equal halves, the primary (Send) on the right. A watch-only card has none. */}
-        {(canReceive || wallet.hasKey) && (
-          <div className="grid auto-cols-fr grid-flow-col gap-2">
-            {canReceive && (
-              <Button variant="outline" size="lg" onClick={() => onReceive(wallet)} aria-label={t("wallets.card.receiveAria", { label: wallet.label })}>
-                <ArrowDownToLineIcon data-icon="inline-start" />
-                {t("wallets.card.receive")}
-              </Button>
-            )}
-            {wallet.hasKey && (
-              <Button size="lg" onClick={() => onSend(wallet)} aria-label={t("wallets.card.sendAria", { label: wallet.label })}>
-                <ArrowUpFromLineIcon data-icon="inline-start" />
-                {t("wallets.transfer.button")}
-              </Button>
-            )}
-          </div>
-        )}
-
-        <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
-      </CardContent>
+          <Balances wallet={wallet} summary />
+          <div>{actions}</div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            aria-expanded={!collapsed}
+            aria-label={t("wallets.receive.overview") + " · " + wallet.label}
+            onClick={() => {
+              setDetails(false);
+              setExpanded(collapsed);
+            }}
+          >
+            <span className="lg:sr-only">{t("wallets.receive.overview")}</span>
+            <ChevronDownIcon className={cn(!collapsed && "rotate-180")} />
+          </Button>
+        </>
+      )}
+      {!collapsed && (
+        <CardContent className={cn("flex flex-1 flex-col gap-4", list && "col-span-full grid items-start border-t px-0 pt-4 lg:grid-cols-2")}>
+          <Balances wallet={wallet} assetsOnly={list} />
+          <WalletContext wallet={wallet} role={role} list={list} strategies={strategies} lanes={lanes} listed={listed} onAttach={onAttach} />
+          {!list && actions}
+          <WalletDetails wallet={wallet} open={details} onOpenChange={setDetails} onReveal={onReveal} />
+        </CardContent>
+      )}
       <RenameWalletDialog wallet={wallet} open={renaming} onOpenChange={setRenaming} />
       <DeleteWalletDialog wallet={wallet} users={[...strategies, ...lanes]} isPrimary={isPrimary} open={deleting} onOpenChange={setDeleting} />
     </Card>

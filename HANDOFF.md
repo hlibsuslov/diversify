@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 20:53 — Wallet layouts and address selection (Codex, feat/strategy-align)
+
+- Network-scoped deposit picker with search and manual cycling, saved destination selector, gas runway and persistent cards, dense grid and list. Preview on 5214/wallets. No transfer logic changes.
+- Checked desktop and 360 px, both themes, web typecheck, Biome, code rules and 27 mock wallet/withdraw tests. Ready for integration after the single strategy commit.
+
 ## 2026-12-28 20:40 — Single strategy preview (Codex, feat/strategy-align)
 
 - One strategy now shows the pot, deposit address, estimated split with readiness, recent buys and rules. Multi-card layout unchanged. Preview at /strategies?mock=strategies-1 on 5214.
