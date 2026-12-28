@@ -56,8 +56,8 @@ only an API key and reaches nothing but the HTTP API.
 
 Outbound calls besides the chains' RPC endpoints: the Jupiter API (Solana quotes, swap transactions and token
 search), DexScreener (market data for the token catalog), CoinGecko (market-cap ranking, token lists and asset prices), DefiLlama
-(prices of tokens without a DEX pair), KyberSwap and the Uniswap Trading API (quotes on Ethereum and BNB Chain, the latter only with
-a key), Relay and Circle (transfers between a strategy's own chains), Pyth (share prices, only with a key), the Nasdaq Trader directory (which tickers are
+(prices of tokens without a DEX pair), KyberSwap, the Uniswap Trading API (quotes on Ethereum and BNB Chain, the latter only with
+a key) and CoW Protocol (prices there, never a buy), Relay and Circle (transfers between a strategy's own chains), Pyth (share prices, only with a key), the Nasdaq Trader directory (which tickers are
 funds), SEC EDGAR (companies' share counts, only with `DIVERSIFY_SEC_CONTACT`), the Telegram
 Bot API (only once the bot is set up), the Uniswap, PancakeSwap and Jupiter token lists, the xStocks and Ondo APIs
 and Binance's list of bStocks (tokenized stocks and their reference prices; Backpack Securities' tokens come from CoinGecko's coin list

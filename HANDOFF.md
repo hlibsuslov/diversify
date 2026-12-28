@@ -1,5 +1,26 @@
 # HANDOFF
 
+## 2026-12-28 12:00 UTC — Liquidity and providers rethought, CoW's price read-only (Claude Code, feat/liquidity-providers)
+
+The owner asked for a rethink of liquidity and providers so that thin tokenized stocks can be bought: no KYC or KYB, no exchange, tiny buys. No database change, no switch changed, nothing signs anything new.
+
+**Done**
+- The design: `docs/design/liquidity-providers.md`. Decisions for the owner, all *proposed*: ADR 0031 (what a quote may decide), 0032 (stocks only a market maker fills), 0033 (orders signed off chain).
+- Measured before the US session (`docs/research/2026-12-28-stock-routes.md`, `scripts/liquidity/measure.mjs`): of 50 random xStocks at $100, pools fill 3 within 3% of the share, Jupiter's market makers price 20 (15 as an order for a
+  wallet), CoW 24 on Ethereum and 42 on BNB Chain. CoW really settles stocks on Ethereum; on BNB Chain no such fill was seen.
+- Built: CoW Protocol's price in tradability, the chain comparison, MCP and capabilities, `executable: false` always (`packages/shared/src/venues.ts`, `chains/evm/cow-*.ts`, `engine/price-only.ts`). HTTP contract: the optional `verified`
+  on a venue's quote (`pnpm contracts:update` was run on purpose).
+
+**Found, not fixed**
+- With `venues.jupiterOrder` on, a stock without a pool passes every price check when there is neither a DEX price nor a share price (a weekend, `ANY_TIME_DEX`): `checkQuote` refuses that for KyberSwap, not for Jupiter. The switch is off by
+  default. ADR 0032, point 1, closes it. Until then, with the switch on, a strategy with such stocks wants a pool minimum (it refuses them) or the last-close guard (`maxLastClosePremiumPct`; it holds while a close of the last four days is known).
+- With the same switch on, thin xStocks still read "No market here": a measurement names no wallet, and only Ondo's priced orders count.
+- "Missing associated token account" from the order venue is a dead end for about a quarter of the sample.
+
+**Next**
+- The owner: the six questions at the end of the design. A $5 order by hand on CoW's page (BNB Chain, a thin xStock) would tell whether its good prices there are real.
+- The same measurement with the US session open (after 14:30 UTC on a trading day): the commands are in the note.
+
 ## 2026-12-28 11:50 — README pictures retaken (Claude Code, docs/readme-shots)
 
 - PR #148 (palettes, strategies two per row, settings) is merged. All 46 framed pictures retaken from it with `capture-screens.mjs`, which passed every icon check; light ones looked through.
