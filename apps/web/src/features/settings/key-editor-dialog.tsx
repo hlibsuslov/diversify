@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { ExternalLinkIcon, KeyRoundIcon, LockIcon, ZapIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -109,34 +109,25 @@ export function KeyEditorDialog({
       size="md"
       figure={<Mascot mood={testMood(testing, result, typed)} live className="size-15" />}
       title={title}
-      description={
-        <>
-          {text.purpose}{" "}
-          {!env && item.getItAt.startsWith("https://") ? (
-            <a href={item.getItAt} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-medium text-link hover:underline">
-              {t("settings.connections.keyDialog.getKey")}
-              <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-              <span className="sr-only">{t("auth.picker.newTab")}</span>
-            </a>
-          ) : (
-            <HelpLink topic="service-keys" />
-          )}
-        </>
-      }
+      description={text.purpose}
       footer={
         <>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="mr-auto text-link"
-            loading={testing}
-            disabled={!typed && !saved}
-            onClick={() => void runTest()}
-          >
-            <ZapIcon data-icon="inline-start" aria-hidden="true" />
-            {typed ? t("settings.connections.keyDialog.testTyped") : saved ? t("settings.connections.keyDialog.testSaved") : t("settings.connections.test")}
-          </Button>
+          <span className="mr-auto">
+            {!env && item.getItAt.startsWith("https://") ? (
+              <a
+                href={item.getItAt}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="flex items-center gap-1 text-xs text-muted-foreground hover:text-link"
+              >
+                {t("settings.connections.keyDialog.getKey")}
+                <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                <span className="sr-only">{t("auth.picker.newTab")}</span>
+              </a>
+            ) : (
+              <HelpLink topic="service-keys" />
+            )}
+          </span>
           <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
             {env ? t("common.close") : t("common.cancel")}
           </Button>
@@ -162,13 +153,7 @@ export function KeyEditorDialog({
               id={fieldId}
               label={t("settings.connections.keyDialog.field")}
               aside={saved && <span className="font-mono [overflow-wrap:anywhere]">{t("settings.connections.keyDialog.nowPanel", { value: saved })}</span>}
-              note={
-                <span className="flex items-start gap-1.5">
-                  <LockIcon className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-                  {t("settings.connections.keyDialog.help")}{" "}
-                  {t(item.applies === "now" ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}
-                </span>
-              }
+              note={item.applies === "now" ? undefined : t("settings.connections.keyDialog.appliesRestart")}
               error={error ? t(`settings.connections.${error}`, { max: MAX_KEY }) : undefined}
             >
               <SecretInput
@@ -184,8 +169,21 @@ export function KeyEditorDialog({
             </BareField>
           )}
 
-          <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0 px-3 *:pt-2">
-            {result && <CheckLine result={result} />}
+          <div className="flex min-w-0 items-center gap-4 px-3 pt-3">
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto shrink-0 p-0"
+              loading={testing}
+              disabled={!typed && !saved}
+              onClick={() => void runTest()}
+            >
+              {t("settings.connections.test")}
+            </Button>
+            <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0">
+              {result && <CheckLine result={result} />}
+            </div>
           </div>
         </div>
 

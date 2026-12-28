@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlusIcon, Trash2Icon, ZapIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -224,13 +224,10 @@ export function RpcEditorDialog({
       size="md"
       figure={<TestedMascot testing={testing} typed={typed} current={current} list={list} results={results} />}
       title={text.label}
-      description={
-        <>
-          {text.purpose} <HelpLink topic="rpc" />
-        </>
-      }
+      description={text.purpose}
       footer={
         <>
+          <HelpLink topic="rpc" className="mr-auto" />
           <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
             {t("common.cancel")}
           </Button>
@@ -254,13 +251,12 @@ export function RpcEditorDialog({
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
-                className="text-link"
+                variant="link"
+                className="h-auto p-0"
                 loading={testing}
                 disabled={list.length === 0 && item.source === "none"}
                 onClick={() => void runTest()}
               >
-                <ZapIcon data-icon="inline-start" aria-hidden="true" />
                 {list.length === 0 ? t("settings.connections.rpcDialog.testCurrent") : t("settings.connections.rpcDialog.testAll")}
               </Button>
             </div>

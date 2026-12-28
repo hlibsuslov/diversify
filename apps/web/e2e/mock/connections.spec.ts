@@ -62,8 +62,8 @@ test("connections: what each service is for, where its value comes from, never t
     await expect(details.getByLabel(t("settings.connections.keyDialog.field"))).toHaveCount(0);
     await expect(details.getByRole("button", { name: t("settings.connections.keyDialog.save") })).toHaveCount(0);
     // The value in use can still be checked.
-    await details.getByRole("button", { name: t("settings.connections.keyDialog.testSaved") }).click();
-    await expect(results(details)).toContainText(tPattern("settings.connections.testOk"));
+    await details.getByRole("button", { name: t("settings.connections.test"), exact: true }).click();
+    await expect(results(details)).toContainText(tPattern("settings.connections.latency"));
   });
 });
 
@@ -78,7 +78,6 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
     await expect(field).toHaveAttribute("type", "password");
     await expect(field).toHaveValue("");
     await expect(editor.getByRole("button", { name: t("settings.connections.keyDialog.save") })).toBeDisabled();
-    await expect(editor).toContainText(t("settings.connections.keyDialog.appliesNow"));
   });
 
   await test.step("the eye shows what was typed, and hides it again", async () => {
@@ -90,13 +89,13 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
   });
 
   await test.step("a refused key is named as refused, without echoing it; typing again drops the old result", async () => {
-    await editor.getByRole("button", { name: t("settings.connections.keyDialog.testTyped") }).click();
+    await editor.getByRole("button", { name: t("settings.connections.test"), exact: true }).click();
     await expect(results(editor)).toContainText(t("settings.connections.outcome.auth"));
     await expect(editor.getByText("jup-bad-key-0001", { exact: false })).toHaveCount(0);
     await field.fill("jup-live-key-1234");
     await expect(results(editor)).toBeEmpty();
-    await editor.getByRole("button", { name: t("settings.connections.keyDialog.testTyped") }).click();
-    await expect(results(editor)).toContainText(tPattern("settings.connections.testOk"));
+    await editor.getByRole("button", { name: t("settings.connections.test"), exact: true }).click();
+    await expect(results(editor)).toContainText(tPattern("settings.connections.latency"));
     // Testing saves nothing.
     await expect(restartBanner(page)).toBeHidden();
   });
@@ -148,7 +147,6 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${UNISWAP}` })
     .click();
   const uniswap = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: UNISWAP }));
-  await expect(uniswap).toContainText(t("settings.connections.keyDialog.appliesNow"));
   await uniswap.getByLabel(t("settings.connections.keyDialog.field")).fill("uni-live-key-5678");
   await uniswap.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, UNISWAP)).toContainText("••••5678");
@@ -159,7 +157,6 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${RELAY}` })
     .click();
   const relay = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: RELAY }));
-  await expect(relay).toContainText(t("settings.connections.keyDialog.appliesNow"));
   await relay.getByLabel(t("settings.connections.keyDialog.field")).fill("relay-live-key-9012");
   await relay.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, RELAY)).toContainText("••••9012");
@@ -190,7 +187,7 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
   await test.step("with none of its own, the chain runs on the public endpoints, which can be checked", async () => {
     await expect(editor).toContainText(t("settings.connections.rpcDialog.fallbackDefault", { chain: CHAINS.ethereum.name }));
     await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testCurrent") }).click();
-    await expect(editor).toContainText(tPattern("settings.connections.testOk"));
+    await expect(editor).toContainText(tPattern("settings.connections.latency"));
   });
 
   await test.step("a line that is not an https URL, or a repeat, is refused before anything is added", async () => {
@@ -216,7 +213,7 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
 
   await test.step("each entry is tested on its own; a wrong network says so; testing keeps the order", async () => {
     await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") }).click();
-    await expect(list.getByRole("listitem").nth(0)).toContainText(tPattern("settings.connections.outcome.ok"));
+    await expect(list.getByRole("listitem").nth(0)).toContainText(tPattern("settings.connections.latency"));
     await expect(list.getByRole("listitem").nth(2)).toContainText(t("settings.connections.outcome.wrongNetwork", { chain: CHAINS.ethereum.name }));
     await expect(list.getByRole("listitem").nth(2)).toContainText("wrong.example.org");
   });
@@ -283,7 +280,7 @@ test("connections: Test runs once per press", async ({ page }) => {
   await editor.getByLabel(t("settings.connections.rpcDialog.addLabel")).fill("https://rpc.example.org/key-1");
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.add"), exact: true }).click();
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") }).dblclick();
-  await expect(editor).toContainText(tPattern("settings.connections.outcome.ok"));
+  await expect(editor).toContainText(tPattern("settings.connections.latency"));
   expect(await page.evaluate(() => (window as unknown as { probes: number }).probes)).toBe(1);
 });
 
@@ -297,7 +294,7 @@ test("connections: fits a 360px phone with a dialog open", async ({ page }) => {
   await editor.getByLabel(t("settings.connections.rpcDialog.addLabel")).fill("https://rpc.example.org/a-long-key-0123456789abcdef0123456789abcdef");
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.add"), exact: true }).click();
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") }).click();
-  await expect(editor).toContainText(tPattern("settings.connections.outcome.ok"));
+  await expect(editor).toContainText(tPattern("settings.connections.latency"));
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
   for (const name of [t("settings.connections.rpcDialog.testAll"), t("settings.connections.save"), t("common.cancel")]) {
