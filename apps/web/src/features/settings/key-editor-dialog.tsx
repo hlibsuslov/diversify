@@ -128,8 +128,8 @@ export function KeyEditorDialog({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
-            className="ml-auto shrink-0"
+            variant="ghost"
+            className="mr-auto text-link"
             loading={testing}
             disabled={!typed && !saved}
             onClick={() => void runTest()}
