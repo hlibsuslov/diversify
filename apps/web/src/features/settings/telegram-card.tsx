@@ -20,13 +20,10 @@ import { BotProfile } from "./telegram-profile";
 import { TelegramReports } from "./telegram-reports";
 import { SetupForm } from "./telegram-setup";
 
-/** What the card is changing now, in place of what it shows. One at a time. */
-type Editing = "bot" | "account";
-
 /**
  * Telegram on the Notifications page: the channel, then what it reports. Set up, the channel is two values (the bot, the
- * account it writes to), each changed in its own row, and one line of actions; a step left to take stands above them.
- * Apply model: a new bot and a new account need the master password, removing asks first. Design: docs/design/telegram-settings.md.
+ * account it writes to) and one line of actions; a step left to take stands above them. The account is changed in its row;
+ * another bot is connected after this one is disconnected. Design: docs/design/telegram-settings.md.
  */
 export function TelegramCard() {
   const t = useT();
@@ -57,7 +54,7 @@ export function TelegramCard() {
         ) : tg.isError ? (
           <ErrorState error={tg.error} onRetry={() => void tg.refetch()} className="rounded-2xl" />
         ) : off ? (
-          <SetupForm onDone={() => undefined} />
+          <SetupForm />
         ) : (
           <Channel status={status} />
         )}
@@ -69,12 +66,12 @@ export function TelegramCard() {
 
 function Channel({ status }: { status: TelegramStatus }) {
   const t = useT();
-  const [editing, setEditing] = useState<Editing | null>(null);
-  // The row whose form was just closed: its button is back on the page and takes the focus it gave away.
-  const [left, setLeft] = useState<Editing | null>(null);
+  const [editing, setEditing] = useState(false);
+  // The account's form was just closed: its button is back on the page and takes the focus it gave away.
+  const [left, setLeft] = useState(false);
   const close = () => {
-    setLeft(editing);
-    setEditing(null);
+    setLeft(true);
+    setEditing(false);
   };
   const bot = status.botUsername ? handle(status.botUsername) : t("settings.telegram.theBot");
   const bound = status.boundUserId !== null;
@@ -84,7 +81,6 @@ function Channel({ status }: { status: TelegramStatus }) {
   if (waiting) watched.current = { was: status.boundUserId };
   const arrived = !waiting && watched.current !== null && watched.current.was !== status.boundUserId;
 
-  if (editing === "bot") return <SetupForm current={status} onDone={close} onCancel={close} />;
   return (
     <>
       {status.status === "error" && (
@@ -96,31 +92,19 @@ function Channel({ status }: { status: TelegramStatus }) {
           detail={serverText(status.lastError) ?? t("settings.telegram.notAccepted")}
         />
       )}
-      {editing === null && waiting && <BindStep status={status} />}
-      {editing === null && arrived && <Bound />}
+      {!editing && waiting && <BindStep status={status} />}
+      {!editing && arrived && <Bound />}
       <SettingsSubhead>{t("settings.telegram.botGroup")}</SettingsSubhead>
       <div className={cn(SURFACE, "settings-rows")}>
         <BotProfile status={status} />
-        <dl className="settings-rows">
-          <ChannelRow
-            label={t("settings.telegram.tokenRow")}
-            action={
-              <ChangeButton label={t("settings.telegram.changeBot")} focused={left === "bot"} onClick={() => setEditing("bot")}>
-                {t("settings.telegram.change")}
-              </ChangeButton>
-            }
-          >
-            <span className="font-normal text-muted-foreground">{t("settings.telegram.tokenKept")}</span>
-          </ChannelRow>
-        </dl>
       </div>
-      {editing !== "account" && (
+      {!editing && (
         <>
           <SettingsSubhead>{t("settings.telegram.accountRow")}</SettingsSubhead>
           <dl className={cn(SURFACE, "settings-rows")}>
             <ChannelRow
               action={
-                <ChangeButton label={t("settings.telegram.changeAccount")} focused={left === "account"} onClick={() => setEditing("account")}>
+                <ChangeButton label={t("settings.telegram.changeAccount")} focused={left} onClick={() => setEditing(true)}>
                   {t("settings.telegram.change")}
                 </ChangeButton>
               }
@@ -130,7 +114,7 @@ function Channel({ status }: { status: TelegramStatus }) {
           </dl>
         </>
       )}
-      {editing === "account" && <AccountForm status={status} onDone={close} />}
+      {editing && <AccountForm status={status} onDone={close} />}
       <div className="settings-flat flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
         {bound && <TestMessageButton bot={bot} />}
         <RemoveButton status={status} />
@@ -139,18 +123,12 @@ function Channel({ status }: { status: TelegramStatus }) {
   );
 }
 
-/** One value of the channel: what it is (unless its group says so), the value, and the way to change it. On a phone the name stands over the value. */
-function ChannelRow({ label, action, children }: { label?: string; action: ReactNode; children: ReactNode }) {
+/** One value of the channel and the way to change it. */
+function ChannelRow({ action, children }: { action: ReactNode; children: ReactNode }) {
   return (
-    <div
-      className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 pr-2 pl-4 sm:pr-3 sm:pl-5",
-        label && "sm:grid-cols-[5.5rem_minmax(0,1fr)_auto]",
-      )}
-    >
-      {label && <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>}
-      <dd className={cn("text-sm font-medium wrap-anywhere", label && "max-sm:col-start-1 max-sm:row-start-2")}>{children}</dd>
-      <dd className={cn(label && "max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1")}>{action}</dd>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 pr-2 pl-4 sm:pr-3 sm:pl-5">
+      <dd className="text-sm font-medium wrap-anywhere">{children}</dd>
+      <dd>{action}</dd>
     </div>
   );
 }

@@ -11,7 +11,7 @@ const INSIDE =
   "absolute inset-y-0 right-1 my-auto flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-link outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring/60";
 
 /** The bot's token: nobody types one, so Paste stands in the field and turns into Clear. */
-export function TokenField({ value, onChange, error, autoFocus }: { value: string; onChange: (v: string) => void; error?: string; autoFocus?: boolean }) {
+export function TokenField({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
   const t = useT();
   async function paste() {
     // Refused by the owner or the browser: the field is there for the keyboard.
@@ -30,8 +30,6 @@ export function TokenField({ value, onChange, error, autoFocus }: { value: strin
           spellCheck={false}
           data-1p-ignore
           data-lpignore="true"
-          // biome-ignore lint/a11y/noAutofocus: opened with "Change", the field to fill is where the keyboard goes.
-          autoFocus={autoFocus}
           aria-invalid={Boolean(error)}
           placeholder="123456789:AA…"
           className={cn(BARE, "pr-24 font-mono")}

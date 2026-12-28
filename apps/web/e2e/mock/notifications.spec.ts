@@ -163,17 +163,6 @@ test("notifications: a report switch says what happened to it in its own row, an
   await expect(row).not.toContainText(t("settings.shell.row.saved"));
 });
 
-test("notifications: changing the bot can be cancelled; the token does not stay in the form", async ({ page }) => {
-  await page.goto("/settings/notifications?mock=tg-active");
-  await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
-  await expect(telegram(page)).toContainText(t("settings.telegram.replaceNote"));
-  await page.getByLabel(t("settings.telegram.botToken")).fill(TOKEN);
-  await page.getByRole("button", { name: t("settings.telegram.keepCurrent") }).click();
-  await expect(badge(page, "settings.telegram.statusActive")).toBeVisible();
-  await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
-  await expect(page.getByLabel(t("settings.telegram.botToken"))).toHaveValue("");
-});
-
 test("notifications: disconnecting asks first, without repeating names", async ({ page }) => {
   await page.goto("/settings/notifications?mock=tg-active");
   await page.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();

@@ -70,7 +70,7 @@ export function AccountForm({ status, onDone }: { status: TelegramStatus; onDone
   return (
     <SettingsPanel>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <div className="max-w-md">
+        <div>
           <OwnerField
             id="tg-account"
             label={t("settings.telegram.accountField")}
@@ -81,12 +81,12 @@ export function AccountForm({ status, onDone }: { status: TelegramStatus; onDone
             autoFocus
           />
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="lg" disabled={!next}>
-            {t("settings.telegram.bindGetLink")}
-          </Button>
-          <Button type="button" size="lg" variant="ghost" onClick={onDone}>
+        <div className="flex justify-end gap-1">
+          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={onDone}>
             {t("common.cancel")}
+          </Button>
+          <Button type="submit" size="sm" disabled={!next}>
+            {t("settings.telegram.bindGetLink")}
           </Button>
         </div>
       </form>
@@ -136,7 +136,7 @@ export function BindStep({ status }: { status: TelegramStatus }) {
       {live ? (
         <>
           {bind.url && (
-            <Button asChild size="lg" className="self-start">
+            <Button asChild size="sm" className="self-end">
               <a href={bind.url} target="_blank" rel="noreferrer noopener">
                 {t("settings.telegram.bindNow")}
                 <ExternalLinkIcon data-icon="inline-end" />
@@ -157,7 +157,7 @@ export function BindStep({ status }: { status: TelegramStatus }) {
       ) : (
         <>
           {(bind || status.bindExpiresAt) && <p className="text-sm text-muted-foreground">{t("settings.telegram.bindExpired")}</p>}
-          <Button size="lg" className="self-start" onClick={() => setAsking(true)}>
+          <Button size="sm" className="self-end" onClick={() => setAsking(true)}>
             <LinkIcon data-icon="inline-start" aria-hidden="true" />
             {t("settings.telegram.bindGetLink")}
           </Button>
