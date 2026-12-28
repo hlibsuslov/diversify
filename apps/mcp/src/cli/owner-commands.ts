@@ -297,6 +297,63 @@ function keyCommands(): Command[] {
   ];
 }
 
+function telegramCommands(): Command[] {
+  return [
+    command({ name: "get_telegram", title: "Telegram bot: state and reports", route: "GET /api/integrations/telegram" }),
+    command({
+      name: "connect_telegram",
+      title: "Connect a Telegram bot",
+      route: "PUT /api/integrations/telegram",
+      input: {
+        botToken: secret("The bot's token from @BotFather."),
+        ownerUsername: TelegramSetup.shape.ownerUsername.describe("Your Telegram username."),
+        notifications: TelegramSetup.shape.notifications.describe("Which reports to send."),
+        password,
+      },
+      secrets: ["botToken", "password"],
+    }),
+    command({
+      name: "update_telegram",
+      title: "Change the Telegram reports",
+      route: "PATCH /api/integrations/telegram",
+      input: {
+        ownerUsername: TelegramPatch.shape.ownerUsername.describe("Your Telegram username."),
+        notifications: TelegramPatch.shape.notifications.describe("Which reports to send."),
+      },
+    }),
+    command({
+      name: "rebind_telegram",
+      title: "Bind the bot to another chat",
+      route: "POST /api/integrations/telegram/rebind",
+      input: { password },
+      secrets: ["password"],
+    }),
+    command({ name: "test_telegram", title: "Send a test message to Telegram", route: "POST /api/integrations/telegram/test", consent: "none", done: "Sent." }),
+    command({ name: "disconnect_telegram", title: "Disconnect the Telegram bot", route: "DELETE /api/integrations/telegram" }),
+    command({ name: "get_telegram_profile", title: "The Telegram bot's name and texts", route: "GET /api/integrations/telegram/profile" }),
+    command({
+      name: "set_telegram_profile",
+      title: "Change the Telegram bot's name and texts",
+      route: "PUT /api/integrations/telegram/profile",
+      input: {
+        name: TelegramProfile.shape.name.describe("The bot's name."),
+        about: TelegramProfile.shape.about.describe("Its About line."),
+        description: TelegramProfile.shape.description.describe("Shown in an empty chat."),
+      },
+    }),
+    command({
+      name: "set_telegram_picture",
+      title: "Give the Telegram bot a mascot picture",
+      route: "PUT /api/integrations/telegram/avatar",
+      input: {
+        avatar: TelegramAvatarSet.shape.avatar.describe("Which mascot."),
+        background: TelegramAvatarSet.shape.background.describe("The ground it stands on."),
+      },
+    }),
+    command({ name: "remove_telegram_picture", title: "Remove the Telegram bot's picture", route: "DELETE /api/integrations/telegram/avatar" }),
+  ];
+}
+
 export function ownerCommands(): Command[] {
   return [
     // ---------- vault ----------
@@ -772,58 +829,7 @@ export function ownerCommands(): Command[] {
     }),
 
     // ---------- connections ----------
-    command({ name: "get_telegram", title: "Telegram bot: state and reports", route: "GET /api/integrations/telegram" }),
-    command({
-      name: "connect_telegram",
-      title: "Connect a Telegram bot",
-      route: "PUT /api/integrations/telegram",
-      input: {
-        botToken: secret("The bot's token from @BotFather."),
-        ownerUsername: TelegramSetup.shape.ownerUsername.describe("Your Telegram username."),
-        notifications: TelegramSetup.shape.notifications.describe("Which reports to send."),
-        password,
-      },
-      secrets: ["botToken", "password"],
-    }),
-    command({
-      name: "update_telegram",
-      title: "Change the Telegram reports",
-      route: "PATCH /api/integrations/telegram",
-      input: {
-        ownerUsername: TelegramPatch.shape.ownerUsername.describe("Your Telegram username."),
-        notifications: TelegramPatch.shape.notifications.describe("Which reports to send."),
-      },
-    }),
-    command({
-      name: "rebind_telegram",
-      title: "Bind the bot to another chat",
-      route: "POST /api/integrations/telegram/rebind",
-      input: { password },
-      secrets: ["password"],
-    }),
-    command({ name: "test_telegram", title: "Send a test message to Telegram", route: "POST /api/integrations/telegram/test", consent: "none", done: "Sent." }),
-    command({ name: "disconnect_telegram", title: "Disconnect the Telegram bot", route: "DELETE /api/integrations/telegram" }),
-    command({ name: "get_telegram_profile", title: "The Telegram bot's name and texts", route: "GET /api/integrations/telegram/profile" }),
-    command({
-      name: "set_telegram_profile",
-      title: "Change the Telegram bot's name and texts",
-      route: "PUT /api/integrations/telegram/profile",
-      input: {
-        name: TelegramProfile.shape.name.describe("The bot's name."),
-        about: TelegramProfile.shape.about.describe("Its About line."),
-        description: TelegramProfile.shape.description.describe("Shown in an empty chat."),
-      },
-    }),
-    command({
-      name: "set_telegram_picture",
-      title: "Give the Telegram bot a mascot picture",
-      route: "PUT /api/integrations/telegram/avatar",
-      input: {
-        avatar: TelegramAvatarSet.shape.avatar.describe("Which mascot."),
-        background: TelegramAvatarSet.shape.background.describe("The ground it stands on."),
-      },
-    }),
-    command({ name: "remove_telegram_picture", title: "Remove the Telegram bot's picture", route: "DELETE /api/integrations/telegram/avatar" }),
+    ...telegramCommands(),
     command({ name: "list_providers", title: "Services and their keys (masked)", route: "GET /api/providers" }),
     command({
       name: "set_provider_key",
