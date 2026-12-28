@@ -1269,6 +1269,11 @@ export const en = {
       moveAtOnce: "Send {usd} once. {share} for {chain} moves for about {fee}.",
       moveNever: "Send {usd} once. The {chain} share can't move within the fee limit.",
       moveUnknown: "Send {usd} once. The other share waits until it is worth moving.",
+      onwardAtOnce: "{usd} moves to {chain} for about {fee}.",
+      onwardWaits:
+        "{usd} at a time: about {count} deposit moves to {chain} for about {fee}. | {usd} at a time: about {count} deposits move to {chain} together, for about {fee}.",
+      onwardNever: "{usd} can't move to {chain} within the fee limit.",
+      onwardUnknown: "Money waits here until it is worth moving.",
       own: "I'll send to each chain",
       movesOff: "Moves between chains are off for {names}. Turn them on in the strategy's settings.",
       newChain: 'New for "{name}": {chain}',
@@ -1277,7 +1282,7 @@ export const en = {
     },
     lanes: {
       depositTitle: "Deposit addresses",
-      onwardOff: "money stays here while moves between chains are off. Turn them on in the settings.",
+      onwardOff: "Money stays here while moves between chains are off. Turn them on in the settings.",
       title: "Pot by chain",
       cash: "Kept as cash: {usd}",
       inTransit: "In transit here: {usd}",

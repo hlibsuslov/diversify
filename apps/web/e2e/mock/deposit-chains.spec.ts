@@ -45,7 +45,7 @@ for (const width of [360, 1280]) {
     const card = saved.getByRole("region", { name: "BNB Smart Chain", exact: true });
     await expect(card).toBeVisible();
     // Moves are on: it says where the money goes, not that it stays.
-    await expect(card).toContainText(/Send \$5 once/);
+    await expect(card).toContainText(/^.*\$5 (at a time|moves to Solana)/);
     await noSideScroll(page);
   });
 }

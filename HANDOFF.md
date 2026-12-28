@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 2026-12-29 00:05 — Deposit addresses on other networks (Claude, feat/funding-chains)
+
+- A strategy may take USDT and USDC on chains its basket doesn't buy on (`depositChains`, ADR 0031): USDT sent to BNB Smart Chain is moved to Solana or
+  Ethereum by the existing lane transfers. Panel: Strategy, Deposits, "Also take deposits on", with a free wallet of the owner's choice. Also in MCP and the setup file. No migration.
+- `strategyChains` is now every chain with a wallet; `buyingChains` is where money may be moved to. `owePots` splits money on a deposit-only chain before each funder round.
+- Known: two `gas-history` tests fail on Windows (EPERM on their temp folder), on main too.
+- Not merged: waits for the owner's word (the merge restarts the server and locks the vault). First live use: a little BNB on the new wallet, then approve the first move.
+
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 
 - Disabled Recharts' 400 ms tooltip movement on portfolio and asset price charts. Verified direction changes at 2043, 1440 and 360 px, 7 mock portfolio tests, Biome and web typecheck. Ready for integration.

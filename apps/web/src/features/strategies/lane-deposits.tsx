@@ -163,7 +163,7 @@ export function LaneDeposits({ lanes, wallets, gasTopUp, tokens, forwarding, sha
               <p key={l.chain} className="flex items-start gap-1.5 text-sm text-muted-foreground tabular-nums">
                 <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                 <span>
-                  <span className="font-medium text-foreground">{chainShortName(l.chain)}: </span>
+                  {group.lanes.length > 1 && <span className="font-medium text-foreground">{chainShortName(l.chain)}: </span>}
                   {!moves ? t("strategies.lanes.onwardOff") : basket && <MoveText basket={basket} landed={l.chain} />}
                 </span>
               </p>

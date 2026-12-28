@@ -115,10 +115,12 @@ function useMoveText(basket: Basket, landed?: ChainKey): string {
   const chain = others[0]?.chain ?? home;
   const move = others.length === 1 && preview.data ? moveEstimate(preview.data, chain) : null;
   const usd = formatUsdWhole(SEND_SIZE);
-  if (!move) return t("strategies.send.moveUnknown", { usd });
-  if (move.kind === "never") return t("strategies.send.moveNever", { usd, chain: chainShortName(chain) });
+  // Sent to a chain that only takes deposits, all of it goes on: said as one sum, not as a share.
+  const kind = landed ? "onward" : "move";
+  if (!move) return t(`strategies.send.${kind}Unknown`, { usd });
+  if (move.kind === "never") return t(`strategies.send.${kind}Never`, { usd, chain: chainShortName(chain) });
   const vars = { usd, share: formatUsd(move.shareUsd), chain: chainShortName(chain), fee: formatFeeUsd(move.feeUsd) };
-  return move.deposits > 1 ? t.plural("strategies.send.moveWaits", move.deposits, vars) : t("strategies.send.moveAtOnce", vars);
+  return move.deposits > 1 ? t.plural(`strategies.send.${kind}Waits`, move.deposits, vars) : t(`strategies.send.${kind}AtOnce`, vars);
 }
 
 export function MoveText({ basket, landed }: { basket: Basket; landed?: ChainKey }) {

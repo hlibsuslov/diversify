@@ -147,7 +147,8 @@ Moving USDC between chains (the read-only route planner, and bridge operations t
 layer on top of the drivers: its switch is on by default since ADR 0005, each transfer needs the owner's approval, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
 A basket spread over several chains (one strategy, a wallet and a pot per chain, USDT or USDC moved between them in batches) is described
 in [CHAIN_LANES.md](CHAIN_LANES.md): its transfers are on by default, and the first live one waits for the owner's approval
-([ADR 0005](adr/0005-lane-transfers-on-by-default.md)).
+([ADR 0005](adr/0005-lane-transfers-on-by-default.md)). A strategy may also take deposits on a chain it buys nothing on
+([ADR 0031](adr/0031-deposits-on-chains-the-basket-does-not-buy-on.md)).
 
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;

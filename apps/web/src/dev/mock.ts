@@ -2395,7 +2395,7 @@ function lanesOf(s: Strategy, primary: Wallet, named: Partial<Record<ChainKey, s
     const wallet: Wallet = {
       id: seed.newId("w"),
       chain,
-      address: solana ? `${seed.hex(8)}Lane${seed.hex(30)}`.slice(0, 44) : primary.address,
+      address: solana ? `${seed.hex(8)}Lane${seed.hex(30)}`.slice(0, 44) : CHAINS[primary.chain].kind === "evm" ? primary.address : `0x${seed.hex(40)}`,
       label: s.name,
       role: "deposit",
       hasKey: true,

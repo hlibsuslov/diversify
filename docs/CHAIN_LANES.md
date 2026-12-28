@@ -29,7 +29,7 @@ This document is the protocol. What is built today is marked; the rest is the pl
 These hold in every phase. A change that breaks one is a bug.
 
 1. **One strategy, one basket, one pot.** The owner never creates one strategy per chain. A basket may list tokens on several
-   chains; a strategy has one lane per chain its basket touches.
+   chains; a strategy has one lane per chain its basket touches, and one per chain it only takes deposits on (ADR 0031).
 2. **Money moves only between the strategy's own addresses.** A lane transfer's recipient is the same strategy's wallet on the
    other chain, derived from the same recovery phrase (the EVM address is the same on Ethereum and BNB Smart Chain; Solana has
    its own). No lane transfer ever names an outside address, not even the owner's cold wallet: delivery is each lane's own buys going
@@ -64,9 +64,14 @@ This is a strategy with "Moves between chains" on. With it off (where a new stra
 less the basket's stablecoin share, belongs to the lane it lands on and nothing is owed to another. Turning it off frees what was owed
 in the same transaction (`switchLaneTransfers`) and ends a waiting proposal; a transfer already started finishes, and what it gives
 back is free too. The funder's tick frees what an older version left owed by a strategy that is off, paused ones included. A deposit
-held for an open transfer is planned by the switch as it is when the transfer ends. Turning it on changes only later deposits.
+held for an open transfer is planned by the switch as it is when the transfer ends. Turning it on changes only later deposits,
+and the money on a chain that only takes deposits (below).
 An edit that takes a strategy from one chain to several turns the switch off in the same transaction (`movesOffOnNewChain`); the answer
 names the strategies in `movesTurnedOff`.
+
+**Chains that only take deposits** (`depositChains`, ADR 0031). A strategy may have a wallet on a chain its basket buys nothing on. What lands there is
+owed to the chains it buys on; nothing is ever owed or moved to it. Money there that is owed to nobody (it came while moves were off, was put into
+the pot by hand, or its chain left the basket) is split for the buying chains before each round of the funder, while moves are on (`engine/deposit-chains.ts`).
 
 ```mermaid
 flowchart LR
