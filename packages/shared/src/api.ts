@@ -1852,6 +1852,7 @@ export const Overview = z.object({
     held: z.number(),
     inFlight: z.number(),
   }),
+  /** Both of `tradingMode` alone: real and test trades are never added up. */
   volume24hUsd: z.number(),
   fees24hUsd: z.number(),
 });

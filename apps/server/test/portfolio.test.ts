@@ -9,6 +9,7 @@ import {
   CASH,
   type ChainKey,
   NATIVE,
+  type Overview,
   type Portfolio,
   type PortfolioAssetHistory,
   StrategyInput,
@@ -487,4 +488,20 @@ it("the days of Home are open to the keys that may read the analytics, and to no
   ] as const)
     for (const url of ["/api/analytics", "/api/analytics/daily"])
       expect((await server.inject({ url, headers: { authorization } })).statusCode, url).toBe(status);
+});
+
+it("the overview's day is of the mode it names, and reads no failure older than that", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 10, daysAgo: 0 });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50, daysAgo: 0 });
+  buy({ mode: "paper", out: WSOL, amount: "0", usd: 3, status: "failed", daysAgo: 0 });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed", daysAgo: 2 });
+  const prepare = vi.spyOn(app.store.db, "prepare");
+  expect(await get<Overview>("/api/overview")).toMatchObject({ tradingMode: "paper", volume24hUsd: 50, fees24hUsd: 0.04, counts: { failed24h: 1 } });
+  const asked = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("status = 'failed'"));
+  prepare.mockRestore();
+  expect(asked).toHaveLength(1);
+  const plan = app.store.db.prepare(`EXPLAIN QUERY PLAN ${asked[0]}`).all(at(1));
+  expect(plan).toEqual([expect.objectContaining({ detail: "SEARCH executions USING INDEX executions_created (created_at>?)" })]);
+  app.store.updateSettings({ tradingMode: "live" });
+  expect(await get<Overview>("/api/overview")).toMatchObject({ tradingMode: "live", volume24hUsd: 10, fees24hUsd: 0.02, counts: { failed24h: 1 } });
 });
