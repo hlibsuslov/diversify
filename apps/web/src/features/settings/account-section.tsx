@@ -138,51 +138,16 @@ function SessionSection() {
         <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />
       ) : (
         <SettingsGroup list>
-          {sessions.data.map((s) => {
-            const { browser, system, phone } = browserName(s.userAgent);
-            const name = browser && system ? t("settings.account.browserOn", { browser, system }) : (browser ?? system ?? t("settings.account.unknownBrowser"));
-            const Icon = phone ? SmartphoneIcon : MonitorIcon;
-            return (
-              <SettingsRow
-                key={s.id}
-                as="li"
-                inline
-                label={
-                  <>
-                    <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                    {name}
-                    {s.current && <Badge variant="success">{t("settings.account.thisBrowser")}</Badge>}
-                  </>
-                }
-                help={
-                  <>
-                    {s.current
-                      ? t("settings.account.sessionUntil", { time: formatDateTime(s.expiresAt) })
-                      : t("settings.account.sessionSeen", { time: timeAgo(s.lastSeenAt) })}
-                    {s.address !== session?.address && (
-                      <>
-                        {" · "}
-                        <span className="font-mono">{shortMiddle(s.address, 6, 4)}</span>
-                      </>
-                    )}
-                  </>
-                }
-              >
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="text-muted-foreground hover:text-danger pointer-coarse:size-11"
-                  title={s.current ? t("account.signOut") : t("settings.account.signOutOf", { name })}
-                  loading={s.current ? logout.isPending : pending === s.id}
-                  disabled={end.isPending}
-                  aria-label={s.current ? t("account.signOut") : t("settings.account.signOutOf", { name })}
-                  onClick={() => (s.current ? logout.mutate() : signOut(s.id, [s]))}
-                >
-                  <PowerIcon aria-hidden="true" className="size-4" />
-                </Button>
-              </SettingsRow>
-            );
-          })}
+          {sessions.data.map((s) => (
+            <SessionRow
+              key={s.id}
+              session={s}
+              ownAddress={session?.address}
+              pending={s.current ? logout.isPending : pending === s.id}
+              disabled={end.isPending}
+              onSignOut={() => (s.current ? logout.mutate() : signOut(s.id, [s]))}
+            />
+          ))}
         </SettingsGroup>
       )}
       <MasterPasswordDialog
@@ -194,5 +159,64 @@ function SessionSection() {
         onClose={() => setConfirming(null)}
       />
     </SettingsSection>
+  );
+}
+
+function SessionRow({
+  session: s,
+  ownAddress,
+  pending,
+  disabled,
+  onSignOut,
+}: {
+  session: AuthSession;
+  ownAddress: string | null | undefined;
+  pending: boolean;
+  disabled: boolean;
+  onSignOut: () => void;
+}) {
+  const t = useT();
+  const { browser, system, phone } = browserName(s.userAgent);
+  const name = browser && system ? t("settings.account.browserOn", { browser, system }) : (browser ?? system ?? t("settings.account.unknownBrowser"));
+  const action = s.current ? t("account.signOut") : t("settings.account.signOutOf", { name });
+  const Icon = phone ? SmartphoneIcon : MonitorIcon;
+  return (
+    <SettingsRow
+      as="li"
+      inline
+      label={
+        <>
+          <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+          {name}
+          {s.current && <Badge variant="success">{t("settings.account.thisBrowser")}</Badge>}
+        </>
+      }
+      help={
+        <>
+          {s.current
+            ? t("settings.account.sessionUntil", { time: formatDateTime(s.expiresAt) })
+            : t("settings.account.sessionSeen", { time: timeAgo(s.lastSeenAt) })}
+          {s.address !== ownAddress && (
+            <>
+              {" · "}
+              <span className="font-mono">{shortMiddle(s.address, 6, 4)}</span>
+            </>
+          )}
+        </>
+      }
+    >
+      <Button
+        variant="ghost"
+        size="icon"
+        className="text-muted-foreground hover:text-danger pointer-coarse:size-11"
+        title={action}
+        loading={pending}
+        disabled={disabled}
+        aria-label={action}
+        onClick={onSignOut}
+      >
+        <PowerIcon aria-hidden="true" className="size-4" />
+      </Button>
+    </SettingsRow>
   );
 }
