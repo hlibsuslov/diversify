@@ -11,6 +11,8 @@
  * showcase: the account of the README's pictures, with the icons asked for over the network as in the real panel, see mock-showcase.ts)
  */
 import {
+  type Analytics,
+  type AnalyticsDaily,
   catalogAssets,
   catalogRow,
   AvailabilityCheckRequest,
@@ -2838,9 +2840,22 @@ route("POST", "/trade/execute", ({ body }) => {
 });
 
 // Analytics, events, keys
+const analyticsOf = (range: Analytics["range"]) => {
+  const seeded = seed.buildAnalytics(range, db.strategies, db.baskets, db.tokens);
+  return showcase ? showcaseAnalytics(seeded) : seeded;
+};
+route("GET", "/analytics/daily", (): AnalyticsDaily => {
+  const none = { deposits: 0, depositsUsd: 0 };
+  const days = new Map(empty ? [] : analyticsOf("all").daily.map((d) => [d.day, { ...d, ...none }]));
+  for (const d of db.deposits.filter((x) => x.status !== "ignored" && !x.lane && (showcase || !x.simulated))) {
+    const day = d.detectedAt.slice(0, 10);
+    const row = days.get(day) ?? { day, buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0, ...none };
+    days.set(day, { ...row, deposits: row.deposits + 1, depositsUsd: row.depositsUsd + (d.usdValue ?? 0) });
+  }
+  return { mode: showcase ? "paper" : "live", days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) };
+});
 route("GET", "/analytics", ({ query: q }) => {
-  const seeded = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets, db.tokens);
-  const analytics = showcase ? showcaseAnalytics(seeded) : seeded;
+  const analytics = analyticsOf((q.get("range") as "7d") ?? "30d");
   // Nothing was ever bought on an empty account: zero days, no rate, like the server.
   const data = empty
     ? {

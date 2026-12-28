@@ -78,6 +78,7 @@ export function useSimulateDeposit() {
     onSuccess: () =>
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.depositsAll }),
+        qc.invalidateQueries({ queryKey: qk.analyticsDaily }),
         qc.invalidateQueries({ queryKey: qk.activityFeedAll }),
         qc.invalidateQueries({ queryKey: qk.overview }),
       ]),

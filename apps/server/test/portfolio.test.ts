@@ -3,7 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CASH, type Analytics, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, StrategyInput, rollup, rollupBy } from "@diversify/shared";
+import {
+  type Analytics,
+  type AnalyticsDaily,
+  CASH,
+  type ChainKey,
+  NATIVE,
+  type Portfolio,
+  type PortfolioAssetHistory,
+  StrategyInput,
+  rollup,
+  rollupBy,
+} from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -398,4 +409,82 @@ it("analytics' days count what confirmed, what failed and every fee paid, real t
   expect(real.totals.successRate).toBe(0.75);
   const all = await get<Analytics>("/api/analytics?range=30d&includePaper=true");
   expect(all.daily[1]).toEqual({ day: day(1), buys: 2, volumeUsd: 54, feesUsd: 0.04, failed: 0 });
+});
+
+/** Home's figures: one mode, purchases by the portfolio's own rules. */
+const daily = () => get<AnalyticsDaily>("/api/analytics/daily");
+const dayOf = (daysAgo: number) => at(daysAgo).slice(0, 10);
+
+it("the days of Home are the real buys alone, and add up to what the portfolio bought", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50 });
+  buy({ mode: "paper", out: WSOL, amount: "0", usd: 3, status: "failed" });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed" });
+  // Turned back into dollars, or into the coin another buy is paid with: the fee counts, a purchase it is not.
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "25000000", out: SOL_USDC, amount: "6000000", usd: 6 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "25000000", out: SOL_USDC, amount: "0", usd: 6, status: "failed" });
+  buy({ out: SOL_USDC, amount: "1000000", usd: 5, params: { convertFor: "x" } });
+  // One asset into another moves the money on, and the stablecoin share is kept: both are in the portfolio as bought.
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "5000000", out: NVDA_SOL, amount: "1000000", usd: 1, daysAgo: 1 });
+  buy({ out: SOL_USDC, amount: "2000000", usd: 2, params: { cash: 1 }, daysAgo: 1 });
+  buy({ chain: "bsc", kind: "manual_buy", strategy: null, assetIn: NVDA_BSC, out: BSC_USDT, amount: "1000000000000000000", usd: 1, daysAgo: 1 });
+  const a = await daily();
+  const none = { deposits: 0, depositsUsd: 0 };
+  expect(a).toEqual({
+    mode: "live",
+    days: [
+      { day: dayOf(3), buys: 1, volumeUsd: 10, feesUsd: expect.closeTo(0.1), failed: 1, ...none },
+      { day: dayOf(1), buys: 2, volumeUsd: 3, feesUsd: expect.closeTo(0.06), failed: 0, ...none },
+    ],
+  });
+  const bought = rollup((await get<Portfolio>("/api/portfolio")).positions);
+  expect(a.days.reduce((n, d) => n + d.volumeUsd, 0)).toBeCloseTo(bought.boughtUsd, 8);
+  expect(a.days.reduce((n, d) => n + d.buys, 0)).toBe(bought.buys);
+});
+
+it("the days of Home are the test buys while there are no real ones", async () => {
+  expect(await daily()).toEqual({ mode: "paper", days: [] });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50 });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed" });
+  expect(await daily()).toMatchObject({ mode: "paper", days: [{ buys: 1, volumeUsd: 50, failed: 0 }] });
+  // Money kept without a buy is real, as on the portfolio page.
+  app.store.db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)").run(JSON.stringify({ cashKeptUsd: 2 }), at(1));
+  expect(await daily()).toMatchObject({ mode: "live", days: [{ buys: 0, volumeUsd: 0, failed: 1 }] });
+});
+
+it("the days of Home count every deposit of the owner's, however many, in the same mode", async () => {
+  const add = app.store.db.prepare(
+    `INSERT INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, block_number, block_time, status, usd_value, simulated, note, detected_at)
+     VALUES (?, 'solana', 'w_sol', ?, 0, ?, '1', '1', 1, ?, ?, ?, ?, ?)`,
+  );
+  const deposit = (usd: number | null, over: { status?: string; simulated?: number; note?: string; daysAgo?: number } = {}) => {
+    const id = `d${++seq}`;
+    add.run(id, id, SOL_USDC, over.status ?? "confirmed", usd, over.simulated ?? 0, over.note ?? null, at(over.daysAgo ?? 3));
+  };
+  buy({ out: WSOL, amount: "50000000", usd: 10, daysAgo: 1 });
+  for (let i = 0; i < 501; i++) deposit(2);
+  deposit(null, { note: "Below the smallest deposit" });
+  deposit(100, { simulated: 1 });
+  deposit(100, { status: "ignored" });
+  deposit(100, { note: "lane:m1" });
+  deposit(4, { daysAgo: 1 });
+  expect(await daily()).toEqual({
+    mode: "live",
+    days: [
+      { day: dayOf(3), buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0, deposits: 502, depositsUsd: 1002 },
+      { day: dayOf(1), buys: 1, volumeUsd: 10, feesUsd: 0.02, failed: 0, deposits: 1, depositsUsd: 4 },
+    ],
+  });
+});
+
+it("the days of Home are open to the keys that may read the analytics, and to nobody without one", async () => {
+  configured();
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  const made = (await server.inject({ method: "POST", url: "/api/api-keys", payload: { name: "reader", scope: "read" } })).json() as { secret: string };
+  for (const [authorization, status] of [
+    [`Bearer ${made.secret}`, 200],
+    ["Bearer nothing", 401],
+  ] as const)
+    for (const url of ["/api/analytics", "/api/analytics/daily"])
+      expect((await server.inject({ url, headers: { authorization } })).statusCode, url).toBe(status);
 });

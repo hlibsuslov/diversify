@@ -5,6 +5,7 @@
  *   node scripts/data-speed/measure.mjs [http://127.0.0.1:8941] [--runs=7]
  *
  * Median and slowest of the runs after one that warms up, ms; the answer's size as JSON and as sent (gzip), KB.
+ * Then whether Home's total is the portfolio's: what was bought, in the same mode. Money kept in stablecoins is not in Home's.
  */
 import { get } from "node:http";
 
@@ -20,6 +21,7 @@ const PATHS = [
   "/api/baskets",
   "/api/deposits?limit=500&offset=0",
   "/api/executions?limit=30&offset=0",
+  "/api/analytics/daily",
   "/api/analytics?range=all&includePaper=true",
   "/api/analytics?range=90d&includePaper=true",
   "/api/analytics?range=30d&includePaper=true",
@@ -57,3 +59,11 @@ for (const path of PATHS) {
   });
 }
 console.table(rows);
+
+const read = async (path) => (await fetch(base + path)).json();
+const [home, book] = [await read("/api/analytics/daily"), await read("/api/portfolio")];
+const sum = (list, field) => +list.reduce((n, x) => n + x[field], 0).toFixed(2);
+console.log(
+  `Home, ${home.mode}: $${sum(home.days, "volumeUsd")} in ${sum(home.days, "buys")} buys, $${sum(home.days, "depositsUsd")} in ${sum(home.days, "deposits")} deposits`,
+);
+console.log(`Portfolio, ${book.mode}: $${sum(book.positions, "boughtUsd")} in ${sum(book.positions, "buys")} buys`);

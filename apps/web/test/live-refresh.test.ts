@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AFTER_EXECUTION, AFTER_GAP, createRefresher, REFRESH_EVERY_MS } from "@/features/live/refresh";
+import { AFTER_DEPOSIT, AFTER_EXECUTION, AFTER_GAP, createRefresher, REFRESH_EVERY_MS } from "@/features/live/refresh";
 import { keepStreamOpen, REOPEN_MAX_MS, REOPEN_MIN_MS } from "@/features/live/stream";
 import { qk } from "@/lib/query-keys";
 import { reloadOnce } from "@/lib/page-file";
@@ -54,6 +54,13 @@ describe("refreshing after live news", () => {
     createRefresher(qc).refresh(AFTER_EXECUTION);
     await vi.advanceTimersByTimeAsync(50);
     expect([...asked]).toEqual([["strategies", 1]]);
+  });
+
+  it("a deposit refreshes Home's sum of deposits, not what was bought", async () => {
+    const { qc, asked } = openPage([qk.analyticsDaily, qk.portfolio({}), qk.analytics({})]);
+    createRefresher(qc).refresh(AFTER_DEPOSIT);
+    await vi.advanceTimersByTimeAsync(50);
+    expect([...asked]).toEqual([["analytics/daily", 1]]);
   });
 
   it("a query under two of the keys is asked for once", async () => {

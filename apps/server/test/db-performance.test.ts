@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { analyticsDaily } from "../src/api/routes-analytics.ts";
 import type { App } from "../src/app.ts";
 import { closeDb, openDb, type Db } from "../src/db/db.ts";
 import { runMaintenance } from "../src/db/maintenance.ts";
@@ -385,6 +386,14 @@ describe("hot queries use an index", () => {
     expect(purchases).toHaveLength(4);
     for (const p of purchases) expect(p).toContain("USING COVERING INDEX executions_bought");
     expect(portfolio(app, {}).buys).toEqual({ live: 0, paper: 60 });
+  });
+
+  it("Home's figures read the confirmed buys from the same index, and of the rest only the few that are not confirmed", () => {
+    addExecution({});
+    const plans = plansOf(() => analyticsDaily({ store }));
+    expect(plans).toContainEqual(expect.stringContaining("USING COVERING INDEX executions_bought"));
+    expect(plans).toContainEqual(expect.stringContaining("USING INDEX executions_status"));
+    expect(plans.filter((p) => /SCAN executions(?! USING COVERING INDEX executions_bought)/.test(p))).toEqual([]);
   });
 
   it("all trades of a wallet are read by wallet; its open ones still by status", () => {

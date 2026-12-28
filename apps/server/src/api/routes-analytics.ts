@@ -1,5 +1,6 @@
 import {
   Analytics,
+  AnalyticsDaily,
   AnalyticsQuery,
   CASH,
   type ChainKey,
@@ -13,7 +14,8 @@ import {
 } from "@diversify/shared";
 import { boughtSince, portfolioModes } from "../engine/portfolio.ts";
 import type { App } from "../app.ts";
-import { CONFIRMED_BUYS, NOT_CONVERSION, type StrategyRow } from "../db/store.ts";
+import { STABLECOINS } from "../chains/coins.ts";
+import { CONFIRMED_BUYS, NOT_CONVERSION, SOLD_BY_HAND, type StrategyRow } from "../db/store.ts";
 import type { ZodApi } from "./request.ts";
 import { basketKeepsCash, basketTokens } from "../engine/planner.ts";
 
@@ -39,6 +41,45 @@ function boughtByDay(app: App, since: string, modeFilter: string): Analytics["da
        ) GROUP BY day ORDER BY day`,
     )
     .all(since) as { day: string; buys: number; volumeUsd: number; feesUsd: number; failed: number }[];
+}
+
+/** What SOLD_BY_HAND asks for: every stablecoin as `chain:address`. */
+const STABLE_KEYS = JSON.stringify(Object.entries(STABLECOINS).flatMap(([chain, addresses]) => addresses.map((address) => `${chain}:${address}`)));
+
+const NO_BUYS = { buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0 };
+
+/** Home's figures. Two short queries over all time instead of the whole analytics and the list of deposits: Home asks after every buy. */
+export function analyticsDaily(app: Pick<App, "store">): AnalyticsDaily {
+  const { db } = app.store;
+  const bought = db
+    .prepare(
+      `SELECT day, mode, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd, COALESCE(SUM(fee_usd), 0) feesUsd,
+         COALESCE(SUM(failed), 0) failed
+       FROM (
+         SELECT substr(created_at, 1, 10) AS day, mode, usd_value, fee_usd, asset_out IS NOT NULL AND ${NOT_CONVERSION} AND NOT (${SOLD_BY_HAND}) AS bought,
+           0 AS failed
+         FROM ${CONFIRMED_BUYS}
+         UNION ALL
+         SELECT substr(created_at, 1, 10), mode, usd_value, fee_usd, 0, status = 'failed' AND NOT (${SOLD_BY_HAND})
+         FROM executions INDEXED BY executions_status
+         WHERE status IN (${NOT_CONFIRMED.join(",")}) AND kind IN ('auto_buy','manual_buy')
+       ) GROUP BY day, mode`,
+    )
+    .all(STABLE_KEYS) as ({ day: string; mode: string } & typeof NO_BUYS)[];
+  // Money of a strategy's own from its other chain is a move, not a deposit (engine/lane-holds.ts).
+  const deposited = db
+    .prepare(
+      `SELECT substr(detected_at, 1, 10) AS day, simulated OR chain = 'mock' AS test, COUNT(*) deposits, COALESCE(SUM(usd_value), 0) depositsUsd
+       FROM deposits WHERE status != 'ignored' AND (note IS NULL OR note NOT LIKE 'lane:%') GROUP BY day, test`,
+    )
+    .all() as { day: string; test: number; deposits: number; depositsUsd: number }[];
+
+  // The portfolio's own choice; a real buy settles it without counting everything.
+  const mode = bought.some((r) => r.mode === "live" && r.buys > 0) ? "live" : portfolioModes(app.store).usual;
+  const days = new Map<string, AnalyticsDaily["days"][number]>();
+  for (const { mode: of, ...row } of bought) if (of === mode) days.set(row.day, { ...row, deposits: 0, depositsUsd: 0 });
+  for (const { test, ...row } of deposited) if ((test === 1) === (mode === "paper")) days.set(row.day, { ...NO_BUYS, ...days.get(row.day), ...row });
+  return { mode, days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) };
 }
 
 type BoughtRow = {
@@ -249,4 +290,5 @@ export function registerAnalyticsRoutes(r: ZodApi, app: App): void {
   r.get("/api/analytics", { schema: { querystring: AnalyticsQuery, response: { 200: Analytics } } }, async (req) =>
     analytics(app, req.query.range, req.query.includePaper),
   );
+  r.get("/api/analytics/daily", { schema: { response: { 200: AnalyticsDaily } } }, async () => analyticsDaily(app));
 }

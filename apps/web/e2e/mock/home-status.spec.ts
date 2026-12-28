@@ -133,7 +133,7 @@ test.describe("on a touch screen", () => {
   });
 });
 
-test("the purchases did not load: it says so, the strategies and deposits stay, and trying again brings them", async ({ page }) => {
+test("the figures did not load: it says so, the strategies stay, and trying again brings the rest", async ({ page }) => {
   await page.goto("/settings");
   await page.locator("#boot").waitFor({ state: "detached" });
   await page.evaluate(() => {
@@ -151,10 +151,11 @@ test("the purchases did not load: it says so, the strategies and deposits stay, 
   const alert = block(page).getByRole("alert");
   await expect(alert).toContainText(t("home.stats.failed"));
   await expect(figure(page, "active")).toContainText(/\d of \d/);
-  await expect(figure(page, "deposits")).toContainText(/\$[\d,]+/);
+  await expect(figure(page, "deposits")).toContainText("—");
   await page.evaluate(() => Object.assign(window, { analyticsWork: true }));
   await alert.getByRole("button", { name: t("common.tryAgain") }).click();
   await expect(chartOf(page)).toBeVisible();
+  await expect(figure(page, "deposits")).toContainText(/\$[\d,]+/);
 });
 
 test("green only while strategies really buy: the emergency stop takes it away", async ({ page }) => {

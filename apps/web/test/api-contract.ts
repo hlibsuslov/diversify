@@ -15,6 +15,7 @@ import {
   AddressBookEntry,
   AddressBookIconUpdate,
   Analytics,
+  AnalyticsDaily,
   ApiKey,
   ApiKeyBoundsChange,
   AssetCatalog,
@@ -1127,6 +1128,7 @@ export const ROUTES: Record<string, RouteContract> = {
     schema: Analytics,
     samples: () => [{ path: "/analytics" }, { path: "/analytics?range=7d&includePaper=false" }, { path: "/analytics?range=all" }],
   },
+  "GET /analytics/daily": { declared: "AnalyticsDaily", schema: AnalyticsDaily, samples: () => [{ path: "/analytics/daily" }] },
   "GET /portfolio": {
     declared: "Portfolio",
     schema: Portfolio,

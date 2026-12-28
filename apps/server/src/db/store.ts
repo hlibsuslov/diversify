@@ -96,6 +96,8 @@ const totalOf = (page: Row[], offset: number, count: () => number) => (page.leng
 const TOP_TAG = "top1000";
 /** SQL: an execution that is not a conversion (engine/conversion.ts): its money is bought and counted when the stock is. */
 export const NOT_CONVERSION = "json_extract(params, '$.convertFor') IS NULL";
+/** SQL: turned back into dollars by hand, a sale and not a purchase (engine/portfolio.ts, `sale`). ?1: the stablecoins, a JSON list of `chain:address`. */
+export const SOLD_BY_HAND = "kind = 'manual_buy' AND chain || ':' || asset_out IN (SELECT value FROM json_each(?1))";
 /**
  * SQL: the confirmed buys, read from an index that holds every column the portfolio needs. In the table `fee_usd` lies behind the
  * quote and the transactions, so each row there costs several pages. The index is named because without statistics the planner takes the
