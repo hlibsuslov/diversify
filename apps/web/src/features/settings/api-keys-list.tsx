@@ -65,8 +65,8 @@ export function ApiKeysList({ onEdit, onRevoke }: { onEdit: (k: ApiKey) => void;
               </TableCell>
               <TableCell className="hidden py-3 sm:table-cell">
                 <span className="flex flex-wrap gap-1">
-                  <ScopeBadge scope={k.scope} />
-                  {k.remote && <InternetBadge />}
+                  <ScopeBadge scope={k.scope} compact />
+                  {k.remote && <InternetBadge compact />}
                 </span>
               </TableCell>
               <TableCell className="hidden max-w-40 py-3 xl:table-cell">

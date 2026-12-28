@@ -1,8 +1,12 @@
+import { MoonIcon, SunIcon, MonitorIcon } from "lucide-react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { useTheme, type Theme } from "@/lib/theme";
+import { MASCOT_PACES, type MascotPace, setMascotPace, useMascotPace } from "@/lib/mascot-pace";
 import { Link, useOutletContext } from "react-router";
 import { CircleDashedIcon, OctagonAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useT } from "@/lib/i18n";
+import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { allAnswered, verdictOf } from "./overview-model";
 import { Asked, LineArrow, OverviewSheet } from "./overview-sheet";
@@ -17,7 +21,7 @@ import { useSettingsStatus } from "./use-settings-status";
 type Status = ReturnType<typeof useSettingsStatus>;
 
 /**
- * `/settings`: where things stand, read-only, on one flat sheet. First the answer in a sentence (do buys run), then what needs you (only what the
+ * `/settings`: where things stand, with browser preferences, on one flat sheet. First the answer in a sentence (do buys run), then what needs you (only what the
  * answers prove, the worst first) and what could not be checked, then how everything is set, grouped by question. On a phone it is also the index
  * of all pages, in place of the sidebar. It asks nothing of its own: every line fills in when the request its page makes anyway has answered.
  */
@@ -28,6 +32,7 @@ export default function OverviewSection() {
   return (
     // It greets you only when nothing needs you: no cheer over a fault.
     <SettingsPage page="overview" lead={<Verdict input={status.input} clear={clear} />} {...(clear && { mood: "perk" })}>
+      <AppearanceSection />
       <SearchButton onClick={openSearch} className="h-11 lg:hidden" />
       <div className="flex flex-col">
         {status.attention.length > 0 && <Attention items={status.attention} />}
@@ -163,5 +168,52 @@ function PageIndex({ status }: { status: Status }) {
         </Asked>
       ))}
     </nav>
+  );
+}
+
+const THEMES = [
+  ["light", SunIcon],
+  ["dark", MoonIcon],
+  ["system", MonitorIcon],
+] as const;
+
+function AppearanceSection() {
+  const t = useT();
+  const { theme, setTheme } = useTheme();
+  const { locale, setLocale } = useLocale();
+  const pace = useMascotPace();
+  return (
+    <section id="appearance" aria-label={t("settings.account.appearanceTitle")} className="flex scroll-mt-24 flex-wrap items-center gap-x-6 gap-y-2">
+      <div className="flex w-full items-center justify-between gap-2 sm:w-auto" title={t("settings.account.themeHelp")}>
+        <span className="text-sm text-muted-foreground">{t("theme.title")}</span>
+        <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} size="sm">
+          {THEMES.map(([value, Icon]) => (
+            <SegmentedControlItem key={value} value={value} aria-label={t(`theme.${value}`)} title={t(`theme.${value}`)} className="px-2">
+              <Icon aria-hidden="true" />
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+      <div className="flex w-full items-center justify-between gap-2 sm:w-auto" title={t("settings.account.languageHelp")}>
+        <span className="text-sm text-muted-foreground">{t("language.title")}</span>
+        <SegmentedControl aria-label={t("language.title")} value={locale} onValueChange={(v) => setLocale(v as Locale)} size="sm">
+          {LOCALES.map((l) => (
+            <SegmentedControlItem key={l} value={l} lang={l} aria-label={LOCALE_NAME[l]} title={LOCALE_NAME[l]}>
+              {l === "uk" ? "УКР" : "EN"}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+      <div className="flex w-full items-center justify-between gap-2 sm:w-auto" title={t("settings.account.mascotHelp")}>
+        <span className="text-sm text-muted-foreground">{t("mascot.title")}</span>
+        <SegmentedControl aria-label={t("mascot.title")} value={pace} onValueChange={(v) => setMascotPace(v as MascotPace)} size="sm">
+          {MASCOT_PACES.map((p) => (
+            <SegmentedControlItem key={p} value={p}>
+              {t(`mascot.${p}`)}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+    </section>
   );
 }

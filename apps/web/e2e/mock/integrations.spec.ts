@@ -328,9 +328,12 @@ test("integrations: a key's own limits are set when it is made, shown in the lis
   await page.goto("/settings/integrations");
   const form = await newKey(page);
   await page.getByLabel(t("settings.keys.name")).fill("E2E agent");
+  const size = () => form.evaluate((el) => [el.clientWidth, el.clientHeight]);
+  const initialSize = await size();
   await page.getByText(t("settings.keys.boundsOptional")).click();
   await page.getByRole("radio", { name: t("settings.keys.strategiesChosen") }).click();
   await form.getByRole("checkbox").first().check();
+  expect(await size()).toEqual(initialSize);
   await page.getByLabel(t("settings.keys.ownBuy")).fill("-5");
   await page.getByRole("button", { name: t("settings.keys.create") }).click();
   await expect(page.getByText(t("settings.keys.limitRange"))).toBeVisible();

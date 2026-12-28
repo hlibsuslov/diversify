@@ -190,13 +190,11 @@ test("basket editor: a grade on every token row, and at most one advice line at 
     await expect(warnings(dialog)).toHaveCount(0);
   });
 
-  await test.step("the table of a row opens from the keyboard and Escape closes only the table", async () => {
+  await test.step("the row opens from the keyboard with a single buy estimate and Escape closes its details", async () => {
     await dialog.getByRole("button", { name: t("baskets.editor.details", { name: "UNI" }), exact: true }).focus();
     await page.keyboard.press("Enter");
     const details = dialog.getByRole("region", { name: t("baskets.editor.details", { name: "UNI" }), exact: true });
-    const ladder = details.getByRole("table", { name: t("liquidity.cost") });
-    await expect(ladder.getByRole("row")).toHaveCount(4);
-    await expect(ladder.getByRole("row").filter({ hasText: "$1K" })).toContainText("0.40%");
+    await expect(details.getByRole("table")).toHaveCount(0);
     await expect(details.getByText(t("baskets.editor.thisBuy", { usd: "$30", pct: "0.20%" }))).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(details).toBeHidden();

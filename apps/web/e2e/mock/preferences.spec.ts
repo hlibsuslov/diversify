@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expectCurrentPage, openAccountPage } from "../support/app.ts";
+import { expectCurrentPage, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 
@@ -14,7 +14,7 @@ test("privacy mode and theme survive a reload", async ({ page }) => {
 
   await page.getByRole("button", { name: t("privacy.hide") }).click();
   await expect(html).toHaveClass(/\bprivacy\b/);
-  await openAccountPage(page);
+  await goTo(page, "settings");
   await page
     .getByRole("radiogroup", { name: t("theme.title") })
     .getByRole("radio", { name: t("theme.dark") })

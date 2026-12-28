@@ -25,7 +25,7 @@ export function AppShell() {
       >
         {t("shell.skipToContent")}
       </a>
-      {settings?.tradingMode === "live" && <div className="h-1 shrink-0 bg-destructive" aria-hidden="true" />}
+      {settings?.tradingMode === "live" && <div className="h-0.5 shrink-0 bg-destructive/45" aria-hidden="true" />}
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/85 backdrop-blur-md">
         {/* Mascot left, tabs truly centered (where there is room for it), account actions right. On phones the tabs move to the bottom bar. */}
         <div

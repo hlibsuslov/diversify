@@ -304,7 +304,7 @@ test("mascot: no thoughts while buying is stopped, nor where the bar has no room
 });
 
 test("mascot: wanted calm, it stands still without a thought, and still reacts", async ({ page }) => {
-  await page.goto("/settings/account?mock=empty");
+  await page.goto("/settings?mock=empty");
   const choice = page.getByRole("radiogroup", { name: t("mascot.title") });
   await expect(choice.getByRole("radio", { name: t("mascot.lively") })).toHaveAttribute("aria-checked", "true");
   await choice.getByRole("radio", { name: t("mascot.calm") }).click();

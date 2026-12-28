@@ -20,6 +20,7 @@ test("basket: one line says which chains the money goes to and what limits it; a
   // The comparison is in the row's details, with the engine's reason over it.
   const details = await openRow(dialog, "XAUt");
   await expect(details).toContainText("Cheapest place");
+  await details.getByText(t("baskets.editor.compareRoutes")).click();
   const comparison = details.getByTestId("chain-comparison");
   await expect(comparison.getByRole("listitem").first()).toContainText(t("compare.current"));
   await comparison.getByRole("button", { name: t("compare.useLabel", { name: "Paxos · Ethereum" }) }).click();
@@ -90,6 +91,7 @@ test("a phone: a basket row's comparison shows each liquidity chip whole, and a 
   await dialog.getByRole("textbox", { name: t("liquidity.batch.label") }).fill("200");
   const details = await openRow(dialog, "XAUt");
   await expect(details).toContainText("Cheapest place");
+  await details.getByText(t("baskets.editor.compareRoutes")).click();
   const comparison = details.getByTestId("chain-comparison");
   await expect(comparison.getByText(/\(.*%\) in total$/).first()).toBeAttached();
   await expect(comparison.locator("[data-slot=skeleton]")).toHaveCount(0);

@@ -206,7 +206,9 @@ test("basket: every row of a basket across chains names its chain and why; a tok
     await page.keyboard.press("Escape");
 
     // NVDA's only token on this basket's chain is halted: nothing is suggested in its place.
-    await expect((await openRow(dialog, "NVDAx")).getByTestId("chain-comparison")).toBeVisible();
+    const nvdaDetails = await openRow(dialog, "NVDAx");
+    await nvdaDetails.getByText(t("baskets.editor.compareRoutes")).click();
+    await expect(nvdaDetails.getByTestId("chain-comparison")).toBeVisible();
     await expect(added.getByTestId("same-company")).toHaveCount(0);
 
     await dialog.getByRole("button", { name: t("baskets.dialog.save") }).click();

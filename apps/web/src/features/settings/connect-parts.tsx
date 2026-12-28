@@ -49,7 +49,7 @@ export function Choices<T extends string>({
           <RadioGroup.Item
             key={option}
             value={option}
-            className="group flex min-h-control-form min-w-0 items-center gap-2.5 rounded-xl border border-border px-3 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:border-primary/50 data-[state=checked]:bg-primary/10"
+            className="group flex min-h-control-form min-w-0 items-center gap-2.5 rounded-lg bg-muted/45 px-3 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:text-link data-[state=checked]:bg-primary/10"
           >
             {typeof Icon === "string" ? (
               <img src={Icon} alt="" className="size-5 shrink-0 rounded" />
@@ -57,13 +57,9 @@ export function Choices<T extends string>({
               Icon && <Icon className="size-[1.125rem] shrink-0 text-muted-foreground" aria-hidden="true" />
             )}
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-sm font-medium">{name}</span>
+              <span className="text-sm font-medium group-data-[state=checked]:font-semibold">{name}</span>
               {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
             </span>
-            <CheckIcon
-              className={cn("size-4 shrink-0 text-link opacity-0 group-data-[state=checked]:opacity-100", compact && "max-sm:hidden")}
-              aria-hidden="true"
-            />
           </RadioGroup.Item>
         ))}
       </RadioGroup.Root>

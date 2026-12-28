@@ -79,28 +79,37 @@ export function NewKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           onOpenChange(next);
         }}
       >
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogContent className="flex h-[min(40rem,90dvh)] max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl">
           <FigureHeader mood={writingMood(name)} title={t("settings.shell.newKey.title")}>
             {t("settings.shell.newKey.desc")}
           </FigureHeader>
-          <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
-            <Field className="gap-1.5">
-              <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
-              <Input
-                id="key-name"
-                size="xl"
-                value={name}
-                maxLength={64}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={t("settings.keys.namePlaceholder")}
-                autoComplete="off"
-              />
-              <FieldDescription>{t("settings.keys.nameHelp")}</FieldDescription>
-            </Field>
-            <ScopeField id="key-scope" scope={scope} onChange={setScope} />
-            <BoundsBlock title={t("settings.keys.boundsOptional")} rows={rows}>
-              <KeyBoundsFields id="new-key" reserve scope={scope} value={bounds} errors={errors} onChange={(patch) => setBounds((b) => ({ ...b, ...patch }))} />
-            </BoundsBlock>
+          <form onSubmit={submit} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" noValidate>
+            <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="key-name">{t("settings.keys.name")}</FieldLabel>
+                <Input
+                  id="key-name"
+                  size="xl"
+                  value={name}
+                  maxLength={64}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={t("settings.keys.namePlaceholder")}
+                  autoComplete="off"
+                />
+                <FieldDescription>{t("settings.keys.nameHelp")}</FieldDescription>
+              </Field>
+              <ScopeField id="key-scope" scope={scope} onChange={setScope} />
+              <BoundsBlock title={t("settings.keys.boundsOptional")} rows={rows}>
+                <KeyBoundsFields
+                  id="new-key"
+                  reserve
+                  scope={scope}
+                  value={bounds}
+                  errors={errors}
+                  onChange={(patch) => setBounds((b) => ({ ...b, ...patch }))}
+                />
+              </BoundsBlock>
+            </div>
             <DialogFooter className={QUIET_FOOTER}>
               <Button type="button" variant="ghost" size="xl" onClick={() => onOpenChange(false)}>
                 {t("common.cancel")}

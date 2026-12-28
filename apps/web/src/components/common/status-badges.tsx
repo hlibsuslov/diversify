@@ -69,5 +69,5 @@ export function useNoteLabel(): (flag: RiskFlag) => string {
 
 export function ModeTag({ mode }: { mode: "paper" | "live" }) {
   const t = useT();
-  return mode === "live" ? <Badge variant="danger">{t("mode.liveTag")}</Badge> : <Badge variant="neutral">{t("mode.paperTag")}</Badge>;
+  return mode === "live" ? <Badge variant="danger">{t("mode.liveTag")}</Badge> : <span className="text-xs text-muted-foreground">{t("mode.paperTag")}</span>;
 }

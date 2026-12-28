@@ -19,8 +19,7 @@ test("settings: the sidebar holds every page, marks the current one, and a new p
   await expect(page.getByRole("heading", { level: 1, name: t("nav.settings") })).toBeVisible();
   await expect(sidebar(page).getByRole("link")).toHaveCount(SETTINGS_PAGES.length);
   await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.overview") })).toHaveAttribute("aria-current", "page");
-  // The short state beside a name is what the server says, in words.
-  await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.trading") })).toContainText(t("mode.paperTag"));
+  await expect(sidebar(page).getByRole("link", { name: t("settings.shell.pages.trading") })).not.toContainText(t("mode.paperTag"));
 
   for (const def of SETTINGS_PAGES.filter((p) => p.group !== null)) {
     const link = sidebar(page).getByRole("link", { name: t(def.label) });

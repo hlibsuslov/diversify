@@ -15,7 +15,7 @@ import { type BoundsErrors, changeOf, draftOf, missingFor } from "./key-bounds-m
 export function KeyBoundsDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
   return (
     <Dialog open={apiKey !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="flex h-[min(40rem,90dvh)] max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl">
         {apiKey && <BoundsForm key={apiKey.id} apiKey={apiKey} onClose={onClose} />}
       </DialogContent>
     </Dialog>
@@ -53,15 +53,17 @@ function BoundsForm({ apiKey, onClose }: { apiKey: ApiKey; onClose: () => void }
         <DialogTitle>{t("settings.keys.boundsTitle", { name: apiKey.name })}</DialogTitle>
         <DialogDescription>{t("settings.keys.boundsDesc")}</DialogDescription>
       </DialogHeader>
-      <form onSubmit={submit} className="flex min-w-0 flex-col gap-4" noValidate>
-        <KeyBoundsFields
-          id="edit-key"
-          remote={apiKey.remote}
-          scope={apiKey.scope}
-          value={draft}
-          errors={errors}
-          onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-        />
+      <form onSubmit={submit} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" noValidate>
+        <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
+          <KeyBoundsFields
+            id="edit-key"
+            remote={apiKey.remote}
+            scope={apiKey.scope}
+            value={draft}
+            errors={errors}
+            onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+          />
+        </div>
         <DialogFooter className={QUIET_FOOTER}>
           <Button type="button" variant="ghost" size="xl" onClick={onClose}>
             {t("common.cancel")}

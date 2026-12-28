@@ -1,10 +1,9 @@
 import { useState } from "react";
 import type { AuthSession } from "@diversify/shared";
-import { LogOutIcon, MonitorIcon, MoonIcon, PaletteIcon, SmartphoneIcon, SunIcon, UserRoundIcon, WalletIcon } from "lucide-react";
+import { LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { CopyButton } from "@/components/common/copy-button";
 import { ErrorState } from "@/components/common/states";
 import { KIND_LABEL, STREAM_LABEL } from "@/components/layout/account-status";
@@ -14,19 +13,11 @@ import { SignInWalletsPanel } from "@/features/auth/sign-in-wallets-panel";
 import { useStreamStatus } from "@/hooks/use-live-stream";
 import { useEndSessions, useLogout, useSession, useSessions } from "@/hooks/use-session";
 import { formatDateTime, shortMiddle, timeAgo } from "@/lib/format";
-import { LOCALE_NAME, LOCALES, useLocale, useT, type Locale } from "@/lib/i18n";
-import { MASCOT_PACES, type MascotPace, setMascotPace, useMascotPace } from "@/lib/mascot-pace";
-import { useTheme, type Theme } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 import { TerminalSection } from "./terminal-section";
 import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSection } from "./settings-section";
 
-const THEMES = [
-  ["light", SunIcon],
-  ["dark", MoonIcon],
-  ["system", MonitorIcon],
-] as const;
-
-/** The signed-in account: who it is, who else may sign in, appearance and language, the signed-in browsers. */
+/** The signed-in account: who it is, who else may sign in, the signed-in browsers. */
 export default function AccountSection() {
   const t = useT();
   const { data: session } = useSession();
@@ -45,7 +36,6 @@ export default function AccountSection() {
           </SettingsGroup>
         )}
       </SettingsSection>
-      <AppearanceSection />
       {session?.authMode === "wallet" && <TerminalSection />}
       {session?.authMode === "wallet" && <SessionSection />}
     </SettingsPage>
@@ -83,47 +73,6 @@ function IdentitySection() {
           }
           help={t("settings.account.syncHelp")}
         />
-      </SettingsGroup>
-    </SettingsSection>
-  );
-}
-
-function AppearanceSection() {
-  const t = useT();
-  const { theme, setTheme } = useTheme();
-  const { locale, setLocale } = useLocale();
-  const pace = useMascotPace();
-  return (
-    <SettingsSection id="appearance" title={t("settings.account.appearanceTitle")} description={t("settings.account.appearanceDesc")} icon={PaletteIcon}>
-      <SettingsGroup>
-        <SettingsRow label={t("theme.title")} help={t("settings.account.themeHelp")}>
-          <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} width="full" className="sm:w-fit">
-            {THEMES.map(([value, Icon]) => (
-              <SegmentedControlItem key={value} value={value}>
-                <Icon aria-hidden="true" />
-                {t(`theme.${value}`)}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </SettingsRow>
-        <SettingsRow label={t("language.title")} help={t("settings.account.languageHelp")}>
-          <SegmentedControl aria-label={t("language.title")} value={locale} onValueChange={(v) => setLocale(v as Locale)} width="full" className="sm:w-fit">
-            {LOCALES.map((l) => (
-              <SegmentedControlItem key={l} value={l} lang={l}>
-                {LOCALE_NAME[l]}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </SettingsRow>
-        <SettingsRow label={t("mascot.title")} help={t("settings.account.mascotHelp")}>
-          <SegmentedControl aria-label={t("mascot.title")} value={pace} onValueChange={(v) => setMascotPace(v as MascotPace)} width="full" className="sm:w-fit">
-            {MASCOT_PACES.map((p) => (
-              <SegmentedControlItem key={p} value={p}>
-                {t(`mascot.${p}`)}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </SettingsRow>
       </SettingsGroup>
     </SettingsSection>
   );

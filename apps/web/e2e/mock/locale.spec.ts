@@ -1,4 +1,4 @@
-import { expectCurrentPage, goTo, openAccountPage } from "../support/app.ts";
+import { expectCurrentPage, goTo } from "../support/app.ts";
 import { expect, test } from "../support/fixtures.ts";
 import { t } from "../support/i18n.ts";
 import { untranslatedKeys } from "../support/untranslated.ts";
@@ -10,16 +10,16 @@ const PAGES = ["home", "strategies", "wallets", "activity", "settings"] as const
 test("Ukrainian: the main pages show no untranslated keys", async ({ page }) => {
   await page.goto("/");
   await expectCurrentPage(page, "home");
-  await openAccountPage(page);
+  await goTo(page, "settings");
   await page
     .getByRole("radiogroup", { name: t("language.title") })
     .getByRole("radio", { name: "Українська" })
     .click();
   await expect(page.locator("html")).toHaveAttribute("lang", "uk");
-  // The language changes in place: still the account page, now in Ukrainian and with nothing untranslated.
-  await expect(page).toHaveURL(/\/settings\/account$/);
-  await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account", undefined, "uk") })).toBeVisible();
-  expect(await untranslatedKeys(page), "untranslated on the account page").toEqual([]);
+  // The language changes in place: still the overview, now in Ukrainian and with nothing untranslated.
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("heading", { level: 1, name: t("nav.settings", undefined, "uk") })).toBeVisible();
+  expect(await untranslatedKeys(page), "untranslated on the overview").toEqual([]);
 
   for (const name of PAGES) {
     await goTo(page, name, "uk");

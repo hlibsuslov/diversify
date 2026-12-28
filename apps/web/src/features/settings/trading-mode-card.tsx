@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRightIcon, FlaskConicalIcon, InfoIcon, LockKeyholeIcon, OctagonXIcon, PlayIcon, TriangleAlertIcon, ZapIcon } from "lucide-react";
+import { InfoIcon, LockKeyholeIcon, OctagonXIcon, PlayIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { LIVE_CONFIRM_PHRASE, type Settings } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -33,33 +33,28 @@ export function TradingModeCard({ settings }: { settings: Settings }) {
   return (
     <SettingsSection
       id="trading-mode"
-      icon={live ? ZapIcon : FlaskConicalIcon}
       title={t("settings.mode.title")}
-      description={t("settings.mode.scope")}
+      badge={<ModeIndicator live={live} />}
       tone={live ? "danger" : undefined}
+      description={
+        <>
+          {live ? t("settings.mode.descLive") : t("settings.mode.descPaper")}
+          {running !== undefined && total !== undefined && ` ${t(live ? "settings.mode.strategiesLive" : "settings.mode.strategiesPaper", { running, total })}`}
+        </>
+      }
+      action={
+        live ? (
+          <Button variant="outline" size="lg" onClick={() => setConfirm("paper")}>
+            {t("settings.mode.backToPaper")}
+          </Button>
+        ) : settings.liveAllowedByEnv ? (
+          <Button variant="destructive" size="lg" onClick={() => setConfirm("live")}>
+            {t("settings.mode.enable")}
+          </Button>
+        ) : null
+      }
     >
       <SettingsGroup>
-        <SettingsRow
-          label={<ModeIndicator live={live} className="h-7 text-sm" />}
-          help={
-            <>
-              {live ? t("settings.mode.descLive") : t("settings.mode.descPaper")}
-              {running !== undefined &&
-                total !== undefined &&
-                ` ${t(live ? "settings.mode.strategiesLive" : "settings.mode.strategiesPaper", { running, total })}`}
-            </>
-          }
-        >
-          {live ? (
-            <Button variant="outline" size="lg" onClick={() => setConfirm("paper")}>
-              {t("settings.mode.backToPaper")}
-            </Button>
-          ) : settings.liveAllowedByEnv ? (
-            <Button variant="destructive" size="lg" onClick={() => setConfirm("live")}>
-              {t("settings.mode.enable")}
-            </Button>
-          ) : null}
-        </SettingsRow>
         <EmergencyStopRow />
         {!live && settings.liveAllowedByEnv && (
           <SettingsNote>
@@ -113,6 +108,7 @@ function EmergencyStopRow() {
   return (
     <SettingsRow
       id="emergency-stop"
+      className="py-2 sm:py-2"
       label={
         <>
           {t("settings.shell.stop.title")}
@@ -134,11 +130,10 @@ function EmergencyStopRow() {
 function ModeChange({ live }: { live: boolean }) {
   const t = useT();
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/50 px-3 py-2.5 text-sm">
-      <span className="sr-only">{t("settings.mode.now")}</span>
+    <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
+      <span className="text-muted-foreground">{t("settings.mode.now")}</span>
       <ModeIndicator live={!live} />
-      <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="sr-only">{t("settings.mode.after")}</span>
+      <span className="text-muted-foreground">{t("settings.mode.after")}</span>
       <ModeIndicator live={live} />
     </div>
   );

@@ -25,13 +25,12 @@ export function ToneDot({ tone, className }: { tone: PageTone; className?: strin
   );
 }
 
-/** The short state shown beside a page's name: the trading mode, cross-chain on or off, how many keys there are. */
+/** The short state shown beside a page's name: cross-chain on or off, how many keys there are. */
 export function usePageMeta(input: StatusInput): Partial<Record<SettingsPageId, string>> {
   const t = useT();
   const s = input.settings.state === "ok" ? input.settings.data : null;
   const keys = input.keys.state === "ok" ? input.keys.data : null;
   return {
-    ...(s && { trading: s.tradingMode === "live" ? t("mode.liveTag") : t("mode.paperTag") }),
     ...(s && { crossChain: t(s.crossChain.enabled ? "settings.shell.short.on" : "settings.shell.short.off") }),
     ...(keys && keys.length > 0 && { integrations: String(keys.length) }),
   };

@@ -1,6 +1,17 @@
 import { useEffect, useState } from "react";
 import { MCP_CLIENT_NAMES, MCP_CLIENTS, type McpClientId } from "@diversify/shared";
-import { CodeXmlIcon, GlobeIcon, KeyRoundIcon, LaptopIcon, PlugIcon, ServerIcon, ShieldAlertIcon, SquareTerminalIcon } from "lucide-react";
+import {
+  CodeXmlIcon,
+  MousePointer2Icon,
+  SparklesIcon,
+  GlobeIcon,
+  KeyRoundIcon,
+  LaptopIcon,
+  PlugIcon,
+  ServerIcon,
+  ShieldAlertIcon,
+  SquareTerminalIcon,
+} from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { ErrorState } from "@/components/common/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,12 +28,12 @@ import { SettingsPanel, SettingsSection } from "./settings-section";
 
 const PLACE_ICONS = { computer: LaptopIcon, app: GlobeIcon, server: ServerIcon } as const;
 const CLIENT_ICONS: Record<McpClientId, string | typeof CodeXmlIcon> = {
-  "claude-code": "/services/claude.png",
+  "claude-code": SquareTerminalIcon,
   "claude-desktop": "/services/claude.png",
-  cursor: CodeXmlIcon,
+  cursor: MousePointer2Icon,
   vscode: CodeXmlIcon,
   codex: "/services/chatgpt.png",
-  gemini: SquareTerminalIcon,
+  gemini: SparklesIcon,
 };
 const APP_ICONS = { chatgpt: "/services/chatgpt.png", claude: "/services/claude.png", other: KeyRoundIcon } as const;
 

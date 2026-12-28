@@ -137,7 +137,7 @@ export function SettingsPage({ page, lead, mood, children }: { page: SettingsPag
         </header>
         {children}
       </div>
-      <PageRail page={def} />
+      {page !== "overview" && <PageRail page={def} />}
     </div>
   );
 }
@@ -175,7 +175,7 @@ export function SettingsSection({
       aria-labelledby={headingId}
       data-tone={tone}
       data-card=""
-      className="group/section flex scroll-mt-24 flex-col overflow-clip rounded-2xl bg-card shadow-xs ring-1 ring-foreground/10 data-[tone=danger]:ring-2 data-[tone=danger]:ring-destructive/60"
+      className="group/section flex scroll-mt-24 flex-col overflow-clip rounded-2xl bg-card shadow-xs ring-1 ring-foreground/10 data-[tone=danger]:rounded-lg data-[tone=danger]:ring-destructive/25 data-[tone=danger]:bg-destructive/[0.035]"
     >
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-4 sm:px-5">
         <div className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">

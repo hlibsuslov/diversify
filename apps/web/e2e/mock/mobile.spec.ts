@@ -30,12 +30,12 @@ test("phone: the tab bar works and pages fit the screen width", async ({ page })
 test("phone: the account page is reachable from the Settings tab and fits the screen", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "settings");
+  await expect(page.getByRole("radiogroup", { name: t("language.title") })).toBeVisible();
   await page
     .getByRole("navigation", { name: t("settings.nav.label") })
     .getByRole("link", { name: t("settings.nav.account") })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: t("settings.nav.account") })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: t("language.title") })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the account page scrolls sideways").toBeLessThanOrEqual(0);
 });

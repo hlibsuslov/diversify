@@ -63,7 +63,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     icon: LayoutGridIcon,
     mood: "rest",
     group: null,
-    sections: [],
+    sections: [{ id: "appearance", label: "settings.account.appearanceTitle", words: "theme dark light language mascot тема мова маскот" }],
   },
   {
     id: "trading",
@@ -134,7 +134,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     sections: [
       { id: "identity", label: "settings.account.identityTitle", words: "address wallet адреса" },
       { id: "sign-in-wallets", label: "account.signInWallets", words: "login вхід гаманці" },
-      { id: "appearance", label: "settings.account.appearanceTitle", words: "theme dark light language mascot тема мова маскот" },
       { id: "terminal", label: "settings.terminal.title", words: "cli command line code термінал" },
       { id: "sessions", label: "settings.account.sessionTitle", words: "sign out browsers вийти сеанси" },
     ],
@@ -245,6 +244,7 @@ export function legacyTarget(pathname: string, search = "", hash = ""): string |
     const to = FROM_TRADING[name];
     return to ? `${to}${search}${hash}` : null;
   }
+  if (path === "/settings/account" && name === "appearance") return `/settings${search}#appearance`;
   if (path === "/settings/advanced") return `${name === "market-data" ? "/settings/sources" : "/settings/deposits"}${search}${hash}`;
   // Account no longer repeats the trading mode and the vault: their old anchors lead to the pages that own them.
   if (path === "/settings/account" && name === "vault") return `/settings/security${search}#vault-access`;

@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 2026-12-28 09:29 — Basket details and settings polish (Codex, feat/ui-polish)
+
+- Separated network costs and issuer comparison from same-chain fallback assets. Moved appearance to Overview with a redirect. Slimmed down trading mode, kept live transfer warnings, clarified client selection and key permissions, and stabilized key dialogs. No changes to execution or permissions.
+- Checked desktop and 360px in Chromium, light and dark, including mock live mode. Web unit tests (1806), targeted Playwright mock/mobile (131, then 53 reruns and a key size regression check), code rules, web typecheck and lint passed. Local mock preview on 5212.
+- Next: integrate the branch after review. No open questions.
+
 ## 2026-12-27 23:59 — `feat/telegram-mascot`: маскот в Telegram (Claude Code)
 
 - `scripts/mascot/telegram`: 32 настроения одной командой (`make.py`) в четыре пака: стикеры 512 px и эмодзи 100 px, неподвижные и движущиеся. Нужен `--ffmpeg`,
