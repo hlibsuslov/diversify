@@ -60,7 +60,8 @@ export const TELEGRAM_STATUS = {
 } as const satisfies Record<TelegramStatus["status"], { label: MessageKey; tone: "neutral" | "warning" | "success" | "danger" }>;
 
 /** "@name" whether or not the server kept the "@". */
-export const handle = (u: string) => (u.startsWith("@") ? u : `@${u}`);
+/** A name as shown; an account without a username is named by its id. */
+export const handle = (u: string) => (/^\d+$/.test(u) ? `ID ${u}` : u.startsWith("@") ? u : `@${u}`);
 
 /**
  * Who gets the reports now, in words; null while nobody is bound. By name only once Telegram has told it: `ownerUsername` is

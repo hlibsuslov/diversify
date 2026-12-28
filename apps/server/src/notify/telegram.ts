@@ -202,6 +202,11 @@ export function normalizeUsername(u: string): string {
   return u.trim().replace(/^@/, "").toLowerCase();
 }
 
+/** The account the owner named: by its username, or by its id when it has none (a username never starts with a digit). */
+function isOwner(named: string, from: { id: number; username?: string }): boolean {
+  return /^\d+$/.test(named) ? String(from.id) === named : from.username !== undefined && normalizeUsername(from.username) === named;
+}
+
 function hashBindCode(code: string): Buffer {
   return createHash("sha256").update(code, "utf8").digest();
 }
@@ -710,7 +715,7 @@ export class TelegramBot {
     if (!pending || !payload || !/^[A-Za-z0-9_-]{1,64}$/.test(payload)) return false;
     if (!timingSafeEqual(hashBindCode(payload), pending.hash)) return false;
     // Whoever holds the code is the owner in the panel; a different username is a typo to fix, not a stranger.
-    if (cfg.ownerUsername && (!from.username || normalizeUsername(from.username) !== cfg.ownerUsername)) {
+    if (cfg.ownerUsername && !isOwner(cfg.ownerUsername, from)) {
       await this.chat.send(String(from.id), bindWrongAccountMessage(cfg.ownerUsername), { unbound: true });
       return true;
     }

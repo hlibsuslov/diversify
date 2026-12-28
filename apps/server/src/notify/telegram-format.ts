@@ -441,7 +441,7 @@ export function testMessage(now: Date): OutMessage {
 export function bindWrongAccountMessage(ownerUsername: string): OutMessage {
   return {
     silent: true,
-    text: `This link is for @${esc(ownerUsername)}. Open it from that account, or change the owner username in the admin panel → Integrations and get a new link.`,
+    text: `This link is for ${/^\d+$/.test(ownerUsername) ? "the account with id " : "@"}${esc(ownerUsername)}. Open it from that account, or change the owner username in the admin panel → Integrations and get a new link.`,
   };
 }
 

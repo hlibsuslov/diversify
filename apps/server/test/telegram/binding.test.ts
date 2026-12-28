@@ -117,6 +117,15 @@ describe("binding and authorization", () => {
     expect(h.tg.of("removeMyProfilePhoto")).toHaveLength(1);
   });
 
+  it("binds an account without a username by the id the owner gave", async () => {
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "123456789", password: PASSWORD });
+    const fresh = put.body.bind!.code;
+    await h.bot.handleUpdate(message(STRANGER, `/start ${fresh}`));
+    expect(h.bot.status().boundUserId).toBeNull();
+    await h.bot.handleUpdate(message({ id: 123456789 }, `/start ${fresh}`));
+    expect(h.bot.status().boundUserId).toBe("123456789");
+  });
+
   it("returns a t.me deep link with the code", async () => {
     const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "@owner_name", password: PASSWORD });
     expect(put.body.bind!.url).toBe(`https://t.me/diversify_test_bot?start=${put.body.bind!.code}`);

@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import { ExternalLinkIcon, PencilIcon } from "lucide-react";
 import { toast } from "sonner";
 import { TelegramProfile, type TelegramStatus } from "@diversify/shared";
@@ -10,6 +10,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { handle } from "./notifications-model";
 import { AvatarButton } from "./telegram-avatar";
+import { BARE, BareField } from "./telegram-field";
 
 /** The bot as the people who open it see it: picture, name and what it says about itself, each changeable here. */
 export function BotProfile({ status }: { status: TelegramStatus }) {
@@ -83,10 +84,10 @@ function ProfileForm({ bot, profile, onDone }: { bot: string | null; profile: Te
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <ProfileField id="tg-name" label={t("settings.telegram.nameField")} length={value.name.length} max={64}>
+      <BareField id="tg-name" label={t("settings.telegram.nameField")} aside={<Count length={value.name.length} max={64} />}>
         <input id="tg-name" value={value.name} maxLength={64} required onChange={set("name")} className={BARE} />
-      </ProfileField>
-      <ProfileField id="tg-about" label={t("settings.telegram.aboutField")} length={value.about.length} max={120}>
+      </BareField>
+      <BareField id="tg-about" label={t("settings.telegram.aboutField")} aside={<Count length={value.about.length} max={120} />}>
         <textarea
           id="tg-about"
           value={value.about}
@@ -96,8 +97,8 @@ function ProfileForm({ bot, profile, onDone }: { bot: string | null; profile: Te
           onChange={set("about")}
           className={cn(BARE, "field-sizing-content resize-none")}
         />
-      </ProfileField>
-      <ProfileField id="tg-description" label={t("settings.telegram.descriptionField")} length={value.description.length} max={512}>
+      </BareField>
+      <BareField id="tg-description" label={t("settings.telegram.descriptionField")} aside={<Count length={value.description.length} max={512} />}>
         <textarea
           id="tg-description"
           value={value.description}
@@ -107,7 +108,7 @@ function ProfileForm({ bot, profile, onDone }: { bot: string | null; profile: Te
           onChange={set("description")}
           className={cn(BARE, "max-h-32 field-sizing-content resize-none")}
         />
-      </ProfileField>
+      </BareField>
       <Button type="submit" size="lg" className="mt-1 self-end" disabled={unchanged || !parsed.success} loading={save.isPending}>
         {t("settings.telegram.saveProfile")}
       </Button>
@@ -115,20 +116,10 @@ function ProfileForm({ bot, profile, onDone }: { bot: string | null; profile: Te
   );
 }
 
-/** A field without a frame, as Telegram draws its own: a quiet ground, the name and the count above it. */
-const BARE =
-  "block w-full rounded-xl bg-muted/60 px-3 py-2 text-base outline-none transition-colors placeholder:text-muted-foreground focus:bg-muted md:text-sm";
-
-function ProfileField({ id, label, length, max, children }: { id: string; label: string; length: number; max: number; children: ReactNode }) {
+function Count({ length, max }: { length: number; max: number }) {
   return (
-    <div>
-      <div className="mb-1 flex justify-between px-3 text-xs text-muted-foreground">
-        <label htmlFor={id}>{label}</label>
-        <span aria-hidden="true" className="tabular-nums">
-          {length}/{max}
-        </span>
-      </div>
-      {children}
-    </div>
+    <span aria-hidden="true" className="tabular-nums">
+      {length}/{max}
+    </span>
   );
 }

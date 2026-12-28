@@ -185,7 +185,7 @@ function TestMessageButton({ bot }: { bot: string }) {
   }
 
   return (
-    <Button variant="outline" size="sm" loading={test.isPending} onClick={send}>
+    <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" loading={test.isPending} onClick={send}>
       <BellIcon data-icon="inline-start" aria-hidden="true" />
       {t("settings.telegram.sendTest")}
     </Button>
