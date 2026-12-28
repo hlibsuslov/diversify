@@ -7,7 +7,6 @@ import { Canvas, hex, textWidth, type Rgb } from "./raster.ts";
  */
 
 export interface PortfolioCard {
-  paper: boolean;
   valueUsd: number | null;
   pnlUsd: number | null;
   pnlPct: number | null;
@@ -20,20 +19,20 @@ export interface PortfolioCard {
 const WIDTH = 1280;
 const HEIGHT = 600;
 const PAD = 64;
+/** How far the two cards stand from the picture's sides. */
+const EDGE = 32;
+/** The panel's default dark palette (black with cobalt accents), `.dark` in apps/web/src/index.css, 2026-12-28. */
 const COLOR = {
-  background: hex("#070e1b"),
-  text: hex("#ecf1f7"),
-  muted: hex("#99a6b8"),
-  track: hex("#273042"),
-  bar: hex("#488bfb"),
-  up: hex("#71d790"),
-  down: hex("#ff9189"),
-  paper: hex("#ebbd57"),
-  paperSoft: hex("#3d2a02"),
-  live: hex("#71d790"),
-  liveSoft: hex("#0d3119"),
+  background: hex("#000000"),
+  card: hex("#101010"),
+  text: hex("#f7f7f7"),
+  muted: hex("#ababab"),
+  track: hex("#333333"),
+  bar: hex("#638aff"),
+  up: hex("#42e685"),
+  down: hex("#ff5050"),
 };
-const SHARES: Rgb[] = ["#488bfb", "#80ded7", "#d1b9ff", "#ebbd57", "#637389"].map(hex);
+const SHARES: Rgb[] = ["#638aff", "#42e1cd", "#c0a0ff", "#ffb12b", "#949494"].map(hex);
 /** The legend has room for this many; what is left is one "Other". */
 const MAX_SHARES = SHARES.length;
 
@@ -51,13 +50,11 @@ export function shares(holdings: PortfolioCard["holdings"]): PortfolioCard["hold
 export function portfolioPicture(card: PortfolioCard): Buffer {
   const c = new Canvas(WIDTH, HEIGHT, COLOR.background);
   const right = WIDTH - PAD;
+  c.rect(EDGE, 126, WIDTH - 2 * EDGE, 270, 28, COLOR.card);
+  c.rect(EDGE, 408, WIDTH - 2 * EDGE, 176, 28, COLOR.card);
 
   c.image(mascot, PAD, 24);
   c.text("Diversify", PAD + mascot.width + 20, 90, 40, "bold", COLOR.text);
-  const mode = card.paper ? "PAPER" : "LIVE";
-  const modeWidth = textWidth(mode, 28, "bold");
-  c.rect(right - modeWidth - 40, 50, modeWidth + 40, 50, 25, card.paper ? COLOR.paperSoft : COLOR.liveSoft);
-  c.text(mode, right - 20, 85, 28, "bold", card.paper ? COLOR.paper : COLOR.live, "right");
 
   const value = card.valueUsd === null ? "$–" : money(card.valueUsd);
   const chartLeft = 760;
@@ -83,10 +80,10 @@ export function portfolioPicture(card: PortfolioCard): Buffer {
   });
 
   const parts = shares(card.holdings);
-  const barTop = 430;
+  const barTop = 434;
   if (parts.length === 0) {
     c.rect(PAD, barTop, right - PAD, 28, 14, COLOR.track);
-    c.text("What you buy shows up here", PAD, 526, 34, "medium", COLOR.muted);
+    c.text("What you buy shows up here", PAD, 524, 34, "medium", COLOR.muted);
     return c.png();
   }
   const gap = 6;
@@ -100,9 +97,9 @@ export function portfolioPicture(card: PortfolioCard): Buffer {
   const column = (right - PAD) / Math.max(3, parts.length);
   parts.forEach((p, i) => {
     const left = PAD + i * column;
-    c.rect(left, 500, 22, 22, 11, SHARES[i]!);
-    c.text(shorten(p.symbol, 34, column - 60), left + 34, 523, 34, "bold", COLOR.text);
-    c.text(`${(p.share * 100).toFixed(p.share < 0.1 ? 1 : 0)}%`, left + 34, 564, 30, "medium", COLOR.muted);
+    c.rect(left, 490, 22, 22, 11, SHARES[i]!);
+    c.text(shorten(p.symbol, 34, column - 60), left + 34, 513, 34, "bold", COLOR.text);
+    c.text(`${(p.share * 100).toFixed(p.share < 0.1 ? 1 : 0)}%`, left + 34, 554, 30, "medium", COLOR.muted);
   });
   return c.png();
 }

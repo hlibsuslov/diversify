@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import {
   BooksMismatch,
   CHAINS,
@@ -9,7 +10,10 @@ import {
   StuckOperation,
   type StreamEvent,
   type TelegramBind,
+  type TelegramAvatar,
+  type TelegramAvatarBackground,
   type TelegramNotifications,
+  type TelegramProfile,
   type TelegramStatus,
 } from "@diversify/shared";
 import { z } from "zod";
@@ -98,6 +102,8 @@ const POLL_TIMEOUT_S = 50;
 const CONFIRM_TTL_S = 10 * 60;
 const LOW_GAS_COOLDOWN_MS = 12 * 3600_000;
 const MAX_429_RETRIES = 3;
+/** A longer wait is not sat out: the call fails and says so (a bot's name can only be changed now and then, and the wait is hours). */
+const MAX_429_WAIT_S = 60;
 const BIND_TTL_MS = 15 * 60_000;
 /** 144 bits, base64url: 24 chars, inside Telegram's 64-char [A-Za-z0-9_-] start parameter. */
 const BIND_CODE_BYTES = 18;
@@ -118,6 +124,9 @@ export interface TelegramConfig {
   boundUsername?: string | null;
   botUsername: string | null;
   notifications: TelegramNotifications;
+  /** The mascot picture last given to this bot. */
+  avatar?: TelegramAvatar | null;
+  avatarBackground?: TelegramAvatarBackground;
   /** sha256 (hex) of the pending one-time bind code; absent in configs saved before bind codes. */
   bindCodeHash?: string | null;
   /** Epoch ms. */
@@ -191,6 +200,11 @@ interface Burst {
 
 export function normalizeUsername(u: string): string {
   return u.trim().replace(/^@/, "").toLowerCase();
+}
+
+/** The account the owner named: by its username, or by its id when it has none (a username never starts with a digit). */
+function isOwner(named: string, from: { id: number; username?: string }): boolean {
+  return /^\d+$/.test(named) ? String(from.id) === named : from.username !== undefined && normalizeUsername(from.username) === named;
 }
 
 function hashBindCode(code: string): Buffer {
@@ -292,6 +306,8 @@ export class TelegramBot {
         bindExpiresAt: null,
         lastError: null,
         notifications: { ...DEFAULT_NOTIFICATIONS },
+        avatar: null,
+        avatarBackground: "dark",
       };
     const pending = this.pendingBind(cfg);
     return {
@@ -304,6 +320,8 @@ export class TelegramBot {
       bindExpiresAt: pending ? new Date(pending.expiresAt).toISOString() : null,
       lastError: this.lastError,
       notifications: { ...DEFAULT_NOTIFICATIONS, ...cfg.notifications },
+      avatar: cfg.avatar ?? null,
+      avatarBackground: cfg.avatarBackground ?? "dark",
     };
   }
 
@@ -348,6 +366,8 @@ export class TelegramBot {
         bindCodeHash: fresh ? fresh.hash : (prev?.bindCodeHash ?? null),
         bindExpiresAt: fresh ? fresh.expiresAt : (prev?.bindExpiresAt ?? null),
         notifications: { ...DEFAULT_NOTIFICATIONS, ...prev?.notifications, ...input.notifications },
+        avatar: sameBot ? (prev.avatar ?? null) : null,
+        avatarBackground: sameBot ? prev.avatarBackground : undefined,
       } satisfies TelegramConfig);
       // Update ids belong to a bot: a different bot starts from its own queue.
       if (!sameBot) this.deps.store.setKv(OFFSET_KV, 0);
@@ -359,6 +379,8 @@ export class TelegramBot {
     this.lastError = null;
     this.deps.bus.log("info", "telegram", `Telegram bot @${botUsername ?? "?"} configured for @${owner}`);
     this.ensurePolling();
+    // A new bot gets the mascot. Its picture is not worth failing the setup over.
+    if (!sameBot) await this.setAvatar("calm", "dark").catch((err) => this.warn(`Bot picture not set: ${this.clean(err)}`));
     return { ...this.status(), bind: fresh ? this.bindView(fresh.code, fresh.expiresAt, botUsername) : null };
   }
 
@@ -407,6 +429,42 @@ export class TelegramBot {
     }
     this.deps.store.setKv(TELEGRAM_KV, next);
     return this.status();
+  }
+
+  /** Gives the bot one of the mascot pictures as its profile photo. */
+  async setAvatar(avatar: TelegramAvatar, background: TelegramAvatarBackground): Promise<TelegramStatus> {
+    const file = background === "light" ? `${avatar}-light` : avatar;
+    const jpeg = await readFile(new URL(`./avatars/${file}.jpg`, import.meta.url));
+    await this.call("setMyProfilePhoto", { photo: { type: "static", photo: "attach://picture" } }, undefined, jpeg);
+    // Read after the upload: what changed meanwhile must stay.
+    const cfg = this.config();
+    if (cfg) this.deps.store.setKv(TELEGRAM_KV, { ...cfg, avatar, avatarBackground: background } satisfies TelegramConfig);
+    return this.status();
+  }
+
+  async removeAvatar(): Promise<TelegramStatus> {
+    await this.call("removeMyProfilePhoto", {});
+    const cfg = this.config();
+    if (cfg) this.deps.store.setKv(TELEGRAM_KV, { ...cfg, avatar: null } satisfies TelegramConfig);
+    return this.status();
+  }
+
+  async profile(): Promise<TelegramProfile> {
+    const [name, about, description] = await Promise.all([
+      this.call<{ name: string }>("getMyName", {}),
+      this.call<{ short_description: string }>("getMyShortDescription", {}),
+      this.call<{ description: string }>("getMyDescription", {}),
+    ]);
+    return { name: name.name, about: about.short_description, description: description.description };
+  }
+
+  /** Sends only what differs: Telegram counts every change against a limit of its own. */
+  async setProfile(next: TelegramProfile): Promise<TelegramProfile> {
+    const now = await this.profile();
+    if (next.name !== now.name) await this.call("setMyName", { name: next.name });
+    if (next.about !== now.about) await this.call("setMyShortDescription", { short_description: next.about });
+    if (next.description !== now.description) await this.call("setMyDescription", { description: next.description });
+    return next;
   }
 
   /** Forgets the token and the binding and stops polling. */
@@ -657,7 +715,7 @@ export class TelegramBot {
     if (!pending || !payload || !/^[A-Za-z0-9_-]{1,64}$/.test(payload)) return false;
     if (!timingSafeEqual(hashBindCode(payload), pending.hash)) return false;
     // Whoever holds the code is the owner in the panel; a different username is a typo to fix, not a stranger.
-    if (cfg.ownerUsername && (!from.username || normalizeUsername(from.username) !== cfg.ownerUsername)) {
+    if (cfg.ownerUsername && !isOwner(cfg.ownerUsername, from)) {
       await this.chat.send(String(from.id), bindWrongAccountMessage(cfg.ownerUsername), { unbound: true });
       return true;
     }
@@ -1374,7 +1432,7 @@ export class TelegramBot {
       if (body?.ok) return body.result as T;
       const code = body?.error_code ?? res.status;
       const retryAfter = body?.parameters?.retry_after ?? null;
-      if (code === 429 && retryAfter !== null && attempt < MAX_429_RETRIES) {
+      if (code === 429 && retryAfter !== null && retryAfter <= MAX_429_WAIT_S && attempt < MAX_429_RETRIES) {
         await this.sleep(retryAfter * 1000);
         continue;
       }
@@ -1401,7 +1459,9 @@ export class TelegramBot {
 function withFile(params: Record<string, unknown>, file: Buffer): FormData {
   const form = new FormData();
   for (const [key, value] of Object.entries(params)) form.append(key, typeof value === "string" ? value : JSON.stringify(value));
-  form.append("picture", new Blob([new Uint8Array(file)], { type: "image/png" }), "portfolio.png");
+  // A bot's profile photo must be a JPEG; the portfolio picture is a PNG.
+  const [type, name] = file[0] === 0xff ? ["image/jpeg", "avatar.jpg"] : ["image/png", "portfolio.png"];
+  form.append("picture", new Blob([new Uint8Array(file)], { type }), name);
   return form;
 }
 

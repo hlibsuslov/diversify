@@ -86,6 +86,11 @@ export const useStageTaken = (): boolean => useSyncExternalStore(takers.hear, ta
 export const useStandsInHead = (there: boolean): void => useLayoutEffect(() => (there ? heads.add() : undefined), [there]);
 export const useHeadFigure = (): boolean => useSyncExternalStore(heads.hear, heads.any);
 
+const secrets = new Count();
+/** A secret is being typed on this page: the figure in its head shuts its eyes for as long as it is. */
+export const useSecretTyped = (typed: boolean): void => useLayoutEffect(() => (typed ? secrets.add() : undefined), [typed]);
+export const useSecretOnPage = (): boolean => useSyncExternalStore(secrets.hear, secrets.any);
+
 /** Presses in a row, each within PRESS_GAP_MS of the last, until it is dizzy. */
 const DIZZY_AFTER = 4;
 const PRESS_GAP_MS = 900;

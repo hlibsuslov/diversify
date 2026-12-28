@@ -11,6 +11,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **The bot's picture**: six mascot avatars on a black or a white ground, chosen in Settings › Notifications, where the bot's name and texts are edited and its picture can be removed. An account without a Telegram username can be bound by its ID; the token is pasted with one press. A newly connected bot gets one by itself; the portfolio picture no longer says PAPER or LIVE. A bot's token is no longer replaced in place: disconnect the bot and connect the other one. The mascot shuts its eyes while the token is typed.
 - **The mascot** in the panel, in place of the hlixli mark: the small blue octopus of the terminal, here in 3D. In the top bar it shows how
   the engine is: working on a step, waiting, stopped, locked, out of reach, or a transfer between chains that needs you. While all is calm it passes the
   time, and it reacts when you point at it or press it. It never stands at a question about money ([docs/design/mascot.md](docs/design/mascot.md)).
@@ -26,6 +27,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **The bot's portfolio picture** matches the panel's black theme: two cards, cobalt bars, the same accent colors for the assets.
 - **Settings › Terminal** is one compact block: where the terminal is and how it connects in one row, the commands together, the code with Paste beside it.
 - **Color palettes**: four for light and four for dark, chosen separately in Settings › Account. The dark theme is black now.
 - **Strategies are two in a row**, each card with its pot, rules and basket. Settings pages, notices on Home and sign-in wallets are tidier.

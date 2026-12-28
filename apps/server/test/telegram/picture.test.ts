@@ -53,8 +53,14 @@ describe("the picture", () => {
     ]);
   });
 
+  it("is in the panel's black palette: cards on black", () => {
+    const { at } = read(portfolioPicture({ valueUsd: 1, pnlUsd: null, pnlPct: null, daily: [1], holdings: [] }));
+    expect(at(2, 2)).toEqual([0, 0, 0]);
+    expect(at(40, 250)).toEqual([16, 16, 16]);
+  });
+
   it("has the mascot beside the name", () => {
-    const { at } = read(portfolioPicture({ paper: true, valueUsd: 1, pnlUsd: null, pnlPct: null, daily: [1], holdings: [] }));
+    const { at } = read(portfolioPicture({ valueUsd: 1, pnlUsd: null, pnlPct: null, daily: [1], holdings: [] }));
     const [red, , blue] = at(64 + 50, 24 + 20);
     expect(blue! - red!).toBeGreaterThan(60);
   });
@@ -66,7 +72,6 @@ describe("the picture", () => {
     ["a loss", { pnlUsd: -12, pnlPct: -8 }],
   ])("is drawn for %s", (_what, over) => {
     const card: PortfolioCard = {
-      paper: true,
       valueUsd: 100,
       pnlUsd: 1,
       pnlPct: 1,

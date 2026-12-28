@@ -34,7 +34,7 @@ const confirms = (params: Record<string, unknown> | undefined) => buttons(params
 const lastAck = () => h.tg.of("answerCallbackQuery").at(-1)?.text;
 const events = (type: string) => h.app.store.listEvents({ type, limit: 100 });
 /** Telegram calls other than the ones setup makes on its own. */
-const replies = () => h.tg.calls.filter((c) => c.method !== "getMe" && c.method !== "deleteWebhook");
+const replies = () => h.tg.calls.filter((c) => !["getMe", "deleteWebhook", "setMyProfilePhoto"].includes(c.method));
 
 /** Everything a stray update could change: mode, kill switch, strategies, wallets, executions, the binding. */
 function snapshot(): string {

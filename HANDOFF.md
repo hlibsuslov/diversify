@@ -1,5 +1,18 @@
 # HANDOFF
 
+## 2026-12-28 15:45, Claude: Telegram card approved, merging PR #151
+
+- Owner approved the card: "Bot" and "Account" groups, no token change in place (disconnect, then connect), `@ | ID` inside the field, the mascot shuts its eyes over the token. Disconnecting still drops the report choices.
+- The merge restarts the server: the vault needs unlocking. The preview runs from `.claude/worktrees/preview` on port 5213.
+
+## 2026-12-28 13:40, Claude: bot picture, avatars and profile (PR #151, not merged)
+
+- Later the same day: avatars also on white (`<id>-light.jpg`), a new picker dialog, `GET/PUT /api/integrations/telegram/profile` (name, about, description), `DELETE .../avatar`, the Telegram card rebuilt around the bot's profile.
+
+- Done: the portfolio picture uses the black palette and has no PAPER/LIVE badge; six avatars (`scripts/mascot/telegram/avatars.py`, owner approved all), chosen in a dialog on Settings › Notifications and sent with `setMyProfilePhoto`; a new bot gets `calm`.
+- Next: merge when the owner says so (restarts the server and locks the vault). The bot already connected keeps its old photo until one is picked.
+- Not checked: a real upload to Telegram (tests use a fake).
+
 ## 2026-12-28 11:50 — README pictures retaken (Claude Code, docs/readme-shots)
 
 - PR #148 (palettes, strategies two per row, settings) is merged. All 46 framed pictures retaken from it with `capture-screens.mjs`, which passed every icon check; light ones looked through.

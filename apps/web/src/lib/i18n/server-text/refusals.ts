@@ -1185,6 +1185,7 @@ export const REFUSALS: ServerTextTable = [
   ["Only an agent with an API key asks the owner", "Запитувати власника може лише агент з API-ключем"],
   ["Telegram did not take the question, so the owner may not have seen it", "Telegram не прийняв запитання, тож власник міг його не побачити"],
   ["No question with this id", "Запитання з таким id немає"],
+  ["Telegram limits how often this changes. Try again later.", "Telegram обмежує, як часто це можна змінювати. Спробуйте пізніше."],
   ["Telegram did not accept the test message", "Telegram не прийняв тестове повідомлення"],
   ["Telegram is not configured", "Бота Telegram не підключено", "The Telegram bot is not connected"],
   ["Bot token unavailable", "Токен бота недоступний. Розблокуйте сховище.", "The bot's token is not available. Unlock the vault."],

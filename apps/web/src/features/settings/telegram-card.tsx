@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { BellIcon, ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
+import { BellIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { TelegramStatus } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -14,18 +14,16 @@ import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { handle, recipientOf, TELEGRAM_STATUS } from "./notifications-model";
-import { SettingsSection, SURFACE } from "./settings-section";
+import { SettingsSection, SettingsSubhead, SURFACE } from "./settings-section";
 import { AccountForm, BindStep, Bound } from "./telegram-bind";
+import { BotProfile } from "./telegram-profile";
 import { TelegramReports } from "./telegram-reports";
 import { SetupForm } from "./telegram-setup";
 
-/** What the card is changing now, in place of what it shows. One at a time. */
-type Editing = "bot" | "account";
-
 /**
  * Telegram on the Notifications page: the channel, then what it reports. Set up, the channel is two values (the bot, the
- * account it writes to), each changed in its own row, and one line of actions; a step left to take stands above them.
- * Apply model: a new bot and a new account need the master password, removing asks first. Design: docs/design/telegram-settings.md.
+ * account it writes to) and one line of actions; a step left to take stands above them. The account is changed in its row;
+ * another bot is connected after this one is disconnected. Design: docs/design/telegram-settings.md.
  */
 export function TelegramCard() {
   const t = useT();
@@ -56,7 +54,7 @@ export function TelegramCard() {
         ) : tg.isError ? (
           <ErrorState error={tg.error} onRetry={() => void tg.refetch()} className="rounded-2xl" />
         ) : off ? (
-          <SetupForm onDone={() => undefined} />
+          <SetupForm />
         ) : (
           <Channel status={status} />
         )}
@@ -68,12 +66,12 @@ export function TelegramCard() {
 
 function Channel({ status }: { status: TelegramStatus }) {
   const t = useT();
-  const [editing, setEditing] = useState<Editing | null>(null);
-  // The row whose form was just closed: its button is back on the page and takes the focus it gave away.
-  const [left, setLeft] = useState<Editing | null>(null);
+  const [editing, setEditing] = useState(false);
+  // The account's form was just closed: its button is back on the page and takes the focus it gave away.
+  const [left, setLeft] = useState(false);
   const close = () => {
-    setLeft(editing);
-    setEditing(null);
+    setLeft(true);
+    setEditing(false);
   };
   const bot = status.botUsername ? handle(status.botUsername) : t("settings.telegram.theBot");
   const bound = status.boundUserId !== null;
@@ -83,7 +81,6 @@ function Channel({ status }: { status: TelegramStatus }) {
   if (waiting) watched.current = { was: status.boundUserId };
   const arrived = !waiting && watched.current !== null && watched.current.was !== status.boundUserId;
 
-  if (editing === "bot") return <SetupForm current={status} onDone={close} onCancel={close} />;
   return (
     <>
       {status.status === "error" && (
@@ -95,61 +92,43 @@ function Channel({ status }: { status: TelegramStatus }) {
           detail={serverText(status.lastError) ?? t("settings.telegram.notAccepted")}
         />
       )}
-      {editing === null && waiting && <BindStep status={status} />}
-      {editing === null && arrived && <Bound />}
-      <dl className={cn(SURFACE, "settings-rows")}>
-        <ChannelRow
-          label={t("settings.telegram.botRow")}
-          action={
-            <ChangeButton label={t("settings.telegram.changeBot")} focused={left === "bot"} onClick={() => setEditing("bot")}>
-              {t("settings.telegram.change")}
-            </ChangeButton>
-          }
-        >
-          {status.botUsername ? (
-            <a
-              href={`https://t.me/${status.botUsername.replace(/^@/, "")}`}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={t("settings.telegram.openChat")}
-              className="inline-flex items-center gap-1.5 rounded-sm text-link underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+      {!editing && waiting && <BindStep status={status} />}
+      {!editing && arrived && <Bound />}
+      <SettingsSubhead>{t("settings.telegram.botGroup")}</SettingsSubhead>
+      <div className={cn(SURFACE, "settings-rows")}>
+        <BotProfile status={status} />
+      </div>
+      {!editing && (
+        <>
+          <SettingsSubhead>{t("settings.telegram.accountRow")}</SettingsSubhead>
+          <dl className={cn(SURFACE, "settings-rows")}>
+            <ChannelRow
+              action={
+                <ChangeButton label={t("settings.telegram.changeAccount")} focused={left} onClick={() => setEditing(true)}>
+                  {t("settings.telegram.change")}
+                </ChangeButton>
+              }
             >
-              {bot}
-              <ExternalLinkIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            </a>
-          ) : (
-            bot
-          )}
-        </ChannelRow>
-        {editing !== "account" && (
-          <ChannelRow
-            label={t("settings.telegram.accountRow")}
-            action={
-              <ChangeButton label={t("settings.telegram.changeAccount")} focused={left === "account"} onClick={() => setEditing("account")}>
-                {t("settings.telegram.change")}
-              </ChangeButton>
-            }
-          >
-            <Account status={status} />
-          </ChannelRow>
-        )}
-      </dl>
-      {editing === "account" && <AccountForm status={status} onDone={close} />}
+              <Account status={status} />
+            </ChannelRow>
+          </dl>
+        </>
+      )}
+      {editing && <AccountForm status={status} onDone={close} />}
       <div className="settings-flat flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
         {bound && <TestMessageButton bot={bot} />}
-        <RemoveButton status={status} bot={bot} />
+        <RemoveButton status={status} />
       </div>
     </>
   );
 }
 
-/** One value of the channel: what it is, the value, and the way to change it. On a phone the name stands over the value. */
-function ChannelRow({ label, action, children }: { label: string; action: ReactNode; children: ReactNode }) {
+/** One value of the channel and the way to change it. */
+function ChannelRow({ action, children }: { action: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 pr-2 pl-4 sm:grid-cols-[5.5rem_minmax(0,1fr)_auto] sm:pr-3 sm:pl-5">
-      <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>
-      <dd className="text-sm font-medium wrap-anywhere max-sm:col-start-1 max-sm:row-start-2">{children}</dd>
-      <dd className="max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1">{action}</dd>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 pr-2 pl-4 sm:pr-3 sm:pl-5">
+      <dd className="text-sm font-medium wrap-anywhere">{children}</dd>
+      <dd>{action}</dd>
     </div>
   );
 }
@@ -194,7 +173,7 @@ function TestMessageButton({ bot }: { bot: string }) {
   }
 
   return (
-    <Button variant="outline" size="lg" loading={test.isPending} onClick={send}>
+    <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" loading={test.isPending} onClick={send}>
       <BellIcon data-icon="inline-start" aria-hidden="true" />
       {t("settings.telegram.sendTest")}
     </Button>
@@ -202,7 +181,7 @@ function TestMessageButton({ bot }: { bot: string }) {
 }
 
 /** Removes the bot, or drops a setup nobody has bound yet: the same call, said as what the owner sees it as. */
-function RemoveButton({ status, bot }: { status: TelegramStatus; bot: string }) {
+function RemoveButton({ status }: { status: TelegramStatus }) {
   const t = useT();
   const remove = useRemoveTelegram();
   const [open, setOpen] = useState(false);
@@ -212,8 +191,8 @@ function RemoveButton({ status, bot }: { status: TelegramStatus; bot: string }) 
     <>
       <Button
         variant="ghost"
-        size="lg"
-        className="-mr-2 ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10"
+        size="sm"
+        className="-mr-2 ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive"
         onClick={() => setOpen(true)}
       >
         {label}
@@ -222,8 +201,8 @@ function RemoveButton({ status, bot }: { status: TelegramStatus; bot: string }) 
         open={open}
         onOpenChange={setOpen}
         figure="guest"
-        title={t("settings.telegram.disconnectTitle", { bot })}
-        description={recipient ? t("settings.telegram.disconnectDesc", { recipient }) : t("settings.telegram.cancelSetupDesc")}
+        title={t("settings.telegram.disconnectTitle")}
+        description={recipient ? t("settings.telegram.disconnectDesc") : t("settings.telegram.cancelSetupDesc")}
         confirmLabel={label}
         cancelLabel={recipient ? undefined : t("settings.telegram.keepSetup")}
         variant="warning"

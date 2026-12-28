@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LivelyMascot } from "@/components/common/lively-mascot";
 import { type Figure, onceMs } from "@/components/common/mascot-play";
-import { play } from "@/components/common/mascot-stage";
+import { play, useSecretOnPage } from "@/components/common/mascot-stage";
 import { useAnswers } from "@/components/common/use-answers";
 import { useFollows } from "@/components/common/use-follows";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -22,7 +22,7 @@ function useNodsAtLooks(): void {
 
 /**
  * The mascot beside a settings page's title. It does the page's mood once, then follows the mouse with its eyes while that moves, and reacts to
- * what you do on the page. Scrolled out of sight, the mark in the top bar reacts for it (mascot-stage.ts), so nothing has to cover the page.
+ * what you do on the page. It does not look while a secret is typed. Scrolled out of sight, the mark in the top bar reacts for it (mascot-stage.ts), so nothing has to cover the page.
  */
 export function SettingsFigure({ mood }: { mood: Figure }) {
   const still = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -35,5 +35,15 @@ export function SettingsFigure({ mood }: { mood: Figure }) {
   const follows = useFollows(arrived && !still ? window : null);
   useAnswers();
   useNodsAtLooks();
-  return <LivelyMascot leads mood={follows ? "gaze" : mood} live={!arrived && "once"} className="-mt-10 -mr-1 -mb-2 size-20 max-md:-mt-12 max-md:size-16" />;
+  const secret = useSecretOnPage();
+  return (
+    <LivelyMascot
+      leads
+      mood={secret ? "shy" : follows ? "gaze" : mood}
+      live={(secret || !arrived) && "once"}
+      // The pointer and a press would open its eyes.
+      {...(secret && { target: null })}
+      className="-mt-10 -mr-1 -mb-2 size-20 max-md:-mt-12 max-md:size-16"
+    />
+  );
 }

@@ -26,13 +26,20 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
   await expect(reports(page)).toHaveCount(0);
 
   const token = page.getByLabel(t("settings.telegram.botToken"));
+  // The mascot by the title does not look while the token is there.
+  const mascot = page.locator("[data-settings-content] header [data-mascot]");
+  await token.focus();
+  await expect(mascot).toHaveAttribute("data-mascot", "shy");
+  await token.blur();
+  await expect(mascot).not.toHaveAttribute("data-mascot", "shy");
   await token.fill(TOKEN);
-  await page.getByLabel(t("settings.telegram.username")).fill("@satoshi_owner");
+  await page.getByLabel(t("settings.telegram.accountField"), { exact: true }).fill("@satoshi_owner");
   await page.getByRole("button", { name: t("settings.telegram.connect") }).click();
   // A wrong password is said in the dialog and costs nothing that was typed.
   await confirmPassword(page, "settings.telegram.connect", "wrong");
   await expect(page.getByRole("dialog")).toContainText(t("auth.vault.wrongPassword"));
   await expect(token).toHaveValue(TOKEN);
+  await expect(mascot).toHaveAttribute("data-mascot", "shy");
   await confirmPassword(page, "settings.telegram.connect");
 
   await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
@@ -92,7 +99,7 @@ test("notifications: delivering — reports counted the same on both pages, movi
     const change = telegram(page).getByRole("button", { name: t("settings.telegram.changeAccount") });
     await expect(telegram(page)).toContainText("@satoshi_owner");
     await change.click();
-    const field = page.getByLabel(t("settings.telegram.accountField"));
+    const field = page.getByLabel(t("settings.telegram.accountField"), { exact: true });
     await expect(field).toBeFocused();
     // Closing the form gives the focus back to the row it was opened from.
     await telegram(page)
@@ -163,23 +170,12 @@ test("notifications: a report switch says what happened to it in its own row, an
   await expect(row).not.toContainText(t("settings.shell.row.saved"));
 });
 
-test("notifications: changing the bot can be cancelled; the token does not stay in the form", async ({ page }) => {
-  await page.goto("/settings/notifications?mock=tg-active");
-  await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
-  await expect(telegram(page)).toContainText(t("settings.telegram.replaceNote"));
-  await page.getByLabel(t("settings.telegram.botToken")).fill(TOKEN);
-  await page.getByRole("button", { name: t("settings.telegram.keepCurrent") }).click();
-  await expect(badge(page, "settings.telegram.statusActive")).toBeVisible();
-  await page.getByRole("button", { name: t("settings.telegram.changeBot") }).click();
-  await expect(page.getByLabel(t("settings.telegram.botToken"))).toHaveValue("");
-});
-
-test("notifications: disconnecting names the bot and the recipient and asks first", async ({ page }) => {
+test("notifications: disconnecting asks first, without repeating names", async ({ page }) => {
   await page.goto("/settings/notifications?mock=tg-active");
   await page.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("@diversify_demo_bot");
-  await expect(dialog).toContainText("@satoshi_owner");
+  await expect(dialog).toContainText(t("settings.telegram.disconnectTitle"));
+  await expect(dialog).not.toContainText("@");
   await dialog.getByRole("button", { name: t("settings.telegram.disconnectBot") }).click();
   await expect(badge(page, "settings.telegram.statusOff")).toBeVisible();
   await expect(reports(page)).toHaveCount(0);
@@ -194,4 +190,25 @@ test("notifications: Telegram refuses the bot — the state says so and a failed
   await page.getByRole("button", { name: t("settings.telegram.sendTest") }).click();
   await expect(page.getByText(t("settings.telegram.testFailed"))).toBeVisible();
   await expect(page.getByText(t("settings.telegram.testSent"))).toHaveCount(0);
+});
+
+test("notifications: the bot picture is chosen in a dialog", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await page.getByRole("button", { name: "Change the bot picture" }).click();
+  const dialog = page.getByRole("dialog", { name: "Bot picture" });
+  await dialog.getByRole("button", { name: "Asleep" }).click();
+  await dialog.getByRole("button", { name: "Show on a white ground" }).click();
+  await dialog.getByRole("button", { name: "Set picture" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#telegram img[src="/telegram-avatars/sleep-light.webp"]')).toBeVisible();
+});
+
+test("notifications: the bot's name and texts are edited in a dialog", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await page.getByRole("button", { name: "Edit the bot's profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit the bot's profile" });
+  await dialog.getByLabel("Name").fill("My basket");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#telegram")).toContainText("My basket");
 });

@@ -165,7 +165,6 @@ export class BotViews {
     const { paper, total, holdings } = view;
     const some = holdings.length > 0;
     const card: PortfolioCard = {
-      paper,
       valueUsd: some ? total.valueUsd : null,
       pnlUsd: some ? total.pnlUsd : null,
       pnlPct: total.pnlPct,

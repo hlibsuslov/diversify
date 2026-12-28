@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TelegramBind, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
+import type { TelegramBind, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramAvatarSet, TelegramProfile, TelegramStatus } from "@diversify/shared";
 import type { z } from "zod";
 import { type Answers, turned } from "@/components/common/mascot-answers";
 import { api } from "@/lib/api";
@@ -62,6 +62,39 @@ export function usePatchTelegram() {
     mutationFn: (v: PatchInput) => api.patch<TelegramStatus>("/integrations/telegram", v),
     onSuccess: (status) => qc.setQueryData(qk.telegram, status),
     onSettled: () => qc.invalidateQueries({ queryKey: qk.telegram }),
+  });
+}
+/** Gives the bot one of the mascot pictures. */
+export function useSetTelegramAvatar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: z.infer<typeof TelegramAvatarSet>) => api.put<TelegramStatus>("/integrations/telegram/avatar", v),
+    onSuccess: (status) => qc.setQueryData(qk.telegram, status),
+  });
+}
+export function useRemoveTelegramAvatar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.delete<TelegramStatus>("/integrations/telegram/avatar"),
+    onSuccess: (status) => qc.setQueryData(qk.telegram, status),
+  });
+}
+/** The bot's name and texts, asked of Telegram. Keyed by the bot, so another one is read afresh. */
+export function useTelegramProfile(bot: string | null) {
+  return useQuery({
+    queryKey: [...qk.telegram, "profile", bot],
+    queryFn: () => api.get<TelegramProfile>("/integrations/telegram/profile"),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+export function useSetTelegramProfile(bot: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: TelegramProfile) => api.put<TelegramProfile>("/integrations/telegram/profile", v),
+    onSuccess: (profile) => qc.setQueryData([...qk.telegram, "profile", bot], profile),
+    // A refusal can come half way: what Telegram holds now is read again.
+    onError: () => qc.invalidateQueries({ queryKey: [...qk.telegram, "profile", bot] }),
   });
 }
 export function useRemoveTelegram() {

@@ -19,10 +19,11 @@ The card answers, in this order: does it work, what is left to do, who is it, wh
 
 1. Head: the state as a badge. A description only while nothing is set up.
 2. A refused bot says why. An unopened bind link is the one next step, with the only primary button.
-3. Two values, **Bot** and **Account**, each with its own "Change". The bot's name opens its chat.
+3. Two groups: **Bot** (picture, name and texts, each editable; its name opens the chat) and **Account** with "Change". Another bot is
+   connected by disconnecting this one; there is no replacing a token in place.
 4. One line of actions: "Send test", and "Disconnect bot" at the far end ("Cancel setup" while nobody is bound).
 
-One view serves every state (waiting, connected, moving, refused): parts appear and go, nothing changes places. "Change" opens a form in the
+One view serves every state (waiting, connected, moving, refused): parts appear and go, nothing changes places. The account's "Change" opens a form in the
 card, not a dialog: the master password is the dialog.
 
 The reports are one list in the order money moves. Four headings over six rows said nothing the rows don't.

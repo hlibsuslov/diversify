@@ -80,7 +80,7 @@ describe("binding and authorization", () => {
   beforeEach(async () => {
     code = await configure(h);
   });
-  const others = () => h.tg.calls.filter((c) => c.method !== "getMe" && c.method !== "deleteWebhook");
+  const others = () => h.tg.calls.filter((c) => !["getMe", "deleteWebhook", "setMyProfilePhoto"].includes(c.method));
 
   it("issues a one-time code: URL-safe, 144 bits, 15 minutes, stored only as a hash, never in a GET", async () => {
     expect(code).toMatch(/^[A-Za-z0-9_-]{24}$/);
@@ -92,6 +92,38 @@ describe("binding and authorization", () => {
     const get = await h.call<TelegramStatus>("GET", "/api/integrations/telegram");
     expect(get.raw).not.toContain(code);
     expect(get.body.bindExpiresAt).not.toBeNull();
+  });
+
+  it("gives a new bot the mascot picture, and another one when the owner picks it", async () => {
+    expect(h.tg.of("setMyProfilePhoto")).toHaveLength(1);
+    expect(h.bot.status().avatar).toBe("calm");
+    const put = await h.call<TelegramStatus>("PUT", "/api/integrations/telegram/avatar", { avatar: "sleep", background: "light" });
+    expect(put.body).toMatchObject({ avatar: "sleep", avatarBackground: "light" });
+    expect(h.tg.of("setMyProfilePhoto")).toHaveLength(2);
+  });
+
+  it("reads the bot's profile, sends only what changed, and removes its picture", async () => {
+    const answer = (result: unknown) => [{ status: 200, body: { ok: true, result } }];
+    h.tg.next.set("getMyName", answer({ name: "Diversify" }));
+    h.tg.next.set("getMyShortDescription", answer({ short_description: "Reports" }));
+    h.tg.next.set("getMyDescription", answer({ description: "" }));
+    const put = await h.call("PUT", "/api/integrations/telegram/profile", { name: "Diversify", about: "My reports", description: "" });
+    expect(put.status).toBe(200);
+    expect(h.tg.of("setMyShortDescription")).toEqual([{ short_description: "My reports" }]);
+    expect(h.tg.of("setMyName")).toHaveLength(0);
+    expect(h.tg.of("setMyDescription")).toHaveLength(0);
+    const gone = await h.call<TelegramStatus>("DELETE", "/api/integrations/telegram/avatar");
+    expect(gone.body.avatar).toBeNull();
+    expect(h.tg.of("removeMyProfilePhoto")).toHaveLength(1);
+  });
+
+  it("binds an account without a username by the id the owner gave", async () => {
+    const put = await h.call<TelegramSetupResult>("PUT", "/api/integrations/telegram", { botToken: TOKEN, ownerUsername: "123456789", password: PASSWORD });
+    const fresh = put.body.bind!.code;
+    await h.bot.handleUpdate(message(STRANGER, `/start ${fresh}`));
+    expect(h.bot.status().boundUserId).toBeNull();
+    await h.bot.handleUpdate(message({ id: 123456789 }, `/start ${fresh}`));
+    expect(h.bot.status().boundUserId).toBe("123456789");
   });
 
   it("returns a t.me deep link with the code", async () => {

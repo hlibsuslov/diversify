@@ -3247,6 +3247,8 @@ route("PUT", "/integrations/telegram", ({ body }) => {
     boundUsername: null,
     lastError: null,
     notifications: { ...db.telegram.notifications, ...body.notifications },
+    avatar: "calm",
+    avatarBackground: "dark",
   };
   return mockBind();
 });
@@ -3266,6 +3268,17 @@ route("PATCH", "/integrations/telegram", ({ body }) => {
     ...(body.ownerUsername && { ownerUsername: String(body.ownerUsername).replace(/^@/, "") }),
     notifications: { ...db.telegram.notifications, ...body.notifications },
   };
+  return db.telegram;
+});
+route("PUT", "/integrations/telegram/avatar", ({ body }) => {
+  db.telegram = { ...db.telegram, avatar: body.avatar, avatarBackground: body.background };
+  return db.telegram;
+});
+let botProfile = { name: "Diversify", about: "Buys and reports of my basket", description: "" };
+route("GET", "/integrations/telegram/profile", () => botProfile);
+route("PUT", "/integrations/telegram/profile", ({ body }) => (botProfile = { name: body.name, about: body.about, description: body.description }));
+route("DELETE", "/integrations/telegram/avatar", () => {
+  db.telegram = { ...db.telegram, avatar: null };
   return db.telegram;
 });
 route("DELETE", "/integrations/telegram", () => {

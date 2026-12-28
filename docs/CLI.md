@@ -29,7 +29,7 @@ diversify: your engine from the terminal
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands [words]                 all 175 commands, or those about something
+  diversify commands [words]                 all 179 commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
@@ -1371,6 +1371,29 @@ Send a test message to Telegram. Send a test message to Telegram. It asks nothin
 ### disconnect-telegram
 
 Disconnect the Telegram bot. Disconnect the Telegram bot. It asks for consent.
+
+### get-telegram-profile
+
+The Telegram bot's name and texts. The Telegram bot's name and texts.
+
+### set-telegram-profile
+
+Change the Telegram bot's name and texts. Change the Telegram bot's name and texts. It asks for consent.
+
+- `--name <text>` (required): The bot's name.
+- `--about <text>` (required): Its About line.
+- `--description <text>` (required): Shown in an empty chat.
+
+### set-telegram-picture
+
+Give the Telegram bot a mascot picture. Give the Telegram bot a mascot picture. It asks for consent.
+
+- `--avatar <calm|hello|happy|send|look|sleep>` (required): Which mascot.
+- `--background <dark|light>` (required): The ground it stands on.
+
+### remove-telegram-picture
+
+Remove the Telegram bot's picture. Remove the Telegram bot's picture. It asks for consent.
 
 ### list-providers
 

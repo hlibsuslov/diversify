@@ -2010,6 +2010,23 @@ export const TelegramNotifications = z.object({
   dailySummaryAtUtc: z.string().regex(/^\d{2}:\d{2}$/),
 });
 export type TelegramNotifications = z.infer<typeof TelegramNotifications>;
+/** The mascot pictures the bot can wear (apps/server/src/notify/avatars). */
+export const TELEGRAM_AVATARS = ["calm", "hello", "happy", "send", "look", "sleep"] as const;
+export const TelegramAvatar = z.enum(TELEGRAM_AVATARS);
+export type TelegramAvatar = z.infer<typeof TelegramAvatar>;
+/** The ground the mascot stands on, chosen with the picture: it has nothing to do with the panel's theme. */
+export const TelegramAvatarBackground = z.enum(["dark", "light"]);
+export type TelegramAvatarBackground = z.infer<typeof TelegramAvatarBackground>;
+export const TelegramAvatarSet = z.object({ avatar: TelegramAvatar, background: TelegramAvatarBackground });
+/** What anyone who opens the bot sees, as Telegram holds it; the limits are Telegram's. */
+export const TelegramProfile = z.object({
+  name: z.string().trim().min(1).max(64),
+  /** Telegram's "About": on the bot's profile and in a forwarded link. */
+  about: z.string().trim().max(120),
+  /** Shown in an empty chat, before Start. */
+  description: z.string().trim().max(512),
+});
+export type TelegramProfile = z.infer<typeof TelegramProfile>;
 export const TelegramStatus = z.object({
   configured: z.boolean(),
   botUsername: z.string().nullable(),
@@ -2027,6 +2044,9 @@ export const TelegramStatus = z.object({
   bindExpiresAt: Iso.nullable(),
   lastError: z.string().nullable(),
   notifications: TelegramNotifications,
+  /** The picture the panel last gave the bot; null: the bot's own, never set from here. */
+  avatar: TelegramAvatar.nullable(),
+  avatarBackground: TelegramAvatarBackground,
 });
 export type TelegramStatus = z.infer<typeof TelegramStatus>;
 /** A one-time bind code: returned only by the owner-only setup and re-bind calls, stored server-side as a hash. */

@@ -1,4 +1,14 @@
-import { OwnerQuestion, OwnerQuestionCreate, PasswordConfirm, TelegramPatch, TelegramSetup, TelegramSetupResult, TelegramStatus } from "@diversify/shared";
+import {
+  OwnerQuestion,
+  OwnerQuestionCreate,
+  PasswordConfirm,
+  TelegramAvatarSet,
+  TelegramPatch,
+  TelegramProfile,
+  TelegramSetup,
+  TelegramSetupResult,
+  TelegramStatus,
+} from "@diversify/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
@@ -29,6 +39,19 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
         return new HttpError(401, "wrong_password", errorMessage(err));
       },
     );
+
+  /** A call about the bot itself, with Telegram's refusal said in the panel's words. */
+  const ofBot = async <T>(call: () => Promise<T>): Promise<T> => {
+    if (!app.telegram.config()) throw new HttpError(409, "not_configured", "Set up the Telegram bot first");
+    if (!app.vault.unlocked) throw new VaultLockedError();
+    try {
+      return await call();
+    } catch (err) {
+      if (err instanceof TelegramApiError && err.code === 429)
+        throw new HttpError(429, "telegram_limit", "Telegram limits how often this changes. Try again later.");
+      throw new HttpError(502, "telegram_error", "Telegram did not accept the request. Try again in a minute.");
+    }
+  };
 
   r.get("/api/integrations/telegram", { schema: { response: { 200: TelegramStatus } } }, async (req) => {
     requireAdmin(req);
@@ -74,6 +97,26 @@ export function registerIntegrationRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     if (!app.telegram.config()) throw new HttpError(409, "not_configured", "Set up the Telegram bot first");
     return app.telegram.patch(req.body);
+  });
+
+  r.put("/api/integrations/telegram/avatar", { config: limited, schema: { body: TelegramAvatarSet, response: { 200: TelegramStatus } } }, async (req) => {
+    requireAdmin(req);
+    return ofBot(() => app.telegram.setAvatar(req.body.avatar, req.body.background));
+  });
+
+  r.delete("/api/integrations/telegram/avatar", { config: limited, schema: { response: { 200: TelegramStatus } } }, async (req) => {
+    requireAdmin(req);
+    return ofBot(() => app.telegram.removeAvatar());
+  });
+
+  r.get("/api/integrations/telegram/profile", { schema: { response: { 200: TelegramProfile } } }, async (req) => {
+    requireAdmin(req);
+    return ofBot(() => app.telegram.profile());
+  });
+
+  r.put("/api/integrations/telegram/profile", { config: limited, schema: { body: TelegramProfile, response: { 200: TelegramProfile } } }, async (req) => {
+    requireAdmin(req);
+    return ofBot(() => app.telegram.setProfile(req.body));
   });
 
   r.delete("/api/integrations/telegram", { schema: { response: { 200: TelegramStatus } } }, async (req) => {

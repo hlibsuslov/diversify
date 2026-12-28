@@ -4,7 +4,6 @@ import { TelegramPatch, type TelegramStatus } from "@diversify/shared";
 import { CopyButton } from "@/components/common/copy-button";
 import { Mascot } from "@/components/common/mascot";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { MasterPasswordDialog } from "@/features/auth/master-password-dialog";
 import { useTelegramBind, useTelegramLink } from "@/hooks/use-telegram";
 import { formatClock } from "@/lib/format";
@@ -13,7 +12,7 @@ import { serverText } from "@/lib/i18n/server-text";
 import { useUnsavedChanges } from "./leave-guard";
 import { bareUsername, handle, recipientOf } from "./notifications-model";
 import { SettingsPanel } from "./settings-section";
-import { UsernameInput } from "./telegram-setup";
+import { OwnerField } from "./telegram-inputs";
 
 /** The master password, then a bind link for `username`. Everything that hands the bot to an account goes through here. */
 function LinkDialog({
@@ -71,21 +70,23 @@ export function AccountForm({ status, onDone }: { status: TelegramStatus; onDone
   return (
     <SettingsPanel>
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <Field data-invalid={Boolean(error) || undefined} className="sm:max-w-sm">
-          <FieldLabel htmlFor="tg-account">{t("settings.telegram.accountField")}</FieldLabel>
-          <UsernameInput id="tg-account" value={value} onChange={setValue} invalid={Boolean(error)} autoFocus />
-          {error ? (
-            <FieldError>{error}</FieldError>
-          ) : (
-            <FieldDescription>{recipient ? t("settings.telegram.accountHelp", { recipient }) : t("settings.telegram.usernameHelp")}</FieldDescription>
-          )}
-        </Field>
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="lg" disabled={!next}>
-            {t("settings.telegram.bindGetLink")}
-          </Button>
-          <Button type="button" size="lg" variant="ghost" onClick={onDone}>
+        <div>
+          <OwnerField
+            id="tg-account"
+            label={t("settings.telegram.accountField")}
+            value={value}
+            onChange={setValue}
+            note={recipient ? t("settings.telegram.accountHelp", { recipient }) : t("settings.telegram.usernameHelp")}
+            error={error ?? undefined}
+            autoFocus
+          />
+        </div>
+        <div className="flex justify-end gap-1">
+          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={onDone}>
             {t("common.cancel")}
+          </Button>
+          <Button type="submit" size="sm" disabled={!next}>
+            {t("settings.telegram.bindGetLink")}
           </Button>
         </div>
       </form>
@@ -135,7 +136,7 @@ export function BindStep({ status }: { status: TelegramStatus }) {
       {live ? (
         <>
           {bind.url && (
-            <Button asChild size="lg" className="self-start">
+            <Button asChild size="sm" className="self-end">
               <a href={bind.url} target="_blank" rel="noreferrer noopener">
                 {t("settings.telegram.bindNow")}
                 <ExternalLinkIcon data-icon="inline-end" />
@@ -156,7 +157,7 @@ export function BindStep({ status }: { status: TelegramStatus }) {
       ) : (
         <>
           {(bind || status.bindExpiresAt) && <p className="text-sm text-muted-foreground">{t("settings.telegram.bindExpired")}</p>}
-          <Button size="lg" className="self-start" onClick={() => setAsking(true)}>
+          <Button size="sm" className="self-end" onClick={() => setAsking(true)}>
             <LinkIcon data-icon="inline-start" aria-hidden="true" />
             {t("settings.telegram.bindGetLink")}
           </Button>
