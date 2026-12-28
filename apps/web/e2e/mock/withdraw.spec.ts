@@ -487,3 +487,20 @@ test("withdraw: a token the recipient's strategy doesn't buy with is said before
     await expect(warning("LINK")).toHaveCount(0);
   });
 });
+
+test("withdraw: asset tiles follow keyboard selection and show the free balance after fees", async ({ page }) => {
+  const dialog = await openSend(page);
+  const assets = dialog.getByRole("radiogroup", { name: t("wallets.transfer.what") });
+  const link = assets.getByRole("radio", { name: /^LINK/ });
+  await link.click();
+  await expect(link).toBeChecked();
+  await link.press("ArrowRight");
+  await expect(assets.getByRole("radio", { name: /^USDC/ })).toBeChecked();
+  await expect(amountOf(dialog, "USDC")).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const eth = assets.getByRole("radio", { name: /^ETH/ });
+  await eth.click();
+  await expect(eth).toHaveAccessibleName(new RegExp(FREE_ETH));
+  await expect(next(dialog)).toBeDisabled();
+  expect(await assets.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});

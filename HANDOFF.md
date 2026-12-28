@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 20:58 — Send asset picker (Codex, feat/strategy-align)
+
+- Single-send radio tiles show sendable units and USD, with search above six holdings and a narrow row layout on phones. Updated multiple selection styling. No transaction logic changes.
+- Verified desktop and 360 px, dark and light, web typecheck, Biome, code rules and 13 mock withdrawal tests including keyboard selection. Ready for integration.
+
 ## 2026-12-28 20:53 — Wallet layouts and address selection (Codex, feat/strategy-align)
 
 - Network-scoped deposit picker with search and manual cycling, saved destination selector, gas runway and persistent cards, dense grid and list. Preview on 5214/wallets. No transfer logic changes.
