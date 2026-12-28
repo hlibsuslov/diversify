@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type Ref } from "react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, ClipboardIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CodeInput, type CodeStatus } from "@/components/ui/code-input";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -13,6 +13,8 @@ interface Props {
   label: string;
   /** What stands above already names it. */
   hideLabel?: boolean;
+  /** Short cells from the left with Paste beside them, for a form inside a panel. */
+  compact?: boolean;
   value: string;
   onChange: (code: string) => void;
   onComplete?: (code: string) => void;
@@ -39,6 +41,7 @@ export function CodeField({
   format,
   label,
   hideLabel,
+  compact,
   value,
   onChange,
   onComplete,
@@ -71,52 +74,73 @@ export function CodeField({
   }
 
   const act = "text-foreground pointer-coarse:h-control-form";
+  const cells = (
+    <CodeInput
+      id={id}
+      format={format}
+      value={value}
+      onChange={change}
+      onComplete={onComplete}
+      onRefuse={() => setHint(format === SETUP_CODE ? "common.code.onlyHex" : "common.code.onlyLetters")}
+      status={status}
+      autoFocus={autoFocus}
+      ref={inputRef}
+      aria-describedby={`${id}-note`}
+      // Eight cells stop growing a little taller than wide.
+      className={cn(codeLength(format) <= 8 && "max-w-[27rem]", compact && "h-10 min-w-60 max-w-[19rem] flex-1 text-base")}
+    />
+  );
+  const action = value
+    ? status !== "checking" &&
+      status !== "success" && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={act}
+          onClick={() => {
+            change("");
+            focus();
+          }}
+        >
+          {compact && <XIcon aria-hidden="true" />}
+          {t("common.code.clear")}
+        </Button>
+      )
+    : canPaste() && (
+        <Button type="button" variant="ghost" size="sm" className={act} onClick={() => void paste()}>
+          {compact && <ClipboardIcon aria-hidden="true" />}
+          {t("common.code.paste")}
+        </Button>
+      );
+  const note = (
+    <div id={`${id}-note`} aria-live="polite" className="max-w-full min-w-0">
+      <Note status={status} problem={problem} found={found} hint={hint ? t(hint) : next} />
+    </div>
+  );
   return (
-    <Field ref={field} data-invalid={status === "error" || undefined} className={cn("items-center gap-2.5", className)}>
+    <Field ref={field} data-invalid={status === "error" || undefined} className={cn("gap-2.5", compact ? "items-start gap-1.5" : "items-center", className)}>
       <FieldLabel htmlFor={id} className={cn("w-fit!", hideLabel && "sr-only")}>
         {label}
       </FieldLabel>
-      <CodeInput
-        id={id}
-        format={format}
-        value={value}
-        onChange={change}
-        onComplete={onComplete}
-        onRefuse={() => setHint(format === SETUP_CODE ? "common.code.onlyHex" : "common.code.onlyLetters")}
-        status={status}
-        autoFocus={autoFocus}
-        ref={inputRef}
-        aria-describedby={`${id}-note`}
-        // Eight cells stop growing a little taller than wide.
-        className={cn(codeLength(format) <= 8 && "max-w-[27rem]")}
-      />
-      <div className="flex min-h-control-dense w-full flex-wrap items-center justify-center gap-x-1 text-center text-sm text-muted-foreground">
-        <div id={`${id}-note`} aria-live="polite" className="max-w-full min-w-0">
-          <Note status={status} problem={problem} found={found} hint={hint ? t(hint) : next} />
-        </div>
-        {value
-          ? status !== "checking" &&
-            status !== "success" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={act}
-                onClick={() => {
-                  change("");
-                  focus();
-                }}
-              >
-                {t("common.code.clear")}
-              </Button>
-            )
-          : canPaste() && (
-              <Button type="button" variant="ghost" size="sm" className={act} onClick={() => void paste()}>
-                {t("common.code.paste")}
-              </Button>
-            )}
-      </div>
-      {children && <div className="flex justify-center">{children}</div>}
+      {compact ? (
+        <>
+          <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
+            {cells}
+            {action}
+          </div>
+          <div className="text-xs text-muted-foreground">{note}</div>
+        </>
+      ) : (
+        <>
+          {cells}
+          <div className="flex min-h-control-dense w-full flex-wrap items-center justify-center gap-x-1 text-center text-sm text-muted-foreground">
+            {note}
+            {action}
+          </div>
+        </>
+      )}
+      {children && <div className={cn("flex", !compact && "justify-center")}>{children}</div>}
     </Field>
   );
 }

@@ -3477,6 +3477,7 @@ export const en = {
       title: "Terminal",
       desc: "Signs in with the same rights as here.",
       where: "Where is the terminal?",
+      local: "Local connection",
       step1: "Run in your terminal",
       step2: "Enter the code it shows",
       code: "Code from the terminal",
