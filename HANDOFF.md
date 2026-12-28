@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 15:34, Codex: dark service key field contrast (codex/key-dialog)
+
+- Increased the dark fill and outline contrast for the framed service key field only. Kept the existing focus and error colors.
+- Checked desktop and 360 px in Playwright, including graphite and light themes. Biome and all 11 Connections tests passed. Ready for review on the mock preview at port 5213.
+
 ## 2026-12-28 15:29, Codex: compact service key dialogs (codex/key-dialog)
 
 - Based on the preview at 9e9417d6. Moved the provider link and collapsible guide next to the field, removed dividers, softened the dark field and kept Test as an icon and text link with a check and latency. Paste failures return focus to the field. Late test replies are discarded on edit or close.

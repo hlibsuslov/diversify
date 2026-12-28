@@ -58,7 +58,7 @@ export function SecretInput({
         className={cn(
           "relative",
           framed &&
-            "flex h-control-form items-center gap-2 rounded-lg border border-input bg-muted/60 pr-1 pl-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 has-aria-invalid:border-destructive dark:border-input/60 dark:bg-input/20 dark:focus-within:border-ring dark:has-aria-invalid:border-destructive",
+            "flex h-control-form items-center gap-2 rounded-lg border border-input bg-muted/60 pr-1 pl-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 has-aria-invalid:border-destructive dark:border-foreground/30 dark:bg-input/45 dark:focus-within:border-ring dark:has-aria-invalid:border-destructive",
         )}
       >
         <Icon
