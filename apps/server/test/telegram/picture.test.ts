@@ -53,6 +53,12 @@ describe("the picture", () => {
     ]);
   });
 
+  it("is in the panel's black palette: cards on black", () => {
+    const { at } = read(portfolioPicture({ paper: true, valueUsd: 1, pnlUsd: null, pnlPct: null, daily: [1], holdings: [] }));
+    expect(at(2, 2)).toEqual([0, 0, 0]);
+    expect(at(40, 250)).toEqual([16, 16, 16]);
+  });
+
   it("has the mascot beside the name", () => {
     const { at } = read(portfolioPicture({ paper: true, valueUsd: 1, pnlUsd: null, pnlPct: null, daily: [1], holdings: [] }));
     const [red, , blue] = at(64 + 50, 24 + 20);
