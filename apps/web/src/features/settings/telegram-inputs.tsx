@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ClipboardIcon, XIcon } from "lucide-react";
+import { useSecretTyped } from "@/components/common/mascot-stage";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { BARE, BareField } from "./telegram-field";
@@ -13,6 +14,8 @@ const INSIDE =
 /** The bot's token: nobody types one, so Paste stands in the field and turns into Clear. */
 export function TokenField({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
   const t = useT();
+  const [focused, setFocused] = useState(false);
+  useSecretTyped(focused || value !== "");
   async function paste() {
     // Refused by the owner or the browser: the field is there for the keyboard.
     const text = await navigator.clipboard.readText().catch(() => null);
@@ -26,6 +29,8 @@ export function TokenField({ value, onChange, error }: { value: string; onChange
           type="password"
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           autoComplete="new-password"
           spellCheck={false}
           data-1p-ignore

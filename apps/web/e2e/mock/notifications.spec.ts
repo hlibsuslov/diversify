@@ -26,6 +26,12 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
   await expect(reports(page)).toHaveCount(0);
 
   const token = page.getByLabel(t("settings.telegram.botToken"));
+  // The mascot by the title does not look while the token is there.
+  const mascot = page.locator("[data-settings-content] header [data-mascot]");
+  await token.focus();
+  await expect(mascot).toHaveAttribute("data-mascot", "shy");
+  await token.blur();
+  await expect(mascot).not.toHaveAttribute("data-mascot", "shy");
   await token.fill(TOKEN);
   await page.getByLabel(t("settings.telegram.accountField"), { exact: true }).fill("@satoshi_owner");
   await page.getByRole("button", { name: t("settings.telegram.connect") }).click();
@@ -33,6 +39,7 @@ test("notifications: not set up, connect a bot, wait for the bind, then it deliv
   await confirmPassword(page, "settings.telegram.connect", "wrong");
   await expect(page.getByRole("dialog")).toContainText(t("auth.vault.wrongPassword"));
   await expect(token).toHaveValue(TOKEN);
+  await expect(mascot).toHaveAttribute("data-mascot", "shy");
   await confirmPassword(page, "settings.telegram.connect");
 
   await expect(badge(page, "settings.telegram.statusWaiting")).toBeVisible();
