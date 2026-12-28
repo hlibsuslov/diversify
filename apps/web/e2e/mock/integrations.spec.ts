@@ -42,6 +42,8 @@ async function approve(page: Page, name: string) {
 }
 
 test("integrations: three keys — each with its own access and limits, the last use named on the Overview, never 'online'", async ({ page }) => {
+  // The columns follow the table's own width, and limits get their own one only when it is wide.
+  await page.setViewportSize({ width: 1708, height: 960 });
   await page.goto("/settings/integrations");
   const rows = keysTable(page).getByRole("row");
   await expect(rows).toHaveCount(4);

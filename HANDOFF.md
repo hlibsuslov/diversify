@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-28 11:05 — Light palettes and dark jade and iris (Claude Code, feat/ui-polish)
+
+- Owner's feedback: black cobalt and graphite are liked and stay as they were (computed tokens unchanged). The light default is the previous white theme with the new status and destination colors; light graphite, jade and iris are the same surfaces in another hue. Dark jade and iris are the black theme with other accents.
+- Jade and iris accents follow the 21st.dev themes Emerald Slate and Violet Halo. The owner expects 21st to be used for theme work.
+- Committed Codex's unfinished two-column strategy grid as it was, and widened the viewport of one integrations e2e test: the limits column now depends on the table's width.
+- Next: the owner reviews on the local panel (`vite --mode mock --port 5212` in this worktree) and comments. Not pushed, not merged.
+
 ## 2026-12-28 10:19 — Sign-in wallet rows (Codex, feat/ui-polish)
 
 - Moved Add to the section header, paired addresses with Copy and highlighted the current session. Checked 360 and 1440 px, web typecheck and three account and wallet tests. Ready for integration.
