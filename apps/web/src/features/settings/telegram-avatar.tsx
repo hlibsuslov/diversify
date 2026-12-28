@@ -1,67 +1,146 @@
 import { useState } from "react";
+import { BotIcon, PencilIcon } from "lucide-react";
 import { toast } from "sonner";
-import { TELEGRAM_AVATARS, type TelegramAvatar, type TelegramStatus } from "@diversify/shared";
+import { TELEGRAM_AVATARS, type TelegramAvatar, type TelegramAvatarBackground, type TelegramStatus } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
-import { useSetTelegramAvatar } from "@/hooks/use-telegram";
+import { useRemoveTelegramAvatar, useSetTelegramAvatar } from "@/hooks/use-telegram";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
-const picture = (id: TelegramAvatar) => `/telegram-avatars/${id}.webp`;
+const picture = (id: TelegramAvatar, background: TelegramAvatarBackground) => `/telegram-avatars/${id}${background === "light" ? "-light" : ""}.webp`;
 
-/** The bot's profile photo: the row shows the chosen one, the six pictures are in a dialog. */
-export function AvatarRow({ status }: { status: TelegramStatus }) {
+/** The bot's profile photo, itself the button that opens the choice. */
+export function AvatarButton({ status }: { status: TelegramStatus }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        aria-label={t("settings.telegram.changeAvatar")}
+        className="relative size-14 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      >
+        {status.avatar ? (
+          <img src={picture(status.avatar, status.avatarBackground)} alt="" width={56} height={56} className="size-14 rounded-full border" />
+        ) : (
+          <span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
+            <BotIcon className="size-6" aria-hidden="true" />
+          </span>
+        )}
+        <span className="absolute -right-0.5 -bottom-0.5 flex size-6 items-center justify-center rounded-full border bg-card text-muted-foreground">
+          <PencilIcon className="size-3" aria-hidden="true" />
+        </span>
+      </DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{t("settings.telegram.avatarRow")}</DialogTitle>
+        </DialogHeader>
+        <Picker status={status} onDone={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Mounted with the dialog, so every opening starts from what the bot wears. Nothing is sent until the button is pressed. */
+function Picker({ status, onDone }: { status: TelegramStatus; onDone: () => void }) {
   const t = useT();
   const set = useSetTelegramAvatar();
-  const [open, setOpen] = useState(false);
-  const chosen = set.isPending ? set.variables : status.avatar;
+  const remove = useRemoveTelegramAvatar();
+  const [avatar, setAvatar] = useState<TelegramAvatar>(status.avatar ?? "calm");
+  const [background, setBackground] = useState(status.avatarBackground);
+  const unchanged = avatar === status.avatar && background === status.avatarBackground;
 
-  function choose(id: TelegramAvatar) {
-    set.mutate(id, {
+  function apply() {
+    set.mutate(
+      { avatar, background },
+      {
+        onSuccess: () => {
+          onDone();
+          toast.success(t("settings.telegram.avatarSet"));
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  }
+
+  function drop() {
+    remove.mutate(undefined, {
       onSuccess: () => {
-        setOpen(false);
-        toast.success(t("settings.telegram.avatarSet"));
+        onDone();
+        toast.success(t("settings.telegram.avatarRemoved"));
       },
       onError: (err) => toast.error(err.message),
     });
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      {status.avatar && <img src={picture(status.avatar)} alt="" width={32} height={32} className="size-8 rounded-full" />}
-      <span className="min-w-0 truncate">{status.avatar ? t(`settings.telegram.avatars.${status.avatar}`) : t("settings.telegram.avatarOwn")}</span>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="lg" className="ml-auto text-link hover:text-link" aria-label={t("settings.telegram.changeAvatar")}>
-          {t("settings.telegram.change")}
+    <>
+      <div
+        className={cn(
+          "relative flex flex-col items-center gap-2 rounded-2xl py-5 transition-colors duration-200",
+          background === "light" ? "bg-[#e9edf5] text-[#111827]" : "bg-black text-white",
+        )}
+      >
+        <BackgroundToggle background={background} onChange={setBackground} />
+        <img src={picture(avatar, background)} alt="" width={144} height={144} className="size-36 rounded-full shadow-lg" />
+        <p className="text-sm font-medium" aria-live="polite">
+          {t(`settings.telegram.avatars.${avatar}`)}
+        </p>
+      </div>
+      <div className="grid grid-cols-6 gap-1.5">
+        {TELEGRAM_AVATARS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-label={t(`settings.telegram.avatars.${id}`)}
+            aria-pressed={avatar === id}
+            // The dialog opens on the chosen picture, not on the first control in it.
+            autoFocus={avatar === id}
+            onClick={() => setAvatar(id)}
+            className={cn(
+              "rounded-full p-0.5 ring-2 ring-transparent transition outline-none hover:ring-border focus-visible:ring-ring/60",
+              avatar === id && "ring-primary hover:ring-primary",
+            )}
+          >
+            <img src={picture(id, background)} alt="" width={48} height={48} className="aspect-square w-full rounded-full border" />
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-col gap-1">
+        <Button size="lg" disabled={unchanged || remove.isPending} loading={set.isPending} onClick={apply}>
+          {t("settings.telegram.avatarApply")}
         </Button>
-      </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{t("settings.telegram.avatarRow")}</DialogTitle>
-        </DialogHeader>
-        <div className="grid grid-cols-3 gap-3">
-          {TELEGRAM_AVATARS.map((id) => (
-            <button
-              key={id}
-              type="button"
-              disabled={set.isPending}
-              aria-pressed={chosen === id}
-              onClick={() => choose(id)}
-              className={cn(
-                "flex flex-col items-center gap-1.5 rounded-xl p-2 text-xs text-muted-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60",
-                chosen === id && "bg-muted font-medium text-foreground",
-              )}
-            >
-              <span className="relative">
-                <img src={picture(id)} alt="" width={80} height={80} className="size-20 rounded-full" />
-                {set.isPending && set.variables === id && <Spinner className="absolute inset-0 m-auto size-5 text-white" />}
-              </span>
-              {t(`settings.telegram.avatars.${id}`)}
-            </button>
-          ))}
-        </div>
-      </DialogContent>
-    </Dialog>
+        <Button variant="ghost" className="text-muted-foreground hover:text-destructive" disabled={set.isPending} loading={remove.isPending} onClick={drop}>
+          {t("settings.telegram.avatarRemove")}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** A large and a small half circle that turn against each other (after 21st.dev's theme toggle buttons, in CSS). */
+function BackgroundToggle({ background, onChange }: { background: TelegramAvatarBackground; onChange: (next: TelegramAvatarBackground) => void }) {
+  const t = useT();
+  const dark = background === "dark";
+  const turn = "origin-center transition-transform duration-300 ease-in-out motion-reduce:transition-none";
+  return (
+    <button
+      type="button"
+      aria-label={t(dark ? "settings.telegram.avatarLight" : "settings.telegram.avatarDark")}
+      onClick={() => onChange(dark ? "light" : "dark")}
+      className="absolute top-2.5 right-2.5 size-9 rounded-full bg-black ring-1 ring-white/25 outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+    >
+      <svg viewBox="0 0 240 240" fill="none" aria-hidden="true">
+        <g className={cn(turn, dark && "-rotate-180")}>
+          <path d="M120 67.5C149.25 67.5 172.5 90.75 172.5 120C172.5 149.25 149.25 172.5 120 172.5" fill="white" />
+          <path d="M120 67.5C90.75 67.5 67.5 90.75 67.5 120C67.5 149.25 90.75 172.5 120 172.5" fill="black" />
+        </g>
+        <path
+          className={cn(turn, dark && "rotate-180")}
+          d="M120 3.75C55.5 3.75 3.75 55.5 3.75 120C3.75 184.5 55.5 236.25 120 236.25C184.5 236.25 236.25 184.5 236.25 120C236.25 55.5 184.5 3.75 120 3.75ZM120 214.5V172.5C90.75 172.5 67.5 149.25 67.5 120C67.5 90.75 90.75 67.5 120 67.5V25.5C172.5 25.5 214.5 67.5 214.5 120C214.5 172.5 172.5 214.5 120 214.5Z"
+          fill="white"
+        />
+      </svg>
+    </button>
   );
 }

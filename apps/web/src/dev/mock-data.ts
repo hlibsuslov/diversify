@@ -2421,6 +2421,7 @@ export function buildTelegram(status: TelegramStatus["status"]): TelegramStatus 
     bindExpiresAt: null,
     lastError: status === "error" ? "Telegram answered: 401 Unauthorized (bot token revoked)." : null,
     avatar: status === "off" ? null : "calm",
+    avatarBackground: "dark",
     notifications: { deposits: true, batches: true, confirmations: false, failures: true, lowGas: true, dailySummary: true, dailySummaryAtUtc: "08:00" },
   };
 }

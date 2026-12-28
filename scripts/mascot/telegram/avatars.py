@@ -1,6 +1,6 @@
 """The pictures a bot can wear, from the mascot's masters: py -3 scripts/mascot/telegram/avatars.py [--raw scripts/mascot/raw]
 
-Writes apps/server/src/notify/avatars/<id>.jpg, which is what Telegram takes, and the panel's small copies of them. The figure
+Writes apps/server/src/notify/avatars/<id>.jpg and <id>-light.jpg (on a white ground), which is what Telegram takes, and the panel's small copies of them. The figure
 stands above the middle: on a phone Telegram writes the bot's name over the lower part of its picture.
 """
 
@@ -35,9 +35,10 @@ def glow(bg: np.ndarray, cx: float, cy: float, rx: float, ry: float, colour: np.
     return bg * (1 - k) + colour * k
 
 
-def picture(raw: Path, mood: str) -> Image.Image:
-    bg = glow(np.full((N, N, 3), (6.0, 6.0, 8.0)), 512, 470, 520, 500, COBALT, 0.20)
-    bg = glow(bg, 512, 800, 300, 34, np.zeros(3), 0.85)
+def picture(raw: Path, mood: str, light: bool) -> Image.Image:
+    base = (244.0, 246.0, 250.0) if light else (6.0, 6.0, 8.0)
+    bg = glow(np.full((N, N, 3), base), 512, 470, 520, 500, COBALT, 0.14 if light else 0.20)
+    bg = glow(bg, 512, 800, 300, 34, np.array([40.0, 60.0, 110.0]) if light else np.zeros(3), 0.30 if light else 0.85)
     noise = np.random.default_rng(1).uniform(-0.5, 0.5, (N, N, 1))  # no banding in the dark gradient
     img = Image.fromarray(np.clip(bg + noise, 0, 255).round().astype(np.uint8), "RGB").convert("RGBA")
 
@@ -58,9 +59,10 @@ def main() -> None:
     full.mkdir(exist_ok=True)
     small.mkdir(exist_ok=True)
     for name, mood in AVATARS.items():
-        img = picture(args.raw, mood)
-        img.save(full / f"{name}.jpg", quality=92)
-        img.resize((160, 160), Image.LANCZOS).save(small / f"{name}.webp", quality=88)
+        for light, suffix in ((False, ""), (True, "-light")):
+            img = picture(args.raw, mood, light)
+            img.save(full / f"{name}{suffix}.jpg", quality=92)
+            img.resize((240, 240), Image.LANCZOS).save(small / f"{name}{suffix}.webp", quality=88)
     print(full, small)
 
 

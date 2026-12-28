@@ -19,6 +19,7 @@ function status(over: Partial<TelegramStatus>): TelegramStatus {
     bindExpiresAt: null,
     lastError: null,
     avatar: null,
+    avatarBackground: "dark",
     notifications: ALL_ON,
     ...over,
   };

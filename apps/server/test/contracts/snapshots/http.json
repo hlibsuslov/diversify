@@ -80,6 +80,18 @@
    "read": false
   },
   {
+   "route": "DELETE /api/integrations/telegram/avatar",
+   "response": {
+    "200": "DELETE /api/integrations/telegram 200"
+   },
+   "rateLimit": {
+    "max": 5,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "DELETE /api/primary-wallets/:chain",
    "params": "DELETE /api/primary-wallets/:chain params",
    "response": {
@@ -595,6 +607,19 @@
    "route": "GET /api/integrations/telegram",
    "response": {
     "200": "DELETE /api/integrations/telegram 200"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
+  },
+  {
+   "route": "GET /api/integrations/telegram/profile",
+   "response": {
+    "200": "GET /api/integrations/telegram/profile 200"
    },
    "keys": [
     "read",
@@ -2385,6 +2410,19 @@
    "read": false
   },
   {
+   "route": "PUT /api/integrations/telegram/profile",
+   "body": "PUT /api/integrations/telegram/profile body",
+   "response": {
+    "200": "GET /api/integrations/telegram/profile 200"
+   },
+   "rateLimit": {
+    "max": 5,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
    "route": "PUT /api/primary-wallets/:chain",
    "params": "DELETE /api/primary-wallets/:chain params",
    "body": "PUT /api/primary-wallets/:chain body",
@@ -2601,6 +2639,13 @@
       }
      ]
     },
+    "avatarBackground": {
+     "enum": [
+      "dark",
+      "light"
+     ],
+     "type": "string"
+    },
     "bindExpiresAt": {
      "type": [
       "string",
@@ -2697,7 +2742,8 @@
     "bindExpiresAt",
     "lastError",
     "notifications",
-    "avatar"
+    "avatar",
+    "avatarBackground"
    ],
    "type": "object"
   },
@@ -14026,6 +14072,31 @@
    "required": [
     "chain",
     "address"
+   ],
+   "type": "object"
+  },
+  "GET /api/integrations/telegram/profile 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "about": {
+     "maxLength": 120,
+     "type": "string"
+    },
+    "description": {
+     "maxLength": 512,
+     "type": "string"
+    },
+    "name": {
+     "maxLength": 64,
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "about",
+    "description"
    ],
    "type": "object"
   },
@@ -34050,6 +34121,13 @@
       }
      ]
     },
+    "avatarBackground": {
+     "enum": [
+      "dark",
+      "light"
+     ],
+     "type": "string"
+    },
     "bind": {
      "anyOf": [
       {
@@ -34177,6 +34255,7 @@
     "lastError",
     "notifications",
     "avatar",
+    "avatarBackground",
     "bind"
    ],
    "type": "object"
@@ -42329,10 +42408,42 @@
       "sleep"
      ],
      "type": "string"
+    },
+    "background": {
+     "enum": [
+      "dark",
+      "light"
+     ],
+     "type": "string"
     }
    },
    "required": [
-    "avatar"
+    "avatar",
+    "background"
+   ],
+   "type": "object"
+  },
+  "PUT /api/integrations/telegram/profile body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "properties": {
+    "about": {
+     "maxLength": 120,
+     "type": "string"
+    },
+    "description": {
+     "maxLength": 512,
+     "type": "string"
+    },
+    "name": {
+     "maxLength": 64,
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "about",
+    "description"
    ],
    "type": "object"
   },

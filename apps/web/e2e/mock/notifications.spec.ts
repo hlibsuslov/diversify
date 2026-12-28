@@ -201,6 +201,18 @@ test("notifications: the bot picture is chosen in a dialog", async ({ page }) =>
   await page.getByRole("button", { name: "Change the bot picture" }).click();
   const dialog = page.getByRole("dialog", { name: "Bot picture" });
   await dialog.getByRole("button", { name: "Asleep" }).click();
+  await dialog.getByRole("button", { name: "Show on a white ground" }).click();
+  await dialog.getByRole("button", { name: "Set picture" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.locator("#telegram")).toContainText("Asleep");
+  await expect(page.locator('#telegram img[src="/telegram-avatars/sleep-light.webp"]')).toBeVisible();
+});
+
+test("notifications: the bot's name and texts are edited in a dialog", async ({ page }) => {
+  await page.goto("/settings/notifications?mock=tg-active");
+  await page.getByRole("button", { name: "Edit the bot's profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit the bot's profile" });
+  await dialog.getByLabel("Name").fill("My basket");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#telegram")).toContainText("My basket");
 });

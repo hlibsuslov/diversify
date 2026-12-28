@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { BellIcon, ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
+import { BellIcon, TriangleAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { TelegramStatus } from "@diversify/shared";
 import { Badge } from "@/components/ui/badge";
@@ -15,8 +15,8 @@ import { serverText } from "@/lib/i18n/server-text";
 import { cn } from "@/lib/utils";
 import { handle, recipientOf, TELEGRAM_STATUS } from "./notifications-model";
 import { SettingsSection, SURFACE } from "./settings-section";
-import { AvatarRow } from "./telegram-avatar";
 import { AccountForm, BindStep, Bound } from "./telegram-bind";
+import { BotProfile } from "./telegram-profile";
 import { TelegramReports } from "./telegram-reports";
 import { SetupForm } from "./telegram-setup";
 
@@ -98,49 +98,33 @@ function Channel({ status }: { status: TelegramStatus }) {
       )}
       {editing === null && waiting && <BindStep status={status} />}
       {editing === null && arrived && <Bound />}
-      <dl className={cn(SURFACE, "settings-rows")}>
-        <ChannelRow
-          label={t("settings.telegram.botRow")}
-          action={
-            <ChangeButton label={t("settings.telegram.changeBot")} focused={left === "bot"} onClick={() => setEditing("bot")}>
-              {t("settings.telegram.change")}
-            </ChangeButton>
-          }
-        >
-          {status.botUsername ? (
-            <a
-              href={`https://t.me/${status.botUsername.replace(/^@/, "")}`}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={t("settings.telegram.openChat")}
-              className="inline-flex items-center gap-1.5 rounded-sm text-link underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              {bot}
-              <ExternalLinkIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            </a>
-          ) : (
-            bot
-          )}
-        </ChannelRow>
-        {editing !== "account" && (
+      <div className={cn(SURFACE, "settings-rows")}>
+        <BotProfile status={status} />
+        <dl className="settings-rows">
           <ChannelRow
-            label={t("settings.telegram.accountRow")}
+            label={t("settings.telegram.tokenRow")}
             action={
-              <ChangeButton label={t("settings.telegram.changeAccount")} focused={left === "account"} onClick={() => setEditing("account")}>
+              <ChangeButton label={t("settings.telegram.changeBot")} focused={left === "bot"} onClick={() => setEditing("bot")}>
                 {t("settings.telegram.change")}
               </ChangeButton>
             }
           >
-            <Account status={status} />
+            <span className="font-normal text-muted-foreground">{t("settings.telegram.tokenKept")}</span>
           </ChannelRow>
-        )}
-        <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-3 py-2 pr-2 pl-4 sm:grid-cols-[5.5rem_minmax(0,1fr)] sm:pr-3 sm:pl-5">
-          <dt className="text-xs text-muted-foreground sm:text-sm">{t("settings.telegram.avatarRow")}</dt>
-          <dd className="flex items-center gap-2 text-sm font-medium">
-            <AvatarRow status={status} />
-          </dd>
-        </div>
-      </dl>
+          {editing !== "account" && (
+            <ChannelRow
+              label={t("settings.telegram.accountRow")}
+              action={
+                <ChangeButton label={t("settings.telegram.changeAccount")} focused={left === "account"} onClick={() => setEditing("account")}>
+                  {t("settings.telegram.change")}
+                </ChangeButton>
+              }
+            >
+              <Account status={status} />
+            </ChannelRow>
+          )}
+        </dl>
+      </div>
       {editing === "account" && <AccountForm status={status} onDone={close} />}
       <div className="settings-flat flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-5">
         {bound && <TestMessageButton bot={bot} />}
@@ -201,7 +185,7 @@ function TestMessageButton({ bot }: { bot: string }) {
   }
 
   return (
-    <Button variant="outline" size="lg" loading={test.isPending} onClick={send}>
+    <Button variant="outline" size="sm" loading={test.isPending} onClick={send}>
       <BellIcon data-icon="inline-start" aria-hidden="true" />
       {t("settings.telegram.sendTest")}
     </Button>
@@ -219,8 +203,8 @@ function RemoveButton({ status, bot }: { status: TelegramStatus; bot: string }) 
     <>
       <Button
         variant="ghost"
-        size="lg"
-        className="-mr-2 ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10"
+        size="sm"
+        className="-mr-2 ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive"
         onClick={() => setOpen(true)}
       >
         {label}

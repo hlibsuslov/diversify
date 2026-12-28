@@ -1,6 +1,8 @@
 # HANDOFF
 
-## 2026-12-28 13:30, Claude: bot picture and avatars (PR #151, not merged)
+## 2026-12-28 13:40, Claude: bot picture, avatars and profile (PR #151, not merged)
+
+- Later the same day: avatars also on white (`<id>-light.jpg`), a new picker dialog, `GET/PUT /api/integrations/telegram/profile` (name, about, description), `DELETE .../avatar`, the Telegram card rebuilt around the bot's profile.
 
 - Done: the portfolio picture uses the black palette and has no PAPER/LIVE badge; six avatars (`scripts/mascot/telegram/avatars.py`, owner approved all), chosen in a dialog on Settings › Notifications and sent with `setMyProfilePhoto`; a new bot gets `calm`.
 - Next: merge when the owner says so (restarts the server and locks the vault). The bot already connected keeps its old photo until one is picked.
