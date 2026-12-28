@@ -242,14 +242,14 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
   const bad = row.status === "invalid" || row.status === "above" || row.status === "notFree" || row.status === "fee";
   const usd = row.planned && row.planned.amount > 0n && row.planned.usd !== null ? formatUsd(row.planned.usd) : null;
   return (
-    <div className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
+    <div className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 flex flex-col gap-3 rounded-2xl border bg-muted/30 p-4 transition-colors not-dark:focus-within:border-foreground/40 has-[[aria-invalid=true]]:border-danger/50">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <label htmlFor={`${id}-amount`}>{t("wallets.transfer.youSend")}</label>
         <span className="tabular-nums">
           <Available row={row} /> {b.symbol}
         </span>
       </div>
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-3 dark:-mx-2 dark:rounded-lg dark:bg-field dark:px-2 dark:py-1.5">
         <input
           id={`${id}-amount`}
           inputMode="decimal"
@@ -260,7 +260,7 @@ function AmountPanel({ chain, row, onText, onPreset }: { chain: ChainKey; row: A
           aria-label={t("wallets.transfer.amountOf", { symbol: b.symbol })}
           aria-invalid={bad}
           aria-describedby={`${id}-status`}
-          className="min-w-0 flex-1 bg-transparent text-4xl leading-tight font-semibold tracking-tight tabular-nums outline-none placeholder:text-muted-foreground/40"
+          className="min-w-0 flex-1 bg-transparent text-4xl leading-tight font-semibold tracking-tight tabular-nums outline-none placeholder:text-muted-foreground/40 dark:placeholder:text-muted-foreground"
         />
         <span className="inline-flex shrink-0 items-center gap-2 rounded-full border bg-background py-1 pr-3 pl-1 text-sm font-medium">
           <TokenIcon chain={chain} asset={b.asset} symbol={b.symbol} size="sm" />

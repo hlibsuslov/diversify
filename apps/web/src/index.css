@@ -31,6 +31,8 @@
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
+  /* A consistent field fill across dark cards and popovers, independent of the surface behind it. */
+  --color-field: color-mix(in srgb, var(--input) 60%, var(--card));
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);

@@ -52,4 +52,6 @@ A basket with stocks and crypto uses the stocks' numbers. Balanced is what a new
 
 - A buy can stay open for up to `retryMinutes` before its money returns.
 - A waiting or failed buy carries `limitHit`, `retry` and `swapFailure` (`limits.ts`): which limit, by how much, which program.
+- The owner may end the wait of a failed buy ("Try now", the same run as "Buy now"): the token is looked at again at once, with the
+  same limits and checks; the failure count stays. An API key's run does not end it (2026-12-28).
 - Waiting never buys at a price outside the limits: a stock 4% over its share is refused in every mode.

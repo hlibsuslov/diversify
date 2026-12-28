@@ -10,7 +10,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { handle } from "./notifications-model";
 import { AvatarButton } from "./telegram-avatar";
-import { BARE, BareField } from "./telegram-field";
+import { BARE, BareField } from "./bare-field";
 
 /** The bot as the people who open it see it: picture, name and what it says about itself, each changeable here. */
 export function BotProfile({ status }: { status: TelegramStatus }) {

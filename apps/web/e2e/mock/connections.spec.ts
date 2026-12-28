@@ -62,8 +62,8 @@ test("connections: what each service is for, where its value comes from, never t
     await expect(details.getByLabel(t("settings.connections.keyDialog.field"))).toHaveCount(0);
     await expect(details.getByRole("button", { name: t("settings.connections.keyDialog.save") })).toHaveCount(0);
     // The value in use can still be checked.
-    await details.getByRole("button", { name: t("settings.connections.keyDialog.testSaved") }).click();
-    await expect(results(details)).toContainText(tPattern("settings.connections.testOk"));
+    await details.getByRole("button", { name: t("settings.connections.test"), exact: true }).click();
+    await expect(results(details)).toContainText(tPattern("settings.connections.latency"));
   });
 });
 
@@ -71,14 +71,13 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
   await page.goto("/settings/connections");
   const jupiter = row(page, JUPITER);
   await jupiter.getByRole("button", { name: `${t("settings.connections.setUp")}: ${JUPITER}` }).click();
-  const editor = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: JUPITER }));
+  const editor = dialog(page, JUPITER);
   const field = editor.getByLabel(t("settings.connections.keyDialog.field"));
 
   await test.step("write-only: an empty password field, Save waits for a key", async () => {
     await expect(field).toHaveAttribute("type", "password");
     await expect(field).toHaveValue("");
     await expect(editor.getByRole("button", { name: t("settings.connections.keyDialog.save") })).toBeDisabled();
-    await expect(editor).toContainText(t("settings.connections.keyDialog.appliesNow"));
   });
 
   await test.step("the eye shows what was typed, and hides it again", async () => {
@@ -90,13 +89,13 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
   });
 
   await test.step("a refused key is named as refused, without echoing it; typing again drops the old result", async () => {
-    await editor.getByRole("button", { name: t("settings.connections.keyDialog.testTyped") }).click();
+    await editor.getByRole("button", { name: t("settings.connections.test"), exact: true }).click();
     await expect(results(editor)).toContainText(t("settings.connections.outcome.auth"));
     await expect(editor.getByText("jup-bad-key-0001", { exact: false })).toHaveCount(0);
     await field.fill("jup-live-key-1234");
     await expect(results(editor)).toBeEmpty();
-    await editor.getByRole("button", { name: t("settings.connections.keyDialog.testTyped") }).click();
-    await expect(results(editor)).toContainText(tPattern("settings.connections.testOk"));
+    await editor.getByRole("button", { name: t("settings.connections.test"), exact: true }).click();
+    await expect(results(editor)).toContainText(tPattern("settings.connections.latency"));
     // Testing saves nothing.
     await expect(restartBanner(page)).toBeHidden();
   });
@@ -142,13 +141,91 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
   });
 });
 
+test("connections: the key guide, paste fallback and compact test fit a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/settings/connections");
+  await row(page, JUPITER).getByRole("button").click();
+  const editor = dialog(page, JUPITER);
+  const field = editor.getByLabel(t("settings.connections.keyDialog.field"));
+  const guide = editor.getByRole("button", { name: t("help.howToGetIt") });
+  const check = editor.getByRole("button", { name: t("settings.connections.test"), exact: true });
+  await expect(check).toBeDisabled();
+  await expect(guide).toHaveAttribute("aria-expanded", "false");
+  await guide.click();
+  await expect(editor.getByText(t("settings.connections.keyDialog.guide"))).toBeVisible();
+  await expect(editor.getByRole("link", { name: t("settings.connections.keyDialog.getKey") })).toHaveAttribute("href", "https://portal.jup.ag");
+  await guide.click();
+
+  // Keep both the system clipboard and its permissions untouched.
+  await page.evaluate(() => {
+    let denied = true;
+    navigator.clipboard.readText = async () => {
+      if (denied) {
+        denied = false;
+        throw new DOMException("Denied", "NotAllowedError");
+      }
+      return "  sample-key-1234  ";
+    };
+  });
+  const paste = editor.getByRole("button", { name: t("common.code.paste") });
+  await paste.click();
+  await expect(field).toBeFocused();
+  await expect(editor.getByRole("alert")).toHaveText(t("settings.connections.keyDialog.pasteFailed"));
+  await paste.click();
+  await expect(field).toHaveValue("sample-key-1234");
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(editor.getByRole("alert")).toHaveCount(0);
+  await check.click();
+  await expect(results(editor)).toContainText(tPattern("settings.connections.latency"));
+  expect(await editor.evaluate((node) => Array.from(node.querySelectorAll("div")).every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  await editor.getByRole("button", { name: t("common.code.clear") }).click();
+  await expect(field).toBeFocused();
+  await expect(results(editor)).toBeEmpty();
+});
+
+test("connections: a late success cannot validate a different key", async ({ page }) => {
+  await page.goto("/settings/connections");
+  await row(page, JUPITER).getByRole("button").click();
+  const editor = dialog(page, JUPITER);
+  const field = editor.getByLabel(t("settings.connections.keyDialog.field"));
+  const check = editor.getByRole("button", { name: t("settings.connections.test"), exact: true });
+  await field.fill("sample-key-1234");
+  await page.evaluate(() => {
+    const inner = window.fetch.bind(window);
+    let first = true;
+    window.fetch = async (input, init) => {
+      const response = inner(input, init);
+      if (first && String(input instanceof Request ? input.url : input).includes("/providers/test")) {
+        first = false;
+        await new Promise<void>((resolve) => window.addEventListener("release-probe", () => resolve(), { once: true }));
+        await response;
+        window.dispatchEvent(new Event("probe-released"));
+      }
+      return response;
+    };
+  });
+  await check.click();
+  await expect(check).toHaveAttribute("aria-busy", "true");
+  await field.fill("sample-bad-key");
+  await expect(check).toBeEnabled();
+  await check.click();
+  await expect(results(editor)).toContainText(t("settings.connections.outcome.auth"));
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener("probe-released", () => requestAnimationFrame(() => requestAnimationFrame(() => resolve())), { once: true });
+        window.dispatchEvent(new Event("release-probe"));
+      }),
+  );
+  await expect(results(editor)).toContainText(t("settings.connections.outcome.auth"));
+});
+
 test("connections: a key the engine reads at start asks for a restart; the Uniswap key does not turn its venue on", async ({ page }) => {
   await page.goto("/settings/connections");
   await row(page, UNISWAP)
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${UNISWAP}` })
     .click();
-  const uniswap = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: UNISWAP }));
-  await expect(uniswap).toContainText(t("settings.connections.keyDialog.appliesNow"));
+  const uniswap = dialog(page, UNISWAP);
   await uniswap.getByLabel(t("settings.connections.keyDialog.field")).fill("uni-live-key-5678");
   await uniswap.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, UNISWAP)).toContainText("••••5678");
@@ -158,8 +235,7 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
   await row(page, RELAY)
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${RELAY}` })
     .click();
-  const relay = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: RELAY }));
-  await expect(relay).toContainText(t("settings.connections.keyDialog.appliesNow"));
+  const relay = dialog(page, RELAY);
   await relay.getByLabel(t("settings.connections.keyDialog.field")).fill("relay-live-key-9012");
   await relay.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, RELAY)).toContainText("••••9012");
@@ -169,7 +245,7 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
   await row(page, PYTH)
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${PYTH}` })
     .click();
-  const pyth = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: PYTH }));
+  const pyth = dialog(page, PYTH);
   await expect(pyth).toContainText(t("settings.connections.keyDialog.appliesRestart"));
   await pyth.getByLabel(t("settings.connections.keyDialog.field")).fill("pyth-key-0042");
   await pyth.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
@@ -190,7 +266,7 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
   await test.step("with none of its own, the chain runs on the public endpoints, which can be checked", async () => {
     await expect(editor).toContainText(t("settings.connections.rpcDialog.fallbackDefault", { chain: CHAINS.ethereum.name }));
     await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testCurrent") }).click();
-    await expect(editor).toContainText(tPattern("settings.connections.testOk"));
+    await expect(editor).toContainText(tPattern("settings.connections.latency"));
   });
 
   await test.step("a line that is not an https URL, or a repeat, is refused before anything is added", async () => {
@@ -216,7 +292,7 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
 
   await test.step("each entry is tested on its own; a wrong network says so; testing keeps the order", async () => {
     await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") }).click();
-    await expect(list.getByRole("listitem").nth(0)).toContainText(tPattern("settings.connections.outcome.ok"));
+    await expect(list.getByRole("listitem").nth(0)).toContainText(tPattern("settings.connections.latency"));
     await expect(list.getByRole("listitem").nth(2)).toContainText(t("settings.connections.outcome.wrongNetwork", { chain: CHAINS.ethereum.name }));
     await expect(list.getByRole("listitem").nth(2)).toContainText("wrong.example.org");
   });
@@ -262,6 +338,52 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
   });
 });
 
+test("connections: RPC paste, guide and testing a draft without saving", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/settings/connections");
+  const open = row(page, ETHEREUM).getByRole("button", { name: `${t("settings.connections.change")}: ${ETHEREUM}` });
+  await open.click();
+  const editor = dialog(page, ETHEREUM);
+  const guide = editor.getByRole("button", { name: t("help.howToGetIt") });
+  const field = editor.getByLabel(t("settings.connections.rpcDialog.addLabel"));
+  const paste = editor.getByRole("button", { name: t("common.code.paste") });
+  const testAll = editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") });
+
+  await guide.click();
+  await expect(editor.getByText(t("settings.connections.rpcDialog.guide"))).toBeVisible();
+  await expect(editor.getByRole("link", { name: t("help.learnMore") })).toHaveAttribute("href", "/help/rpc");
+  await guide.click();
+
+  await page.evaluate(() => {
+    navigator.clipboard.readText = async () => "";
+  });
+  await paste.click();
+  await expect(field).toBeFocused();
+  await expect(editor.getByRole("alert")).toHaveText(t("settings.connections.rpcDialog.pasteFailed"));
+  await field.fill("not a URL");
+  await testAll.click();
+  await expect(editor.getByRole("alert")).toHaveText(t("settings.connections.invalidUrl"));
+  await field.clear();
+
+  await page.evaluate(() => {
+    navigator.clipboard.readText = async () => "https://rpc.example.org/test-secret\nhttps://wrong.example.org/test-secret";
+  });
+  await paste.click();
+  await expect(field).toBeFocused();
+  await testAll.click();
+  await expect(field).toHaveValue("");
+  await expect(editor).not.toContainText("test-secret");
+  const entries = editor.getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText(tPattern("settings.connections.latency"));
+  await expect(entries.last()).toContainText(t("settings.connections.outcome.wrongNetwork", { chain: CHAINS.ethereum.name }));
+  expect(await editor.evaluate((node) => Array.from(node.querySelectorAll("div")).every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  await editor.getByRole("button", { name: t("common.cancel") }).click();
+  await open.click();
+  await expect(editor).toContainText(t("settings.connections.rpcDialog.fallbackDefault"));
+  await expect(editor).not.toContainText("rpc.example.org");
+});
+
 test("connections: Test runs once per press", async ({ page }) => {
   await page.goto("/settings/connections");
   // The mock API answers inside the page, so count the calls there. It wraps fetch after an async import and never calls
@@ -283,7 +405,7 @@ test("connections: Test runs once per press", async ({ page }) => {
   await editor.getByLabel(t("settings.connections.rpcDialog.addLabel")).fill("https://rpc.example.org/key-1");
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.add"), exact: true }).click();
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") }).dblclick();
-  await expect(editor).toContainText(tPattern("settings.connections.outcome.ok"));
+  await expect(editor).toContainText(tPattern("settings.connections.latency"));
   expect(await page.evaluate(() => (window as unknown as { probes: number }).probes)).toBe(1);
 });
 
@@ -297,7 +419,7 @@ test("connections: fits a 360px phone with a dialog open", async ({ page }) => {
   await editor.getByLabel(t("settings.connections.rpcDialog.addLabel")).fill("https://rpc.example.org/a-long-key-0123456789abcdef0123456789abcdef");
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.add"), exact: true }).click();
   await editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") }).click();
-  await expect(editor).toContainText(tPattern("settings.connections.outcome.ok"));
+  await expect(editor).toContainText(tPattern("settings.connections.latency"));
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
   for (const name of [t("settings.connections.rpcDialog.testAll"), t("settings.connections.save"), t("common.cancel")]) {
@@ -326,4 +448,29 @@ test("connections: the Solana endpoint and the Jupiter key say what they change 
   // The other chains' endpoints carry no such line.
   await expect(row(page, ETHEREUM)).not.toContainText(t("settings.connections.items.rpc.speedSolana"));
   await expect(row(page, JUPITER)).toContainText(t("settings.connections.items.jupiter.speedKeyless", { keyless: "2.1" }));
+});
+
+test("connections: a typed key and an added endpoint can be looked at", async ({ page }) => {
+  await page.goto("/settings/connections");
+
+  await page.getByRole("button", { name: t("settings.connections.rowAction", { action: t("settings.connections.setUp"), name: JUPITER }) }).click();
+  const key = dialog(page, JUPITER);
+  const field = key.getByLabel(t("settings.connections.keyDialog.field"), { exact: true });
+  await field.fill("jup-test-key");
+  await expect(field).toHaveAttribute("type", "password");
+  await key.getByRole("button", { name: t("settings.connections.keyDialog.show") }).click();
+  await expect(field).toHaveAttribute("type", "text");
+  // An emptied field hides again.
+  await key.getByRole("button", { name: t("common.code.clear") }).click();
+  await field.fill("another-key");
+  await expect(field).toHaveAttribute("type", "password");
+  await key.getByRole("button", { name: t("common.cancel") }).click();
+
+  await page.getByRole("button", { name: t("settings.connections.rowAction", { action: t("settings.connections.change"), name: ETHEREUM }) }).click();
+  const rpc = dialog(page, ETHEREUM);
+  await rpc.getByLabel(t("settings.connections.rpcDialog.addLabel")).fill("https://rpc.example.org/v2/secret-path");
+  await rpc.getByRole("button", { name: t("settings.connections.rpcDialog.add"), exact: true }).click();
+  await expect(rpc).not.toContainText("secret-path");
+  await rpc.getByRole("button", { name: t("settings.connections.rpcDialog.showEndpoint", { name: "1. https://rpc.example.org/••••" }) }).click();
+  await expect(rpc).toContainText("secret-path");
 });

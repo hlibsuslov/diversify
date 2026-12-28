@@ -20,7 +20,8 @@ import type { CreditRow, DepositRow, Store, StrategyRow, SwapRoute, WalletRow } 
 import { publicExecution } from "../db/store.ts";
 import type { TokenCatalog } from "../tokens/catalog.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
-import type { AssetHealth } from "./asset-health.ts";
+import { type AssetHealth, RETRY_BY_HAND } from "./asset-health.ts";
+import { strategyTokens } from "./strategy-tokens.ts";
 import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
 import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees, worthFeePct } from "./execution-mode.ts";
@@ -649,8 +650,27 @@ export class BatchScheduler {
       nextRuns: upcomingRuns(s.schedule, now).map((at) => at.toISOString()),
       lastBatchAt: this.store.lastBatchAt(s.id),
       waitingReason: this.waitingReason(s, views),
+      retryAt: this.retryAt(s),
       stockWaits: (views.length ? views : [s]).flatMap((v) => stockWaits(this.store, this.health ?? null, v, this.catalog.references.coverage(), now)),
     };
+  }
+
+  /** When the first token set aside after a failed buy is looked at again, while the pot holds money for it; null: nothing to try by hand. */
+  private retryAt(s: StrategyRow, now = Date.now()): string | null {
+    if (!this.health || this.potCredits(s).length === 0) return null;
+    let first: number | null = null;
+    for (const [chain, tokens] of strategyTokens(this.store, s)) {
+      for (const token of tokens) {
+        const hold = this.health.blockedFor(chain, token, s, now);
+        if (hold && RETRY_BY_HAND.has(hold.reasonCode ?? "")) first = Math.min(first ?? hold.nextCheckAt, hold.nextCheckAt);
+      }
+    }
+    return first === null ? null : new Date(first).toISOString();
+  }
+
+  /** The owner asked to buy now: what failed buys set aside is tried at once. The failure counts stay, so another failure waits longer. */
+  releaseFailed(s: StrategyRow): void {
+    for (const [chain, tokens] of strategyTokens(this.store, s)) this.health?.release(chain, tokens, RETRY_BY_HAND);
   }
 
   // -------------------------------------------------------------------------------------------

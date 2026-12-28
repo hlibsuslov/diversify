@@ -389,7 +389,7 @@ function Picker({
               autoComplete="off"
               spellCheck={false}
               // A quiet focus: the field has the focus from the start, so a glow would only add noise.
-              className="h-10 w-full rounded-lg border border-input bg-muted/40 pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:bg-transparent"
+              className="h-10 w-full rounded-lg border border-input bg-muted/40 pr-8 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:bg-transparent dark:bg-field dark:focus-visible:bg-field"
             />
             {search && (
               <button
