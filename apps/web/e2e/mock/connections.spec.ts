@@ -327,3 +327,28 @@ test("connections: the Solana endpoint and the Jupiter key say what they change 
   await expect(row(page, ETHEREUM)).not.toContainText(t("settings.connections.items.rpc.speedSolana"));
   await expect(row(page, JUPITER)).toContainText(t("settings.connections.items.jupiter.speedKeyless", { keyless: "2.1" }));
 });
+
+test("connections: a typed key and an added endpoint can be looked at", async ({ page }) => {
+  await page.goto("/settings/connections");
+
+  await page.getByRole("button", { name: t("settings.connections.rowAction", { action: t("settings.connections.setUp"), name: JUPITER }) }).click();
+  const key = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: JUPITER }));
+  const field = key.getByLabel(t("settings.connections.keyDialog.field"), { exact: true });
+  await field.fill("jup-test-key");
+  await expect(field).toHaveAttribute("type", "password");
+  await key.getByRole("button", { name: t("settings.connections.keyDialog.show") }).click();
+  await expect(field).toHaveAttribute("type", "text");
+  // An emptied field hides again.
+  await key.getByRole("button", { name: t("common.code.clear") }).click();
+  await field.fill("another-key");
+  await expect(field).toHaveAttribute("type", "password");
+  await key.getByRole("button", { name: t("common.cancel") }).click();
+
+  await page.getByRole("button", { name: t("settings.connections.rowAction", { action: t("settings.connections.change"), name: ETHEREUM }) }).click();
+  const rpc = dialog(page, ETHEREUM);
+  await rpc.getByLabel(t("settings.connections.rpcDialog.addLabel")).fill("https://rpc.example.org/v2/secret-path");
+  await rpc.getByRole("button", { name: t("settings.connections.rpcDialog.add"), exact: true }).click();
+  await expect(rpc).not.toContainText("secret-path");
+  await rpc.getByRole("button", { name: t("settings.connections.rpcDialog.showEndpoint", { name: "1. https://rpc.example.org/••••" }) }).click();
+  await expect(rpc).toContainText("secret-path");
+});

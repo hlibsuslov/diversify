@@ -16,7 +16,7 @@ import { formatDecimal, timeAgo } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { chainOf, maskRpcUrl, saveBody } from "./connections-model";
-import { describeProvider, describeUnlocks, type ProviderText } from "./connections-text";
+import { describeProvider, describeUnlocks, roleIcon, type ProviderText } from "./connections-text";
 import { KeyEditorDialog } from "./key-editor-dialog";
 import { RpcEditorDialog } from "./rpc-editor-dialog";
 import { HelpLink } from "@/features/help/help-link";
@@ -176,12 +176,20 @@ function KeyRow({ item }: { item: ProviderItem }) {
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const text = describeProvider(item, t);
+  const Icon = roleIcon(item);
   const action =
     item.source === "env" ? t("settings.connections.details") : item.source === "none" ? t("settings.connections.setUp") : t("settings.connections.replace");
   return (
     <Row
       item={item}
-      title={text.label}
+      title={
+        <span className="flex items-center gap-2.5">
+          <span className="grid size-[22px] shrink-0 place-items-center rounded-md bg-muted text-muted-foreground" aria-hidden="true">
+            <Icon className="size-3.5" />
+          </span>
+          {text.label}
+        </span>
+      }
       actions={
         <>
           <Button

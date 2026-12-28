@@ -3652,6 +3652,7 @@ export const uk: typeof en = {
         failed: "Помилка: {message}",
       },
       keyDialog: {
+        getKey: "Отримати ключ",
         setUpTitle: "Налаштувати: {name}",
         replaceTitle: "Замінити: {name}",
         now: "Зараз",
@@ -3670,6 +3671,8 @@ export const uk: typeof en = {
         save: "Зберегти ключ",
       },
       rpcDialog: {
+        showEndpoint: "Показати {name}",
+        hideEndpoint: "Сховати {name}",
         listLabel: "Ваші вузли",
         primary: "Основний",
         backup: "Резервний",

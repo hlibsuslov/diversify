@@ -1,58 +1,28 @@
 import { useState } from "react";
-import { ClipboardIcon, XIcon } from "lucide-react";
+import { KeyRoundIcon } from "lucide-react";
 import { useSecretTyped } from "@/components/common/mascot-stage";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { BARE, BareField } from "./telegram-field";
+import { BARE, BareField } from "./bare-field";
+import { SecretInput } from "./secret-input";
 
-/** Plain-http panels have no clipboard to read; there the keyboard or the phone's own menu pastes. */
-const canPaste = () => typeof navigator !== "undefined" && window.isSecureContext && typeof navigator.clipboard?.readText === "function";
-
-const INSIDE =
-  "absolute inset-y-0 right-1 my-auto flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-link outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring/60";
-
-/** The bot's token: nobody types one, so Paste stands in the field and turns into Clear. */
+/** The bot's token. */
 export function TokenField({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
   const t = useT();
   const [focused, setFocused] = useState(false);
   useSecretTyped(focused || value !== "");
-  async function paste() {
-    // Refused by the owner or the browser: the field is there for the keyboard.
-    const text = await navigator.clipboard.readText().catch(() => null);
-    if (text) onChange(text.trim());
-  }
   return (
     <BareField id="tg-token" label={t("settings.telegram.botToken")} note={t("settings.telegram.tokenHelp")} error={error}>
-      <div className="relative">
-        <input
-          id="tg-token"
-          type="password"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          autoComplete="new-password"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
-          aria-invalid={Boolean(error)}
-          placeholder="123456789:AA…"
-          className={cn(BARE, "pr-24 font-mono")}
-        />
-        {value ? (
-          <button type="button" className={INSIDE} onClick={() => onChange("")}>
-            <XIcon className="size-3.5" aria-hidden="true" />
-            {t("common.code.clear")}
-          </button>
-        ) : (
-          canPaste() && (
-            <button type="button" className={INSIDE} onClick={() => void paste()}>
-              <ClipboardIcon className="size-3.5" aria-hidden="true" />
-              {t("common.code.paste")}
-            </button>
-          )
-        )}
-      </div>
+      <SecretInput
+        id="tg-token"
+        icon={KeyRoundIcon}
+        value={value}
+        onChange={onChange}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        aria-invalid={Boolean(error)}
+        placeholder="123456789:AA…"
+      />
     </BareField>
   );
 }

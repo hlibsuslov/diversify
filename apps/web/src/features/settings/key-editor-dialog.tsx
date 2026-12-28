@@ -1,10 +1,8 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, LockIcon, PlugZapIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
@@ -12,6 +10,8 @@ import { useT } from "@/lib/i18n";
 import { CheckLine, type CheckResult, testMood } from "./connection-test";
 import { MAX_KEY, parseDraft, saveBody, type DraftError } from "./connections-model";
 import type { ProviderText } from "./connections-text";
+import { BareField } from "./bare-field";
+import { SecretInput } from "./secret-input";
 import { HelpLink } from "@/features/help/help-link";
 
 /**
@@ -32,12 +32,10 @@ export function KeyEditorDialog({
 }) {
   const t = useT();
   const fieldId = useId();
-  const helpId = useId();
   const formId = useId();
   const env = item.source === "env";
   const saved = item.values[0] ?? null;
   const [draft, setDraft] = useState("");
-  const [reveal, setReveal] = useState(false);
   const [error, setError] = useState<DraftError | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<CheckResult | null>(null);
@@ -49,7 +47,6 @@ export function KeyEditorDialog({
 
   function close() {
     setDraft("");
-    setReveal(false);
     setError(null);
     setFailure(null);
     setResult(null);
@@ -121,11 +118,11 @@ export function KeyEditorDialog({
       description={text.purpose}
       footer={
         <>
-          <Button type="button" variant="outline" onClick={close}>
+          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
             {env ? t("common.close") : t("common.cancel")}
           </Button>
           {!env && (
-            <Button type="submit" form={formId} loading={save.isPending} disabled={!typed}>
+            <Button type="submit" size="sm" form={formId} loading={save.isPending} disabled={!typed}>
               {t("settings.connections.keyDialog.save")}
             </Button>
           )}
@@ -142,48 +139,43 @@ export function KeyEditorDialog({
           {env ? (
             <p className="text-sm text-muted-foreground">{t("settings.connections.envNote", { env: item.effect })}</p>
           ) : (
-            <Field>
-              <FieldLabel htmlFor={fieldId}>{t("settings.connections.keyDialog.field")}</FieldLabel>
-              <InputGroup size="xl">
-                <InputGroupInput
-                  id={fieldId}
-                  name="provider-key"
-                  type={reveal ? "text" : "password"}
-                  value={draft}
-                  maxLength={MAX_KEY + 1}
-                  onChange={(e) => change(e.target.value)}
-                  placeholder={t("settings.connections.keyDialog.placeholder")}
-                  className="h-full px-3.5 font-mono text-sm"
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoComplete="off"
-                  data-1p-ignore
-                  data-lpignore="true"
-                  aria-invalid={error !== null || undefined}
-                  aria-describedby={helpId}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-sm"
-                    aria-label={t(reveal ? "settings.connections.keyDialog.hide" : "settings.connections.keyDialog.show")}
-                    aria-pressed={reveal}
-                    disabled={!typed}
-                    onClick={() => setReveal((v) => !v)}
-                  >
-                    {reveal ? <EyeOffIcon /> : <EyeIcon />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              <FieldDescription id={helpId}>
-                {t("settings.connections.keyDialog.help")}{" "}
-                {t(item.applies === "now" ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}
-              </FieldDescription>
-              {error && <FieldError>{t(`settings.connections.${error}`, { max: MAX_KEY })}</FieldError>}
-            </Field>
+            <BareField
+              id={fieldId}
+              label={t("settings.connections.keyDialog.field")}
+              aside={
+                item.getItAt.startsWith("https://") && (
+                  <a href={item.getItAt} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 text-link hover:underline">
+                    {t("settings.connections.keyDialog.getKey")}
+                    <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                    <span className="sr-only">{t("auth.picker.newTab")}</span>
+                  </a>
+                )
+              }
+              note={
+                <span className="flex items-start gap-1.5">
+                  <LockIcon className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                  {t("settings.connections.keyDialog.help")}{" "}
+                  {t(item.applies === "now" ? "settings.connections.keyDialog.appliesNow" : "settings.connections.keyDialog.appliesRestart")}
+                </span>
+              }
+              error={error ? t(`settings.connections.${error}`, { max: MAX_KEY }) : undefined}
+            >
+              <SecretInput
+                id={fieldId}
+                name="provider-key"
+                icon={KeyRoundIcon}
+                value={draft}
+                maxLength={MAX_KEY + 1}
+                onChange={change}
+                placeholder={t("settings.connections.keyDialog.placeholder")}
+                aria-invalid={error !== null || undefined}
+              />
+            </BareField>
           )}
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Button type="button" variant="outline" loading={testing} disabled={!typed && !saved} onClick={() => void runTest()}>
+            <Button type="button" size="sm" variant="secondary" loading={testing} disabled={!typed && !saved} onClick={() => void runTest()}>
+              <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
               {typed ? t("settings.connections.keyDialog.testTyped") : saved ? t("settings.connections.keyDialog.testSaved") : t("settings.connections.test")}
             </Button>
             <div aria-live="polite" aria-label={t("settings.connections.testResults")} role="status" className="min-w-0">

@@ -1,18 +1,17 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlugZapIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { ErrorState } from "@/components/common/states";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
 import { useSettings, useTestRpc } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { CheckLine, type CheckResult, outcomeOf, testMood } from "./connection-test";
 import {
   addEntries,
@@ -28,6 +27,8 @@ import {
   type RpcEntry,
 } from "./connections-model";
 import type { ProviderText } from "./connections-text";
+import { BARE, BareField } from "./bare-field";
+import { PasteButton } from "./secret-input";
 import { HelpLink } from "@/features/help/help-link";
 
 const NO_URLS: string[] = [];
@@ -73,7 +74,6 @@ export function RpcEditorDialog({
   const t = useT();
   const formId = useId();
   const fieldId = useId();
-  const helpId = useId();
   const chain = chainOf(item.id) as Exclude<ChainKey, "mock">;
   const settings = useSettings();
   const savedUrls = settings.data?.sources.rpc[chain] ?? NO_URLS;
@@ -87,6 +87,8 @@ export function RpcEditorDialog({
   const [results, setResults] = useState<Record<string, CheckResult>>({});
   const [current, setCurrent] = useState<Tested[] | null>(null);
   const [testing, setTesting] = useState(false);
+  // The entries whose full URL is on the screen; all hidden again when the dialog closes.
+  const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const busy = useRef(false);
   const listRef = useRef<HTMLOListElement>(null);
   const emptyRef = useRef<HTMLParagraphElement>(null);
@@ -105,6 +107,7 @@ export function RpcEditorDialog({
     setFailure(null);
     setResults({});
     setCurrent(null);
+    setShown(new Set());
     onOpenChange(false);
   }
 
@@ -123,6 +126,14 @@ export function RpcEditorDialog({
       setDraft("");
     }
     return true;
+  }
+
+  function toggleShown(id: string) {
+    setShown((ids) => {
+      const next = new Set(ids);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
 
   function move(index: number, delta: -1 | 1) {
@@ -216,10 +227,10 @@ export function RpcEditorDialog({
       description={text.purpose}
       footer={
         <>
-          <Button type="button" variant="outline" onClick={close}>
+          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" form={formId} loading={save.isPending} disabled={loading || failed || (!changed && !typed)}>
+          <Button type="submit" size="sm" form={formId} loading={save.isPending} disabled={loading || failed || (!changed && !typed)}>
             {t("settings.connections.save")}
           </Button>
         </>
@@ -236,7 +247,15 @@ export function RpcEditorDialog({
               <h3 id={`${formId}-list`} className="min-w-0 flex-1 basis-48 text-sm font-medium">
                 {t("settings.connections.rpcDialog.listLabel")}
               </h3>
-              <Button type="button" variant="outline" loading={testing} disabled={list.length === 0 && item.source === "none"} onClick={() => void runTest()}>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                loading={testing}
+                disabled={list.length === 0 && item.source === "none"}
+                onClick={() => void runTest()}
+              >
+                <PlugZapIcon data-icon="inline-start" aria-hidden="true" />
                 {list.length === 0 ? t("settings.connections.rpcDialog.testCurrent") : t("settings.connections.rpcDialog.testAll")}
               </Button>
             </div>
@@ -252,6 +271,18 @@ export function RpcEditorDialog({
                           {i + 1} · {t(i === 0 ? "settings.connections.rpcDialog.primary" : "settings.connections.rpcDialog.backup")}
                         </span>
                         <div className="flex shrink-0 items-center gap-0.5">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t(shown.has(entry.id) ? "settings.connections.rpcDialog.hideEndpoint" : "settings.connections.rpcDialog.showEndpoint", {
+                              name,
+                            })}
+                            aria-pressed={shown.has(entry.id)}
+                            onClick={() => toggleShown(entry.id)}
+                          >
+                            {shown.has(entry.id) ? <EyeOffIcon /> : <EyeIcon />}
+                          </Button>
                           <Button
                             type="button"
                             variant="ghost"
@@ -284,7 +315,7 @@ export function RpcEditorDialog({
                           </Button>
                         </div>
                       </div>
-                      <span className="pr-1 font-mono text-sm [overflow-wrap:anywhere]">{masked}</span>
+                      <span className="pr-1 font-mono text-sm [overflow-wrap:anywhere]">{shown.has(entry.id) ? entry.url : masked}</span>
                       <CheckLine result={results[entry.id] ?? null} chainName={text.chain ?? undefined} />
                     </li>
                   );
@@ -312,31 +343,36 @@ export function RpcEditorDialog({
             )}
           </section>
 
-          <Field>
-            <FieldLabel htmlFor={fieldId}>{t("settings.connections.rpcDialog.addLabel")}</FieldLabel>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-              <Textarea
-                id={fieldId}
-                name="rpc-endpoints"
-                value={draft}
-                onChange={(e) => changeDraft(e.target.value)}
-                placeholder={t("settings.connections.rpcDialog.addPlaceholder")}
-                rows={Math.min(Math.max(splitLines(draft).length, 1), MAX_RPC)}
-                className="min-h-control-form flex-1 font-mono text-sm"
-                spellCheck={false}
-                autoCapitalize="off"
-                autoComplete="off"
-                aria-invalid={error !== null || undefined}
-                aria-describedby={helpId}
-              />
-              <Button type="button" variant="outline" size="xl" disabled={!typed} onClick={() => void add()}>
-                <PlusIcon data-icon="inline-start" aria-hidden="true" />
-                {t("settings.connections.rpcDialog.add")}
-              </Button>
-            </div>
-            <FieldDescription id={helpId}>{t("settings.connections.rpcDialog.addHelp", { max: MAX_RPC })}</FieldDescription>
-            {error && <FieldError>{t(`settings.connections.${error}`, { max: MAX_RPC })}</FieldError>}
-          </Field>
+          <div className="flex flex-col gap-2">
+            <BareField
+              id={fieldId}
+              label={t("settings.connections.rpcDialog.addLabel")}
+              note={t("settings.connections.rpcDialog.addHelp", { max: MAX_RPC })}
+              error={error ? t(`settings.connections.${error}`, { max: MAX_RPC }) : undefined}
+            >
+              <div className="relative">
+                <LinkIcon className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground" aria-hidden="true" />
+                <textarea
+                  id={fieldId}
+                  name="rpc-endpoints"
+                  value={draft}
+                  onChange={(e) => changeDraft(e.target.value)}
+                  placeholder={t("settings.connections.rpcDialog.addPlaceholder")}
+                  rows={Math.min(Math.max(splitLines(draft).length, 1), MAX_RPC)}
+                  className={cn(BARE, "field-sizing-content resize-none py-2.5 pr-24 pl-9 font-mono")}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  aria-invalid={error !== null || undefined}
+                />
+                <PasteButton className="absolute top-1.5 right-1" onPaste={(text) => changeDraft(typed ? `${draft.trimEnd()}\n${text}` : text)} />
+              </div>
+            </BareField>
+            <Button type="button" size="sm" variant="secondary" className="self-end" disabled={!typed} onClick={() => void add()}>
+              <PlusIcon data-icon="inline-start" aria-hidden="true" />
+              {t("settings.connections.rpcDialog.add")}
+            </Button>
+          </div>
 
           <HelpLink topic="rpc" />
 

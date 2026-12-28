@@ -3641,6 +3641,7 @@ export const en = {
         failed: "Failed: {message}",
       },
       keyDialog: {
+        getKey: "Get a key",
         setUpTitle: "Set up {name}",
         replaceTitle: "Replace {name}",
         now: "Now",
@@ -3659,6 +3660,8 @@ export const en = {
         save: "Save key",
       },
       rpcDialog: {
+        showEndpoint: "Show {name}",
+        hideEndpoint: "Hide {name}",
         listLabel: "Your endpoints",
         primary: "Primary",
         backup: "Backup",
