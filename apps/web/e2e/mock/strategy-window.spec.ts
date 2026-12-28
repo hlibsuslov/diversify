@@ -428,3 +428,15 @@ test("a protection mode fills the limits in, and a number changed by hand is the
   await expect(dialog.getByText(t("strategies.protection.help.custom"))).toBeVisible();
   await expect(mode.getByRole("radio", { checked: true })).toHaveCount(0);
 });
+
+test("a single strategy previews the estimated split and keeps controls usable on mobile", async ({ page }) => {
+  await page.goto("/strategies?mock=strategies-1");
+  const split = page.getByRole("list", { name: t("strategies.overview.estimate") });
+  await expect(split).toBeVisible();
+  await expect(page.getByRole("heading", { name: t("strategies.cards.lastBuys") })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(split).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.getByRole("button", { name: t("strategies.card.edit"), exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});

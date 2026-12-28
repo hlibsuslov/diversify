@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 20:40 — Single strategy preview (Codex, feat/strategy-align)
+
+- One strategy now shows the pot, deposit address, estimated split with readiness, recent buys and rules. Multi-card layout unchanged. Preview at /strategies?mock=strategies-1 on 5214.
+- Verified 360, 1440 and 1798 px, 24 Playwright tests, code rules, Biome and web typecheck. Include this follow-up when integrating the grid branch.
+
 ## 2026-12-28 15:45 — Strategy grid alignment (Codex, feat/strategy-align)
 
 - Compact cards share row heights within each pair. Mobile wallet labels get a full line. Progress stays aligned when a target exists. Preview on 5214.

@@ -20,14 +20,15 @@ interface Props extends CardActions {
   /** Other strategies that deposit into the same address. */
   sharedWith?: number;
   /** Large for a short list (full story), compact for a long one (a grid of summaries). */
-  variant?: "large" | "compact";
+  variant?: "solo" | "large" | "compact";
 }
 
 /** One strategy at a glance. The whole card opens the strategy; the switch and menu stay their own controls. */
 export function StrategyCard({ variant = "compact", wallet, sharedWith = 0, ...props }: Props) {
-  if (variant === "large")
+  if (variant !== "compact")
     return (
       <StrategyCardLarge
+        solo={variant === "solo"}
         strategy={props.strategy}
         baskets={props.baskets}
         wallet={wallet}
