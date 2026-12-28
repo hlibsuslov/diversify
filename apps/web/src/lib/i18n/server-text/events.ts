@@ -506,6 +506,9 @@ export const EVENTS: ServerTextTable = [
     "A vault for {owner} on {chain} is prepared: {address}",
   ],
 
+  // ---- Slow reads
+  ["GET {route} took {ms:num} ms", "Повільна відповідь: GET {route}, {ms} мс", "Slow answer: GET {route}, {ms} ms"],
+
   // ---- API keys
   [
     "API key ({scope}) {method} {path}: {status}",
