@@ -1,5 +1,9 @@
 # HANDOFF
 
+## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
+
+- Disabled Recharts' 400 ms tooltip movement on portfolio and asset price charts. Verified direction changes at 2043, 1440 and 360 px, 7 mock portfolio tests, Biome and web typecheck. Ready for integration.
+
 ## 2026-12-28 20:58 — Send asset picker (Codex, feat/strategy-align)
 
 - Single-send radio tiles show sendable units and USD, with search above six holdings and a narrow row layout on phones. Updated multiple selection styling. No transaction logic changes.

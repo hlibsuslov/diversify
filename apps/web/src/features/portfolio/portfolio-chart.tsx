@@ -70,6 +70,7 @@ export function PortfolioChart({ points, view, label }: { points: PortfolioPoint
           <XAxis {...X_AXIS} />
           <YAxis {...Y_AXIS} tickFormatter={axisUsd} />
           <ChartTooltip
+            isAnimationActive={false}
             content={({ active, payload }) => {
               const p = payload?.[0]?.payload as (typeof data)[number] | undefined;
               if (!active || !p) return null;
@@ -131,6 +132,7 @@ export function PriceChart({ points, label, note }: { points: PricePoint[]; labe
           <XAxis {...X_AXIS} />
           <YAxis {...Y_AXIS} domain={["auto", "auto"]} tickFormatter={(v: number) => formatPriceUsd(v)} />
           <ChartTooltip
+            isAnimationActive={false}
             content={({ active, payload }) => {
               const p = payload?.[0]?.payload as PricePoint | undefined;
               if (!active || !p) return null;
