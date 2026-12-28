@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 15:45 — Strategy grid alignment (Codex, feat/strategy-align)
+
+- Compact cards share row heights within each pair. Mobile wallet labels get a full line. Progress stays aligned when a target exists. Preview on 5214.
+- Verified 360–1798 px, English and Ukrainian, both themes, 18 strategy Playwright tests including row alignment, code rules, typecheck and Biome. Ready for integration.
+
 ## 2026-12-28 15:45, Claude: Telegram card approved, merging PR #151
 
 - Owner approved the card: "Bot" and "Account" groups, no token change in place (disconnect, then connect), `@ | ID` inside the field, the mascot shuts its eyes over the token. Disconnecting still drops the report choices.

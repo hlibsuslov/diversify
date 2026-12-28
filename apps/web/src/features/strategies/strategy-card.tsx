@@ -55,23 +55,29 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
         ? t("strategies.card.rotationNow", { count: s.allocation.basketIds.length, name: active.name })
         : t("strategies.card.rotation", { count: s.allocation.basketIds.length });
 
+  // Share five tracks with the neighbouring card: header, pot, two rule rows and basket.
   return (
-    <Card className={cn("@container relative h-full min-w-0 cursor-pointer transition-colors hover:ring-foreground/25", !s.enabled && "bg-muted/40")}>
-      <CardContent className="flex h-full flex-col gap-4">
-        <div className="flex items-start gap-3">
-          <ChainIcon chain={s.chain} size={24} className="mt-0.5 shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <Card
+      className={cn(
+        "md:row-span-5 md:grid md:grid-rows-subgrid relative h-full min-w-0 cursor-pointer transition-colors hover:ring-foreground/25",
+        !s.enabled && "bg-muted/40",
+      )}
+    >
+      <CardContent className="flex h-full flex-col gap-4 md:row-span-5 md:grid md:grid-rows-subgrid">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 sm:gap-y-0 sm:gap-x-3">
+          <ChainIcon chain={s.chain} size={24} className="mt-0.5 shrink-0 sm:row-span-2" />
+          <div className="contents">
             <button
               type="button"
               onClick={() => actions.onOpen(s)}
-              // One line from md, so every card's rules start at the same height in a row; the full name is in the tooltip.
+              // Keep the full title available on hover.
               title={s.name}
-              className={cn(OPEN_LINK, "line-clamp-3 text-base @lg:text-lg leading-snug font-semibold after:rounded-xl @sm:line-clamp-1")}
+              className={cn(OPEN_LINK, "min-w-0 line-clamp-3 text-base xl:text-lg leading-snug font-semibold after:rounded-xl sm:line-clamp-2")}
             >
               {s.name}
             </button>
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground @sm:flex-nowrap">
-              <span className="min-w-0 max-w-full truncate">{walletLabel}</span>
+            <span className="col-span-full row-start-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground sm:col-start-2 sm:col-end-4">
+              <span className="min-w-0 truncate">{walletLabel}</span>
               <StatusPill strategy={s} />
             </span>
           </div>
@@ -79,8 +85,8 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
         </div>
 
         <PotGlance strategy={s} />
-        <StrategyRules strategy={s} />
-        <div className="mt-auto flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+        <StrategyRules strategy={s} className="md:row-span-2 md:grid-rows-subgrid sm:grid-cols-2" />
+        <div className="flex min-w-0 flex-wrap content-start items-center justify-between gap-2 border-t border-border/60 pt-3">
           <div className="flex min-w-0 items-center gap-2">
             <TokenStack size="md" chain={s.chain} tokens={tokens} chains={tokens.map((token) => tokenChain(s, active, token))} />
             <span className="truncate text-sm font-medium">{buys}</span>

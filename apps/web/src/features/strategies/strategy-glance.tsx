@@ -34,7 +34,7 @@ function Rule({
   more?: string[];
 }) {
   return (
-    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+    <li className="grid min-w-0 content-start grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
       <Icon aria-hidden="true" className="row-span-2 mt-0.5 size-4 text-muted-foreground" />
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
@@ -125,7 +125,7 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
     <div
       className={cn(
         "flex min-w-0 flex-col gap-2",
-        !large && "rounded-lg bg-muted/55 px-3.5 py-3 @lg:min-h-[4.25rem] @lg:grid @lg:grid-cols-[auto_1fr] @lg:items-center @lg:gap-x-3",
+        !large && "relative rounded-lg bg-muted/55 px-3.5 py-3 md:pb-4 xl:pb-3 xl:min-h-[4.25rem] xl:grid xl:grid-cols-[auto_1fr] xl:items-center xl:gap-x-3",
       )}
     >
       {large && <Heading>{t("strategies.status.pot")}</Heading>}
@@ -136,13 +136,13 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
       </p>
       {progress && target !== null && (
         <Progress
-          className={large ? undefined : "order-last col-span-full bg-foreground/10"}
+          className={large ? undefined : "order-last col-span-full bg-foreground/10 md:absolute md:col-auto md:inset-x-3.5 md:bottom-1.5 md:w-auto md:h-0.5"}
           value={progress.pct}
           aria-label={t("strategies.status.potProgress", { pot: formatUsd(pot), target: formatUsd(target) })}
         />
       )}
       <div
-        className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground", !large && "text-xs @lg:justify-end")}
+        className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground", !large && "text-xs xl:justify-end")}
       >
         {next && (
           <span className="flex min-w-0 items-center gap-1.5">
