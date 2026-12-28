@@ -71,7 +71,7 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
   await page.goto("/settings/connections");
   const jupiter = row(page, JUPITER);
   await jupiter.getByRole("button", { name: `${t("settings.connections.setUp")}: ${JUPITER}` }).click();
-  const editor = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: JUPITER }));
+  const editor = dialog(page, JUPITER);
   const field = editor.getByLabel(t("settings.connections.keyDialog.field"));
 
   await test.step("write-only: an empty password field, Save waits for a key", async () => {
@@ -141,12 +141,91 @@ test("connections: a key is typed into a dialog, tested, saved masked, replaced 
   });
 });
 
+test("connections: the key guide, paste fallback and compact test fit a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/settings/connections");
+  await row(page, JUPITER).getByRole("button").click();
+  const editor = dialog(page, JUPITER);
+  const field = editor.getByLabel(t("settings.connections.keyDialog.field"));
+  const guide = editor.getByRole("button", { name: t("help.howToGetIt") });
+  const check = editor.getByRole("button", { name: t("settings.connections.test"), exact: true });
+  await expect(check).toBeDisabled();
+  await expect(guide).toHaveAttribute("aria-expanded", "false");
+  await guide.click();
+  await expect(editor.getByText(t("settings.connections.keyDialog.guide"))).toBeVisible();
+  await expect(editor.getByRole("link", { name: t("settings.connections.keyDialog.getKey") })).toHaveAttribute("href", "https://portal.jup.ag");
+  await guide.click();
+
+  // Keep both the system clipboard and its permissions untouched.
+  await page.evaluate(() => {
+    let denied = true;
+    navigator.clipboard.readText = async () => {
+      if (denied) {
+        denied = false;
+        throw new DOMException("Denied", "NotAllowedError");
+      }
+      return "  sample-key-1234  ";
+    };
+  });
+  const paste = editor.getByRole("button", { name: t("common.code.paste") });
+  await paste.click();
+  await expect(field).toBeFocused();
+  await expect(editor.getByRole("alert")).toHaveText(t("settings.connections.keyDialog.pasteFailed"));
+  await paste.click();
+  await expect(field).toHaveValue("sample-key-1234");
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(editor.getByRole("alert")).toHaveCount(0);
+  await check.click();
+  await expect(results(editor)).toContainText(tPattern("settings.connections.latency"));
+  expect(await editor.evaluate((node) => Array.from(node.querySelectorAll("div")).every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  await editor.getByRole("button", { name: t("common.code.clear") }).click();
+  await expect(field).toBeFocused();
+  await expect(results(editor)).toBeEmpty();
+});
+
+test("connections: a late success cannot validate a different key", async ({ page }) => {
+  await page.goto("/settings/connections");
+  await row(page, JUPITER).getByRole("button").click();
+  const editor = dialog(page, JUPITER);
+  const field = editor.getByLabel(t("settings.connections.keyDialog.field"));
+  const check = editor.getByRole("button", { name: t("settings.connections.test"), exact: true });
+  await field.fill("sample-key-1234");
+  await page.evaluate(() => {
+    const inner = window.fetch.bind(window);
+    let first = true;
+    window.fetch = async (input, init) => {
+      const response = inner(input, init);
+      if (first && String(input instanceof Request ? input.url : input).includes("/providers/test")) {
+        first = false;
+        await new Promise<void>((resolve) => window.addEventListener("release-probe", () => resolve(), { once: true }));
+        await response;
+        window.dispatchEvent(new Event("probe-released"));
+      }
+      return response;
+    };
+  });
+  await check.click();
+  await expect(check).toHaveAttribute("aria-busy", "true");
+  await field.fill("sample-bad-key");
+  await expect(check).toBeEnabled();
+  await check.click();
+  await expect(results(editor)).toContainText(t("settings.connections.outcome.auth"));
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        window.addEventListener("probe-released", () => requestAnimationFrame(() => requestAnimationFrame(() => resolve())), { once: true });
+        window.dispatchEvent(new Event("release-probe"));
+      }),
+  );
+  await expect(results(editor)).toContainText(t("settings.connections.outcome.auth"));
+});
+
 test("connections: a key the engine reads at start asks for a restart; the Uniswap key does not turn its venue on", async ({ page }) => {
   await page.goto("/settings/connections");
   await row(page, UNISWAP)
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${UNISWAP}` })
     .click();
-  const uniswap = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: UNISWAP }));
+  const uniswap = dialog(page, UNISWAP);
   await uniswap.getByLabel(t("settings.connections.keyDialog.field")).fill("uni-live-key-5678");
   await uniswap.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, UNISWAP)).toContainText("••••5678");
@@ -156,7 +235,7 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
   await row(page, RELAY)
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${RELAY}` })
     .click();
-  const relay = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: RELAY }));
+  const relay = dialog(page, RELAY);
   await relay.getByLabel(t("settings.connections.keyDialog.field")).fill("relay-live-key-9012");
   await relay.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
   await expect(row(page, RELAY)).toContainText("••••9012");
@@ -166,7 +245,7 @@ test("connections: a key the engine reads at start asks for a restart; the Unisw
   await row(page, PYTH)
     .getByRole("button", { name: `${t("settings.connections.setUp")}: ${PYTH}` })
     .click();
-  const pyth = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: PYTH }));
+  const pyth = dialog(page, PYTH);
   await expect(pyth).toContainText(t("settings.connections.keyDialog.appliesRestart"));
   await pyth.getByLabel(t("settings.connections.keyDialog.field")).fill("pyth-key-0042");
   await pyth.getByRole("button", { name: t("settings.connections.keyDialog.save") }).click();
@@ -329,7 +408,7 @@ test("connections: a typed key and an added endpoint can be looked at", async ({
   await page.goto("/settings/connections");
 
   await page.getByRole("button", { name: t("settings.connections.rowAction", { action: t("settings.connections.setUp"), name: JUPITER }) }).click();
-  const key = dialog(page, t("settings.connections.keyDialog.setUpTitle", { name: JUPITER }));
+  const key = dialog(page, JUPITER);
   const field = key.getByLabel(t("settings.connections.keyDialog.field"), { exact: true });
   await field.fill("jup-test-key");
   await expect(field).toHaveAttribute("type", "password");

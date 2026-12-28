@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 2026-12-28 15:29, Codex: compact service key dialogs (codex/key-dialog)
+
+- Based on the preview at 9e9417d6. Moved the provider link and collapsible guide next to the field, removed dividers, softened the dark field and kept Test as an icon and text link with a check and latency. Paste failures return focus to the field. Late test replies are discarded on edit or close.
+- Extracted the existing RPC fallback view to keep both editors within the complexity limit. No provider API or storage changes.
+- Next: review the mock preview at port 5213. No merge or live restart.
+
 ## 2026-12-28 16:10, Claude: key and endpoint fields (feat/key-fields)
 
 - `secret-input.tsx` is the one field for keys and tokens (Telegram, service keys): Paste, eye, Clear. RPC endpoints: an eye per endpoint with a hidden part, Paste in the add field. A saved key still never comes back from the server.

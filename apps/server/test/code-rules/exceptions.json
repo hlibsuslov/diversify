@@ -177,8 +177,6 @@
     "apps/web/src/features/auth/unlock-vault.tsx UnlockVault": 31,
     "apps/web/src/features/home/customize-motion.ts useLayoutEffect": 28,
     "apps/web/src/features/home/watchlist-editor.tsx WatchlistEditor": 26,
-    "apps/web/src/features/settings/key-editor-dialog.tsx KeyEditorDialog": 27,
-    "apps/web/src/features/settings/rpc-editor-dialog.tsx RpcEditorDialog": 27,
     "apps/web/src/features/settings/sources-form.tsx save": 37,
     "apps/web/src/features/strategies/basket-mix.tsx BasketMix": 33,
     "apps/web/src/features/strategies/delete-strategy-dialog.tsx DeleteStrategyDialog": 42,

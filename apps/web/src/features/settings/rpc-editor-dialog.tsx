@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey } from "@diversify/shared";
@@ -208,15 +208,6 @@ export function RpcEditorDialog({
     }
   }
 
-  const fallback =
-    item.source === "env"
-      ? t("settings.connections.rpcDialog.fallbackEnv", { env: item.effect })
-      : item.source === "default"
-        ? t("settings.connections.rpcDialog.fallbackDefault")
-        : item.source === "panel"
-          ? t("settings.connections.rpcDialog.fallbackPanel", { env: item.effect })
-          : t("settings.connections.rpcDialog.fallbackNone");
-
   return (
     <Modal
       open={open}
@@ -328,24 +319,7 @@ export function RpcEditorDialog({
                 })}
               </ol>
             ) : (
-              <div className="flex flex-col gap-2 rounded-xl bg-muted/50 px-3 py-3 text-sm">
-                <p ref={emptyRef} tabIndex={-1} className="text-muted-foreground outline-none">
-                  {fallback}
-                </p>
-                {item.source !== "panel" && item.values.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <span className="text-sm font-medium">{t("settings.connections.rpcDialog.inUse")}</span>
-                    <ul className="flex flex-col gap-1.5">
-                      {(current ?? item.values.map((v) => ({ target: v, result: null }))).map((c, i) => (
-                        <li key={i} className="flex flex-col gap-0.5">
-                          <span className="font-mono [overflow-wrap:anywhere]">{maskRpcUrl(c.target)}</span>
-                          {current && <CheckLine result={c.result} chainName={text.chain ?? undefined} />}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
+              <FallbackEndpoints item={item} current={current} chainName={text.chain} emptyRef={emptyRef} />
             )}
           </section>
 
@@ -393,5 +367,48 @@ export function RpcEditorDialog({
         </form>
       )}
     </Modal>
+  );
+}
+
+function FallbackEndpoints({
+  item,
+  current,
+  chainName,
+  emptyRef,
+}: {
+  item: ProviderItem;
+  current: Tested[] | null;
+  chainName: string | null;
+  emptyRef: RefObject<HTMLParagraphElement | null>;
+}) {
+  const t = useT();
+  const fallback =
+    item.source === "env"
+      ? t("settings.connections.rpcDialog.fallbackEnv", { env: item.effect })
+      : item.source === "default"
+        ? t("settings.connections.rpcDialog.fallbackDefault")
+        : item.source === "panel"
+          ? t("settings.connections.rpcDialog.fallbackPanel", { env: item.effect })
+          : t("settings.connections.rpcDialog.fallbackNone");
+
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-muted/50 px-3 py-3 text-sm">
+      <p ref={emptyRef} tabIndex={-1} className="text-muted-foreground outline-none">
+        {fallback}
+      </p>
+      {item.source !== "panel" && item.values.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-sm font-medium">{t("settings.connections.rpcDialog.inUse")}</span>
+          <ul className="flex flex-col gap-1.5">
+            {(current ?? item.values.map((v) => ({ target: v, result: null }))).map((c, i) => (
+              <li key={i} className="flex flex-col gap-0.5">
+                <span className="font-mono [overflow-wrap:anywhere]">{maskRpcUrl(c.target)}</span>
+                {current && <CheckLine result={c.result} chainName={chainName ?? undefined} />}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }
