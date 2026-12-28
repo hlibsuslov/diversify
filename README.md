@@ -89,6 +89,8 @@ the swap*, a spent daily cap) pauses the strategy. The pot buys again by itself;
 
 ## Screenshots
 
+Demo data in paper mode. Light and dark follow your reader; the panel has four color palettes for each (Settings › Account).
+
 <table>
   <tr>
     <td width="50%">
