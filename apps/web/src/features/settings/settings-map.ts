@@ -133,6 +133,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDef[] = [
     group: "access",
     sections: [
       { id: "identity", label: "settings.account.identityTitle", words: "address wallet адреса" },
+      { id: "palettes", label: "theme.palettes", words: "theme colors colours appearance cobalt graphite jade iris тема кольори палітра вигляд" },
       { id: "sign-in-wallets", label: "account.signInWallets", words: "login вхід гаманці" },
       { id: "terminal", label: "settings.terminal.title", words: "cli command line code термінал" },
       { id: "sessions", label: "settings.account.sessionTitle", words: "sign out browsers вийти сеанси" },

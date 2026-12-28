@@ -61,3 +61,23 @@ test("theme and privacy saved under the old accrue-* keys move over before the f
   expect(log[0]).toEqual({ old: null, body: false });
   for (const change of log.slice(1)) expect(change.old ?? "").toMatch(/\bdark\b/);
 });
+
+test("account palettes follow the system and remember each mode separately", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/settings");
+  await page.getByRole("link", { name: t("theme.palettes"), exact: true }).click();
+  const panel = page.locator("#palettes");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-palette", "cobalt");
+  await panel.getByRole("radio", { name: /jade/i }).check();
+  await expect(root).toHaveAttribute("data-palette", "jade");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(root).toHaveAttribute("data-palette", "cobalt");
+  await panel.getByRole("radio", { name: /iris/i }).check();
+  await page.reload();
+  await expect(panel.getByRole("radio", { name: /iris/i })).toBeChecked();
+  await expect(root).toHaveAttribute("data-palette", "iris");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(panel.getByRole("radio", { name: /jade/i })).toBeChecked();
+  await expect(root).toHaveAttribute("data-palette", "jade");
+});

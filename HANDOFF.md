@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 10:03 — Account color palettes (Codex, feat/ui-polish)
+
+- Four presets per mode, four overlapping swatches each, with a shortcut from Overview. Browser-local preferences apply at startup and follow system changes independently. Cobalt remains the default.
+- Web typecheck, Biome, 11 account/preferences browser tests, settings map and code rules passed. Checked final swatches and persistence at 360 and 1440 px. Ready for integration.
+
 ## 2026-12-28 09:56 — White and cobalt light palette (Codex, feat/ui-polish)
 
 - Updated 57 light colors, improved chart bar and button hover contrast. Dark palette preserved.

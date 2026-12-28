@@ -170,6 +170,8 @@ export const en = {
     failed: "Failed",
   },
   theme: {
+    palettes: "Color palettes",
+    paletteHelp: "Light and dark palettes are saved separately in this browser.",
     toLight: "Switch to light theme",
     toDark: "Switch to dark theme",
     title: "Theme",

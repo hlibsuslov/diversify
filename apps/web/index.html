@@ -25,19 +25,20 @@
         var t = read("theme") || "system";
         var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.dataset.palette = read(dark ? "palette-dark" : "palette-light") || "cobalt";
         document.documentElement.classList.toggle("privacy", read("privacy") === "1");
       } catch (e) {}
     </script>
   </head>
   <body>
     <style>
-      #boot { position: fixed; inset: 0; z-index: 100; background: #f8fafd; transition: opacity 350ms ease; }
+      #boot { position: fixed; inset: 0; z-index: 100; background: var(--background, #f6f6f6); transition: opacity 350ms ease; }
       #boot.hide { opacity: 0; pointer-events: none; }
       /* Where the mascot of the sign-in and unlock screens stands (features/auth/auth-layout.tsx, QuietShell), in px: 1rem is 17px there. */
       #boot img { display: block; width: 136px; height: 136px; margin: 80.75px auto 0; user-select: none; }
       @media (min-width: 40rem) { #boot img { margin-top: calc(72.25px + clamp(17px, 15vh, 153px)); } }
       @media (min-width: 48rem) { #boot img { margin-top: calc(80.75px + clamp(17px, 15vh, 153px)); } }
-      html.dark #boot { background: #070e1b; }
+      html.dark #boot { background: var(--background, #000); }
     </style>
     <!-- The mascot looks around while the app starts; main.tsx fades it out. -->
     <div id="boot" aria-hidden="true">

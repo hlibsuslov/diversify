@@ -1,4 +1,4 @@
-import { MoonIcon, SunIcon, MonitorIcon } from "lucide-react";
+import { PaletteIcon, MoonIcon, SunIcon, MonitorIcon } from "lucide-react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { useTheme, type Theme } from "@/lib/theme";
 import { MASCOT_PACES, type MascotPace, setMascotPace, useMascotPace } from "@/lib/mascot-pace";
@@ -214,6 +214,10 @@ function AppearanceSection() {
           ))}
         </SegmentedControl>
       </div>
+      <Link className="inline-flex items-center gap-1.5 text-sm text-link hover:underline" to="/settings/account#palettes">
+        <PaletteIcon className="size-4" aria-hidden="true" />
+        {t("theme.palettes")}
+      </Link>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { PaletteSection } from "./palette-section";
 import { useState } from "react";
 import type { AuthSession } from "@diversify/shared";
 import { LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
@@ -25,6 +26,7 @@ export default function AccountSection() {
   return (
     <SettingsPage page="account">
       <IdentitySection />
+      <PaletteSection />
       <SettingsSection id="sign-in-wallets" title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
         {canLink ? (
           <SettingsPanel>

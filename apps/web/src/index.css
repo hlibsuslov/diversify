@@ -99,7 +99,8 @@
   --spacing-control-prominent: 48px;
 }
 
-:root {
+:root,
+[data-palette-preview] {
   --background: #f6f6f6;
   --foreground: #101010;
   --card: #ffffff;
@@ -160,7 +161,8 @@
   --sidebar-ring: #2355ff;
 }
 
-.dark {
+.dark,
+.dark [data-palette-preview] {
   --background: #000000;
   --foreground: #f7f7f7;
   --card: #101010;
@@ -218,6 +220,101 @@
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: #303030;
   --sidebar-ring: #6084ff;
+}
+
+[data-palette="graphite"] {
+  --background: #f3f3f3;
+  --card: #ffffff;
+  --primary: #161616;
+  --link: #111111;
+  --ring: #181818;
+  --chart-1: #353535;
+  --chart-3: #777777;
+  --accent: #e6e6e6;
+  --border: #d5d5d5;
+  --input: #bbbbbb;
+}
+
+.dark[data-palette="graphite"],
+.dark [data-palette="graphite"] {
+  --background: #090909;
+  --card: #161616;
+  --primary: #f5f5f5;
+  --link: #ffffff;
+  --ring: #f0f0f0;
+  --chart-1: #dcdcdc;
+  --chart-3: #868686;
+  --accent: #303030;
+  --border: #393939;
+  --input: #494949;
+}
+
+[data-palette="jade"] {
+  --background: #f2f7f4;
+  --card: #ffffff;
+  --primary: #006749;
+  --link: #005a42;
+  --ring: #007957;
+  --chart-1: #007554;
+  --chart-3: #579a87;
+  --accent: #dcefe6;
+  --border: #d2e1da;
+  --input: #b4cec1;
+}
+
+.dark[data-palette="jade"],
+.dark [data-palette="jade"] {
+  --background: #050e0c;
+  --card: #101d19;
+  --primary: #46e6ae;
+  --link: #68efbd;
+  --ring: #3ce0ab;
+  --chart-1: #49dfad;
+  --chart-3: #7fa89c;
+  --accent: #203a30;
+  --border: #2a4037;
+  --input: #38564a;
+}
+
+[data-palette="iris"] {
+  --background: #f7f5fc;
+  --card: #ffffff;
+  --primary: #612bd6;
+  --link: #5323bd;
+  --ring: #6934df;
+  --chart-1: #7039db;
+  --chart-3: #9476d6;
+  --accent: #ece6fc;
+  --border: #ded8ec;
+  --input: #cdc3e4;
+}
+
+.dark[data-palette="iris"],
+.dark [data-palette="iris"] {
+  --background: #0c0912;
+  --card: #191423;
+  --primary: #b69aff;
+  --link: #c2aaff;
+  --ring: #aa89ff;
+  --chart-1: #ac8aff;
+  --chart-3: #9788b6;
+  --accent: #32264a;
+  --border: #392e4a;
+  --input: #504064;
+}
+
+[data-palette]:is([data-palette="graphite"], [data-palette="jade"], [data-palette="iris"]) {
+  --popover: var(--card);
+  --muted: color-mix(in srgb, var(--card) 60%, var(--accent));
+  --secondary: color-mix(in srgb, var(--card) 25%, var(--accent));
+  --sidebar: var(--background);
+  --sidebar-primary: var(--primary);
+  --sidebar-accent: var(--accent);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+.dark:is([data-palette="graphite"], [data-palette="jade"], [data-palette="iris"]) {
+  --popover: color-mix(in srgb, var(--card) 95%, white);
 }
 
 @layer base {

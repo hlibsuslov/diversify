@@ -39,7 +39,7 @@ function Switch({
         data-slot="switch-thumb"
         className={cn(
           "pointer-events-none block shrink-0 rounded-full transition-transform duration-150 ease-out group-data-[size=default]/switch:size-[20px] group-data-[size=sm]/switch:size-[14px]",
-          "bg-white shadow-[0_0_0_1px_color-mix(in_oklch,var(--muted-foreground)_55%,transparent),0_1px_2px_rgb(0_0_0/0.18)] dark:data-unchecked:bg-foreground",
+          "bg-white shadow-[0_0_0_1px_color-mix(in_oklch,var(--muted-foreground)_55%,transparent),0_1px_2px_rgb(0_0_0/0.18)] dark:data-unchecked:bg-foreground dark:data-checked:bg-primary-foreground",
           "data-checked:shadow-[0_0_0_1px_rgb(0_0_0/0.08),0_1px_2px_rgb(0_0_0/0.25)]",
           "data-unchecked:translate-x-0 group-data-[size=default]/switch:data-checked:translate-x-[18px] group-data-[size=sm]/switch:data-checked:translate-x-[12px]",
         )}
