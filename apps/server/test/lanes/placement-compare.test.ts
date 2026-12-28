@@ -219,6 +219,27 @@ describe("comparePlacements", () => {
     expect(at(size(100, "NO_BUY_ROUTE", { alternatives: off("1020") }))).toEqual({ venue: "jupiter-order", gainPct: null });
   });
 
+  it("names a price-only venue after one that can be turned on, and it changes neither the state nor the cost", () => {
+    const quote = (source: string, amountOut: string) => ({ source, router: null, executable: false, amountOut, priceImpactBps: null, error: null });
+    const on = (s: Size) => compare({ solana: { t: measured([s]) } }).on("solana");
+    const cow = { ...quote("cow", "1100"), verified: false };
+    const with_ = (...alternatives: Size["alternatives"]) => size(100, 0.1, { alternatives });
+    expect(on(with_(cow)).betterVenue).toEqual({ venue: "cow", gainPct: 10 });
+    expect(on(with_(cow, quote("kyberswap", "1020"))).betterVenue).toEqual({ venue: "kyberswap", gainPct: 2 });
+    // The other one has to be worth naming itself.
+    expect(on(with_(cow, quote("kyberswap", "1001"))).betterVenue).toEqual({ venue: "cow", gainPct: 10 });
+    const { betterVenue: _shown, ...beside } = on(with_(cow));
+    const { betterVenue: _none, ...alone } = on(with_());
+    expect(beside).toEqual(alone);
+    // A token only it quotes is still a token without a market.
+    expect(on(size(100, "NO_BUY_ROUTE", { alternatives: [cow] }))).toMatchObject({
+      state: "fails",
+      eligible: false,
+      recommended: false,
+      betterVenue: { venue: "cow" },
+    });
+  });
+
   it("shows a premium only where a token is a known number of shares, with the session it was measured in", () => {
     const t = measured([size(100, 0.1, { referenceDeviationPct: 1.35 })]);
     const at = (provider: string, multiplier: number | null) => compare({ ethereum: { t, facts: { stock: { provider, multiplier } } } }).on("ethereum");

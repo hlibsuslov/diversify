@@ -463,7 +463,10 @@ export const PlacementOption = RankedPlacement.extend({
   minBuy: MinBuy.nullable(),
   /** Missing from its issuer's list for two whole reads (StockInfo.unlistedSince). A notice, not a rule. */
   unlisted: z.boolean().default(false),
-  /** A venue that is off here and pays more for this buy (`gainPct`, null when nothing here quotes it at all). */
+  /**
+   * A venue that is off here, or one whose price is only read (isPriceOnly), and that pays more for this buy (`gainPct`, null when nothing
+   * here quotes it at all).
+   */
   betterVenue: z.object({ venue: z.string(), gainPct: z.number().nullable() }).nullable(),
   /** Waits for a measurement, and its place in the queue (1 is next). */
   queued: z.boolean(),

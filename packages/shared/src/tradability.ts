@@ -55,15 +55,19 @@ export function quotedBothWays(s: Pick<z.infer<typeof SizeAssessment>, "status" 
 export const DEFAULT_BUY_USD = 5;
 
 export const VenueQuote = z.object({
-  /** jupiter-metis (executable here), jupiter-order (quotes only), uniswap-v3, … */
+  /** jupiter-metis, jupiter-order, uniswap-v3, kyberswap, cow (a price only: PRICE_ONLY_VENUES), … */
   source: z.string(),
   router: z.string().nullable(),
   /** Whether this engine can execute through it. */
   executable: z.boolean(),
   amountOut: BaseUnits.nullable(),
   priceImpactBps: z.number().nullable(),
+  /** Why there is no amount: no route, the venue failed, or a price too far from our own to count as a route. */
   error: z.string().nullable(),
+  /** Whether the venue proved its own price by simulating the swap: false, it couldn't. Absent: it doesn't say. */
+  verified: z.boolean().optional(),
 });
+export type VenueQuote = z.infer<typeof VenueQuote>;
 
 /**
  * One way a pot in another stablecoin reaches the token at this size: straight to it, or through the chain's hub asset (Solana: USDC,

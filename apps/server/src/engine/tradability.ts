@@ -3,6 +3,7 @@ import {
   CHAINS,
   DEFAULT_BUY_USD,
   DEFAULT_PLACEMENT_RULES,
+  isPriceOnly,
   minBuyOf,
   NO_FILL_STATUSES,
   normalizeAsset,
@@ -20,12 +21,14 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { classifyFailure } from "./failure.ts";
 import { keepAssessment, saveQuick, storedRecord } from "./measurements.ts";
+import { heldToOurPrice, quotesItHow } from "./price-only.ts";
 
 /**
  * Whether a token can be bought, and sold back, for given amounts, from executable quotes: stablecoin → token, then token →
  * stablecoin for exactly what the buy would get. Nothing is traded. TVL or a catalog liquidity figure is never taken for a route,
  * and a quote that fails for an outside reason is UNKNOWN or PROVIDER_UNAVAILABLE, never "no liquidity". Venues the engine only
- * reads (Jupiter's /swap/v2/order) are quoted alongside, so a better route that exists elsewhere is visible, not mistaken for executable.
+ * reads (Jupiter's /swap/v2/order, CoW Protocol) are quoted alongside, so a better route that exists elsewhere is visible, not mistaken
+ * for executable; a quote of theirs that is far from what the token is worth by our own prices is no route (price-only.ts).
  */
 
 export const DEFAULT_SIZES_USD = [1, 10, 100];
@@ -104,6 +107,7 @@ const readOnlyVenue = (q: ReadOnlyQuote): Venue => ({
   amountOut: q.amountOut === null ? null : q.amountOut.toString(),
   priceImpactBps: q.priceImpactBps,
   error: q.error,
+  ...(q.verified === undefined ? {} : { verified: q.verified }),
 });
 
 /** What a failed quote says about the market: no route, the venue is down, the market is closed, or unknown. */
@@ -354,12 +358,38 @@ async function referenceOf({ deps, chain, token, meta }: Quoting, out: bigint, u
   return { deviationPct: shares > 0 ? hundredths((usd / shares / ref.priceUsd - 1) * 100) : null, note: null };
 }
 
+/**
+ * What `out` base units of the token are worth, USD, by prices that no quote here made: the share's, else what the catalog believes the token
+ * is worth and could renew lately. Null: nothing says. Only for judging a quote nothing is bought at.
+ */
+async function worthUsd({ deps, chain, token, meta }: Quoting, out: bigint): Promise<number | null> {
+  if (!meta) return null;
+  const tokens = Number(out) / 10 ** meta.decimals;
+  const ref = meta.assetClass === "stock" ? await deps.catalog.stockReference(chain, token).catch(() => null) : null;
+  if (ref) return tokens * ref.unitsPerToken * ref.priceUsd;
+  // The simulator's tokens have no price outside its own pools.
+  const stored = chain === "mock" ? null : deps.catalog.storedPrice(chain, token);
+  return stored && !stored.old ? tokens * stored.usd : null;
+}
+
 /** What the venues beyond the pinned route offer for a buy. Optional and read-only: one that fails costs its own line, never the assessment. */
-async function otherVenues({ driver, quoteAsset, token }: Quoting, amountIn: bigint): Promise<{ alternatives: Venue[]; unreachable: string[] }> {
+async function otherVenues(q: Quoting, amountIn: bigint): Promise<{ alternatives: Venue[]; unreachable: string[] }> {
+  const { driver, quoteAsset, token } = q;
   if (!driver.readOnlyQuotes) return { alternatives: [], unreachable: [] };
+  const usd = Number(amountIn) / 10 ** q.stableDecimals;
   try {
     const quotes = await driver.readOnlyQuotes({ assetIn: quoteAsset, assetOut: token, amountIn });
-    return { alternatives: quotes.map(readOnlyVenue), unreachable: quotes.filter((q) => q.unavailable).map((q) => q.source) };
+    const held = async (quote: ReadOnlyQuote): Promise<Venue> => {
+      const venue = readOnlyVenue(quote);
+      // A quote that would be bought at has the buy's own checks before it (buy-checks.ts).
+      if (venue.executable || quote.amountOut === null) return venue;
+      return heldToOurPrice(venue, usd, await worthUsd(q, quote.amountOut), q.maxImpactBps);
+    };
+    return {
+      alternatives: await Promise.all(quotes.map(held)),
+      // Nothing can be bought at a price-only venue, so its silence leaves nothing open.
+      unreachable: quotes.filter((quote) => quote.unavailable && !isPriceOnly(quote.source)).map((quote) => quote.source),
+    };
   } catch (err) {
     const error = errorMessage(err).slice(0, 200);
     return { alternatives: [{ source: "read-only", router: null, executable: false, amountOut: null, priceImpactBps: null, error }], unreachable: [] };
@@ -370,13 +400,13 @@ async function otherVenues({ driver, quoteAsset, token }: Quoting, amountIn: big
 function noBuy(base: Omit<Size, "status" | "reason">, err: unknown, others: Awaited<ReturnType<typeof otherVenues>>): Size {
   const f = statusOfFailure(err, "buy");
   const { alternatives, unreachable } = others;
-  const better = alternatives.find((a) => a.amountOut !== null);
+  const quoted = alternatives.filter((a) => a.amountOut !== null);
+  const route = quoted.find((a) => !isPriceOnly(a.source));
+  const better = route ?? quoted[0];
   // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
-  if (f.status === "NO_BUY_ROUTE" && !better && unreachable.length > 0)
+  if (f.status === "NO_BUY_ROUTE" && !route && unreachable.length > 0)
     return { ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` };
-  const reason = better
-    ? `${f.reason}; ${better.source} quotes it (${better.executable ? "executable with the venue on, when the wallet is funded" : "not executable here"})`
-    : f.reason;
+  const reason = better ? `${f.reason}; ${better.source} quotes it (${quotesItHow(better)})` : f.reason;
   return { ...base, alternatives, status: f.status, reason };
 }
 

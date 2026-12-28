@@ -1,0 +1,10 @@
+{
+ "status": 400,
+ "body": {
+  "errorType": "SellAmountDoesNotCoverFee",
+  "description": "The sell amount for the sell order is lower than the fee.",
+  "data": {
+   "fee_amount": "0x91e3"
+  }
+ }
+}

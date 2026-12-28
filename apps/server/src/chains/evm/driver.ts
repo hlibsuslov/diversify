@@ -66,6 +66,8 @@ import type { ScanLog, ScanOptions, ScanSource } from "./scan.ts";
 import { QUOTE_MAX_AGE_MS, SWAP_DEADLINE_SECONDS, approveTx, callTx, checkedQuote, parseTxPayload, permit2ApproveTx, swapTx, transferTx } from "./swap.ts";
 import type { SwapPayload } from "./swap.ts";
 import { EvmCctp } from "./cctp.ts";
+import type { CowApiClient } from "./cow-api.ts";
+import { cowPrice } from "./cow-venue.ts";
 import { KyberApiClient } from "./kyber-api.ts";
 import { KYBER_ROUTER, KyberGuardError, assertKyberPays, assertSafeKyberSwap, kyberPaysWallet } from "./kyber-guard.ts";
 import { KyberQuotePayload, KyberVenue, isKyberPayload } from "./kyber-venue.ts";
@@ -107,6 +109,8 @@ export interface EvmDriverOptions {
     minIntervalMs?: number;
     backoffMs?: number;
   };
+  /** CoW Protocol's prices, read beside the others and never bought at; one client shared by the chains. Absent: CoW is never asked. */
+  cowApi?: CowApiClient;
 }
 
 const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
@@ -241,6 +245,7 @@ export class EvmDriver implements ChainDriver {
   private readonly tokenMetaCache = new Map<string, TokenMeta>();
   private readonly uniswap: UniswapVenue;
   private readonly kyber: KyberVenue;
+  private readonly cow: CowApiClient | null;
 
   constructor(options: EvmDriverOptions) {
     if (!isEvmChainKey(options.chain)) throw new Error(`EvmDriver does not support chain "${options.chain}"`);
@@ -281,6 +286,7 @@ export class EvmDriver implements ChainDriver {
       symbolOf: async (token) => (await this.symbolsOf([toAddress(token)]))(toAddress(token)),
       log: kyberApi?.onVenue ?? (() => undefined),
     });
+    this.cow = options.cowApi ?? null;
     this.scanOptions = { scanNative: options.scanNative ?? true, maxLogBlocks, maxNativeBlocks };
     this.vault = new EvmVault({
       chainName: this.meta.name,
@@ -484,9 +490,9 @@ export class EvmDriver implements ChainDriver {
     }
   }
 
-  /** The venues' own prices (UniswapX routes included) next to the on-chain routes: whether one can be bought through says `executable`. */
+  /** The venues' own prices (UniswapX and CoW Protocol included) next to the on-chain routes: whether one can be bought through says `executable`. */
   async readOnlyQuotes(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]> {
-    return (await Promise.all([this.uniswap.readOnly(req), this.kyber.readOnly(req)])).flat();
+    return (await Promise.all([this.uniswap.readOnly(req), this.kyber.readOnly(req), cowPrice(this.cow, this.cfg.evmChainId, req)])).flat();
   }
 
   private async onChainQuote(req: SwapQuoteRequest, gasPrice: bigint | null = null): Promise<SwapQuote> {

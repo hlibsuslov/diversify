@@ -8,7 +8,8 @@ import type { Store } from "../db/store.ts";
  * - Jupiter without a key answers 0.5 requests a second (30 a minute; `JUPITER_MIN_INTERVAL_MS`, shared/buy-timing.ts): the measurer
  *   takes 30% of it, 9 a minute. With `DIVERSIFY_JUPITER_API_KEY` (free tier: 1 a second) the same 30% is 18 a minute.
  * - Uniswap's Trading API and KyberSwap: at most 20 requests a minute each. One EVM quote asks each of them at most once, so one
- *   pace for both keeps each under it.
+ *   pace for both keeps each under it. CoW Protocol is asked once per size, by the read-only quote alone: a third of the pace at most,
+ *   400 an hour of the 1,000 its answers' headers allow (2026-12-28).
  *
  * The pace is spent after a measurement, by what it cost: the next one on that provider waits until the average stays within it.
  * Persisted (settings KV), so a restart doesn't hand out a fresh day.

@@ -60,6 +60,15 @@ describe("tradability tools", () => {
     expect(text).toContain("jupiter-order (quotes only, not executable here) offers 77647 base units out");
   });
 
+  it("get_tradability says of a price-only venue that nothing can be bought there, and whether it verified its price", async () => {
+    const cow = venue({ source: "cow", router: null, executable: false, amountOut: "80000", priceImpactBps: null, verified: false });
+    const size = { ...assessment.sizes[0]!, alternatives: [...assessment.sizes[0]!.alternatives, cow] };
+    const { api } = fakeApi({ "POST /api/tradability": { body: op("done", [{ ...assessment, sizes: [size] }]) } });
+    const text = textOf(await tool("get_tradability").call({ chain: "solana", tokens: [assessment.token], sizesUsd: [1] }, createToolContext(api)));
+    expect(text).toContain("jupiter-order (quotes only, not executable here) offers 77647 base units out");
+    expect(text).toContain("cow (a price only, not verified by the venue; nothing can be bought there from here) offers 80000 base units out");
+  });
+
   it("get_operation_status says a running operation is still running, with its progress", async () => {
     const { api } = fakeApi({ "GET /api/operations/op1": { body: op("running") } });
     const text = textOf(await tool("get_operation_status").call({ operationId: "op1" }, createToolContext(api)));

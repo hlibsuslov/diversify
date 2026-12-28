@@ -5,6 +5,7 @@ import type { Config } from "../config.ts";
 import { redactSecrets } from "../lib/redact.ts";
 import type { Store } from "../db/store.ts";
 import { EvmDriver } from "./evm/driver.ts";
+import { COW_NETWORK, CowApiClient } from "./evm/cow-api.ts";
 import { KyberApiClient } from "./evm/kyber-api.ts";
 import { KYBER_ROUTER } from "./evm/kyber-guard.ts";
 import { UNIVERSAL_ROUTER } from "./evm/uniswap-guard.ts";
@@ -58,6 +59,15 @@ export class ChainRegistry {
     return id !== undefined && KYBER_ROUTER[id] !== undefined;
   }
 
+  /** One for every chain, as KyberSwap's: the limit is per caller. It keeps nothing but its pace. */
+  private readonly cowApi = new CowApiClient();
+
+  /** CoW Protocol's price is read on this chain (Ethereum, BNB Chain). */
+  cowPriced(chain: ChainKey): boolean {
+    const id = CHAINS[chain].evmChainId;
+    return id !== undefined && COW_NETWORK[id] !== undefined;
+  }
+
   enabled(chain: ChainKey): boolean {
     return this.config.chains.includes(chain);
   }
@@ -85,6 +95,7 @@ export class ChainRegistry {
         vaultFactory: this.config.vaultFactory[chain],
         uniswapApi: { apiKey: this.config.uniswapApiKey, settings: () => this.store.getSettings().venues.uniswapApi, onVenue: this.venueLog },
         kyberApi: { client: this.kyberClient(), settings: () => this.store.getSettings().venues.kyberswap, onVenue: this.venueLog },
+        cowApi: this.cowApi,
       });
     }
     return new SolanaDriver({

@@ -145,7 +145,7 @@ export interface ChainDriver {
   minBuy?(token: Pick<Token, "chain" | "stock">): MinBuy | null;
   /**
    * Quotes from venues beyond the chain's pinned route (Solana: Jupiter's /swap/v2/order, which reaches RFQ market makers and other
-   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API and KyberSwap). For comparing what exists against what the pinned route offers; a
+   * aggregators; Ethereum and BNB Chain: the Uniswap Trading API, KyberSwap and, as a price only, CoW Protocol). For comparing what exists against what the pinned route offers; a
    * quote is only bought through when the venue is turned on and says `executable` (see ReadOnlyQuote), and quote() makes that choice.
    */
   readOnlyQuotes?(req: { assetIn: string; assetOut: string; amountIn: bigint }): Promise<ReadOnlyQuote[]>;
@@ -741,4 +741,6 @@ export interface ReadOnlyQuote {
    * "not measured" where the pinned route has no route, never "no liquidity".
    */
   unavailable?: boolean;
+  /** The venue simulated its own answer (true), or tried and couldn't (false: CoW Protocol, for tokenized stocks). Absent: it doesn't say. */
+  verified?: boolean;
 }

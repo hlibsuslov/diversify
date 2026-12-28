@@ -13,6 +13,7 @@ import {
   type RankedPlacement,
 } from "./placement.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
+import { isPriceOnly } from "./venues.ts";
 
 /**
  * The chain comparison of an asset: the ranking of rankPlacements with, per option, its state, the one fact that decides it and the
@@ -108,16 +109,17 @@ function whyOf(o: RankedPlacement, f: PlacementFacts, ctx: PlacementContext, quo
   }
 }
 
-/** The covering size's best quote from a venue that is off here, when it pays clearly more. */
+/** The covering size's best quote from a venue nothing is bought at here, when it pays clearly more: one the owner can turn on first, a price only after. */
 function betterVenueOf(t: Tradability | null, buyUsd: number): PlacementOption["betterVenue"] {
   const s = [...(t?.sizes ?? [])].sort((a, b) => a.usd - b.usd).find((x) => x.usd >= buyUsd);
   if (!s) return null;
-  const off = s.alternatives.filter((a) => !a.executable && a.amountOut !== null).sort((a, b) => Number(b.amountOut) - Number(a.amountOut))[0];
-  if (!off) return null;
   const here = Number(s.buy?.amountOut ?? 0);
-  if (here <= 0) return { venue: off.source, gainPct: null };
-  const gain = (Number(off.amountOut) / here - 1) * 100;
-  return gain >= BETTER_VENUE_MIN_PCT ? { venue: off.source, gainPct: Math.round(gain * 100) / 100 } : null;
+  const gainOf = (a: { amountOut: string | null }) => (Number(a.amountOut) / here - 1) * 100;
+  const off = s.alternatives
+    .filter((a) => !a.executable && a.amountOut !== null && (here <= 0 || gainOf(a) >= BETTER_VENUE_MIN_PCT))
+    .sort((a, b) => Number(isPriceOnly(a.source)) - Number(isPriceOnly(b.source)) || Number(b.amountOut) - Number(a.amountOut))[0];
+  if (!off) return null;
+  return { venue: off.source, gainPct: here <= 0 ? null : Math.round(gainOf(off) * 100) / 100 };
 }
 
 /**
