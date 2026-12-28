@@ -4,6 +4,7 @@ import {
   DEFAULT_BUY_USD,
   DEFAULT_PLACEMENT_RULES,
   isPriceOnly,
+  knownSharesPerToken,
   minBuyOf,
   NO_FILL_STATUSES,
   normalizeAsset,
@@ -23,6 +24,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { classifyFailure } from "./failure.ts";
 import { keepAssessment, saveQuick, storedRecord } from "./measurements.ts";
 import { heldToOurPrice, quotesItHow } from "./price-only.ts";
+import { LIMIT_MAX_AGE_MS } from "./prices.ts";
 
 /**
  * Whether a token can be bought, and sold back, for given amounts, from executable quotes: stablecoin → token, then token →
@@ -324,6 +326,8 @@ interface Quoting {
   min: MinBuy | null;
   maxImpactBps: number;
   wallet: string;
+  /** See worthOfOne: read once, by the first quote that is held to it. */
+  worthOfOne: () => Promise<number | null>;
 }
 
 async function quotingOf(deps: AssessDeps, i: { chain: ChainKey; token: string; maxImpactBps?: number }): Promise<Quoting> {
@@ -337,6 +341,7 @@ async function quotingOf(deps: AssessDeps, i: { chain: ChainKey; token: string; 
   // read-only key can make the engine store stays bounded by the catalog.
   const meta = deps.store.getToken(i.chain, token);
   if (!meta && !stables.includes(token)) throw new NotInCatalogError(token);
+  let worth: Promise<number | null> | undefined;
   return {
     deps,
     driver,
@@ -348,6 +353,7 @@ async function quotingOf(deps: AssessDeps, i: { chain: ChainKey; token: string; 
     min: orderMinimum(deps.store, meta),
     maxImpactBps: i.maxImpactBps ?? 300,
     wallet: quoteWallet(i.chain),
+    worthOfOne: () => (worth ??= worthOfOne(deps, i.chain, token, meta)),
   };
 }
 
@@ -360,17 +366,21 @@ async function referenceOf({ deps, chain, token, meta }: Quoting, out: bigint, u
 }
 
 /**
- * What `out` base units of the token are worth, USD, by prices that no quote here made: the share's, else what the catalog believes the token
- * is worth and could renew lately. Null: nothing says. Only for judging a quote nothing is bought at.
+ * What one token is worth, USD, by a current price that no quote here made: the share's where its shares per token were read (a guess of one
+ * is far off after a split: Ondo on Ethereum and BNB Chain), else the token's DEX price, as young as a buy's limits ask for. Null: nothing
+ * says. Only for judging a quote nothing is bought at.
  */
-async function worthUsd({ deps, chain, token, meta }: Quoting, out: bigint): Promise<number | null> {
+export async function worthOfOne(deps: Pick<AssessDeps, "catalog">, chain: ChainKey, token: string, meta: Token | null): Promise<number | null> {
   if (!meta) return null;
-  const tokens = Number(out) / 10 ** meta.decimals;
-  const ref = meta.assetClass === "stock" ? await deps.catalog.stockReference(chain, token).catch(() => null) : null;
-  if (ref) return tokens * ref.unitsPerToken * ref.priceUsd;
+  if (meta.assetClass === "stock" && knownSharesPerToken(meta) !== null) {
+    const ref = await deps.catalog.stockReference(chain, token).catch(() => null);
+    if (ref) return ref.unitsPerToken * ref.priceUsd;
+  }
   // The simulator's tokens have no price outside its own pools.
-  const stored = chain === "mock" ? null : deps.catalog.storedPrice(chain, token);
-  return stored && !stored.old ? tokens * stored.usd : null;
+  if (chain === "mock") return null;
+  const usd = await deps.catalog.marketPrice(chain, token).catch(() => null);
+  const readAt = deps.catalog.marketReadAt(chain, token);
+  return usd !== null && usd > 0 && readAt !== null && Date.now() - readAt <= LIMIT_MAX_AGE_MS ? usd : null;
 }
 
 /** What the venues beyond the pinned route offer for a buy. Optional and read-only: one that fails costs its own line, never the assessment. */
@@ -384,7 +394,9 @@ async function otherVenues(q: Quoting, amountIn: bigint): Promise<{ alternatives
       const venue = readOnlyVenue(quote);
       // A quote that would be bought at has the buy's own checks before it (buy-checks.ts).
       if (venue.executable || quote.amountOut === null) return venue;
-      return heldToOurPrice(venue, usd, await worthUsd(q, quote.amountOut), q.maxImpactBps);
+      const one = await q.worthOfOne();
+      const worth = one === null || !q.meta ? null : (Number(quote.amountOut) / 10 ** q.meta.decimals) * one;
+      return heldToOurPrice(venue, usd, worth, q.maxImpactBps);
     };
     return {
       alternatives: await Promise.all(quotes.map(held)),

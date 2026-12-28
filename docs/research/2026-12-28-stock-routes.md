@@ -17,7 +17,7 @@ random 50); where the two disagree, both are given.
 - **Tokens**: xStocks' own list, 1,572 entries; 1,153 are a US share (by ISIN), issued today, not halted, and exist on Solana, Ethereum and BNB Chain. 50 of them, seed 20261228. Ondo: 25 of 297 that
   exist on the three chains and whose ticker xStocks prices.
 - **Cost**: how much less than the share's price a buy gets, fees included: 1 − tokens × shares per token × price ÷ money paid. Price: xStocks' `price-data` at that moment. For Ondo the same price, without the dividends
-  its tokens gathered, so its figures are off by up to about 1.5%, and by far more after a split (one token of the 25).
+  its tokens gathered, so its figures are off by up to about 1.5%, and by far more after a split (four tokens of the 25: NOWon, CVNAon, KLACon, SOXSon).
 - **Venues**: Jupiter Metis `/swap/v1/quote`; Jupiter `/swap/v2/order` for nobody ("order") and for a named wallet, JupiterZ only ("built": counted when a transaction came back); CoW Protocol's quote endpoint with
   `priceQuality: "verified"`; KyberSwap's `/routes`. Money: USDC, on BNB Chain USDT.
 - The named wallet is an exchange's public address; it was never asked to sign.

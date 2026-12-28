@@ -165,6 +165,19 @@ describe("the pace", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("an outage keeps it away too: a measurement of several sizes doesn't wait for each", async () => {
+    vi.useFakeTimers();
+    const c = client();
+    answer = () => Promise.reject(new DOMException("The operation timed out", "TimeoutError"));
+    for (const wait of [0, 2_000, 4_000]) {
+      const failed = why(ask("error-cent", c));
+      await vi.advanceTimersByTimeAsync(wait);
+      expect(await failed).toMatchObject({ message: expect.stringMatching(/timed out/) });
+    }
+    expect(await why(ask("error-cent", c))).toMatchObject({ message: expect.stringMatching(/cooling down for 8 s/), transient: true });
+    expect(calls).toHaveLength(3);
+  });
+
   it("a Retry-After wins, up to a minute", async () => {
     vi.useFakeTimers();
     answer = () => cowResponse({ status: 429, body: {} }, { "retry-after": "3600" });

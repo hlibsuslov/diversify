@@ -57,7 +57,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Fixed
 
 - A venue that is turned off and quotes a token at a fraction of its worth (KyberSwap for stocks without a pool: 83% and more off the share) was shown as "alternative route available". A quote further from our own price of the token
-  than a buy may be is now shown with the reason and counts for nothing.
+  than a buy may be is now shown with the reason and counts for nothing. A token measured before the update keeps the old label until it is measured again.
 - A window opened from a menu lost the first letters you typed when the menu was slow to go.
 - Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
 - A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the

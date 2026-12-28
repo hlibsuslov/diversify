@@ -9,7 +9,7 @@ import { NoRouteError } from "../src/chains/evm/errors.ts";
 import type { ReadOnlyQuote } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import { heldToOurPrice, quotesItHow } from "../src/engine/price-only.ts";
-import { assessTradability, lastTradability, quickCheck } from "../src/engine/tradability.ts";
+import { assessTradability, lastTradability, quickCheck, worthOfOne } from "../src/engine/tradability.ts";
 
 /** A venue that only says a price (CoW Protocol): what its quote may look like in a measurement, and everything it must not change. */
 
@@ -67,6 +67,35 @@ it("a sentence says what another venue's quote is good for", () => {
   expect(quotesItHow(quote())).toBe("a price only, not verified by the venue: nothing can be bought there from here");
   expect(quotesItHow(quote({ verified: true }))).toBe("a price only: nothing can be bought there from here");
   expect(quotesItHow(quote({ source: "kyberswap" }))).toBe("not executable here");
+});
+
+describe("our own price of one token", () => {
+  const share = { priceUsd: 200, unitsPerToken: 1 };
+  /** An Ondo token on BNB Chain: nothing says how many shares it is. `dex`: its DEX price and how old it is. */
+  const worth = (provider: "ondo" | "xstocks", dex: { usd: number; ageMs: number } | null) =>
+    worthOfOne(
+      {
+        catalog: {
+          stockReference: async () => share,
+          marketPrice: async () => dex?.usd ?? null,
+          marketReadAt: () => (dex ? Date.now() - dex.ageMs : null),
+        },
+      } as never,
+      "bsc",
+      "0x1",
+      { chain: "bsc", assetClass: "stock", stock: { provider, multiplier: null } } as never,
+    );
+
+  it("a share's price only where its shares per token are known", async () => {
+    expect(await worth("xstocks", { usd: 40, ageMs: 0 })).toBe(200);
+    // NOWon, 2026-12-28: a fifth of a share since the split, so every fair quote read as 80% too low.
+    expect(await worth("ondo", { usd: 40, ageMs: 0 })).toBe(40);
+    expect(await worth("ondo", null)).toBeNull();
+  });
+
+  it("an old DEX price judges nothing", async () => {
+    expect(await worth("ondo", { usd: 40, ageMs: 16 * 60_000 })).toBeNull();
+  });
 });
 
 describe("in a measurement", () => {

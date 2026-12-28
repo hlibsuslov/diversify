@@ -20,10 +20,11 @@ export const COW_NETWORK: Readonly<Record<number, string>> = Object.fromEntries(
 /** CoW's stand-in for a chain's native coin; it can be bought, not sold. */
 export const COW_NATIVE = "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE";
 
-const REQUEST_TIMEOUT_MS = 10_000;
+/** Shorter than a venue that is bought at gets: a measurement waits for this answer and needs none of it. */
+const REQUEST_TIMEOUT_MS = 5_000;
 /** The answers' headers allow 120 quotes a minute (x-ratelimit-limit-minute, 2026-12-28) and 1,000 an hour, which the measuring budget stays far under. */
 const MIN_INTERVAL_MS = 500;
-/** After a 429 the client stays away this long, doubling with each one in a row up to the maximum; a Retry-After header wins. */
+/** After a 429, a refusal or an outage the client stays away this long, doubling with each one in a row up to the maximum; a Retry-After header wins. */
 const BACKOFF_BASE_MS = 2_000;
 const BACKOFF_MAX_MS = 60_000;
 /** A request that would have to wait longer than this for its turn fails at once: a price that is only shown holds nobody up. */
@@ -165,9 +166,10 @@ export class CowApiClient {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
+      this.cool(null);
       throw new CowApiError(`CoW Protocol quote request failed: ${err instanceof Error ? err.message : String(err)}`, null, null);
     }
-    if (res.status === 429) this.cool(res.headers.get("retry-after"));
+    if (res.status === 429 || res.status === 403 || res.status >= 500) this.cool(res.headers.get("retry-after"));
     else this.throttled = 0;
     // An error page instead of JSON reads as null and is reported with its status.
     return { status: res.status, json: await res.json().catch(() => null) };

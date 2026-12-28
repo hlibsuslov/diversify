@@ -226,7 +226,8 @@ beside KyberSwap's. What keeps it a price (tests: `price-only.test.ts`, `evm/cow
   KyberSwap and the Uniswap API as well while they are off.
 - `verified: false` is shown as such in MCP; the panel says "price only".
 
-What leaves the machine is new: CoW sees the server's address and which token is looked at. No wallet, no key, no basket.
+What leaves the machine is new: CoW sees the server's address and which token is looked at. No wallet and no key; the tokens of a basket are asked about too,
+at about the size of their buys, so which tokens a server holds can be guessed from it.
 
 ## 10. Alternatives
 
