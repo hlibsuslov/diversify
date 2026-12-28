@@ -59,35 +59,34 @@ function CompactCard({ strategy: s, baskets, walletLabel, ...actions }: Omit<Pro
     <Card className={cn("@container relative h-full min-w-0 cursor-pointer transition-colors hover:ring-foreground/25", !s.enabled && "bg-muted/40")}>
       <CardContent className="flex h-full flex-col gap-4">
         <div className="flex items-start gap-3">
-          <ChainIcon chain={s.chain} size={24} className="mt-0.5" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <ChainIcon chain={s.chain} size={24} className="mt-0.5 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <button
               type="button"
               onClick={() => actions.onOpen(s)}
               // One line from md, so every card's rules start at the same height in a row; the full name is in the tooltip.
               title={s.name}
-              className={cn(OPEN_LINK, "line-clamp-2 text-base leading-snug font-semibold after:rounded-xl md:line-clamp-1")}
+              className={cn(OPEN_LINK, "line-clamp-3 text-base @lg:text-lg leading-snug font-semibold after:rounded-xl @sm:line-clamp-1")}
             >
               {s.name}
             </button>
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-              <span className="max-w-full truncate">{walletLabel}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground @sm:flex-nowrap">
+              <span className="min-w-0 max-w-full truncate">{walletLabel}</span>
               <StatusPill strategy={s} />
             </span>
           </div>
           <CardControls strategy={s} {...actions} />
         </div>
 
-        <div className="flex items-center gap-3 rounded-lg bg-muted/50 px-3 py-2.5">
-          <TokenStack chain={s.chain} tokens={tokens} chains={tokens.map((token) => tokenChain(s, active, token))} />
-          <span className="truncate text-sm font-medium">{buys}</span>
-        </div>
-
+        <PotGlance strategy={s} />
         <StrategyRules strategy={s} />
-        <StockPolicyLine strategy={s} baskets={baskets} />
+        <div className="mt-auto flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <TokenStack size="md" chain={s.chain} tokens={tokens} chains={tokens.map((token) => tokenChain(s, active, token))} />
+            <span className="truncate text-sm font-medium">{buys}</span>
+          </div>
 
-        <div className="mt-auto">
-          <PotGlance strategy={s} />
+          <StockPolicyLine strategy={s} baskets={baskets} className="flex-wrap gap-y-1" />
         </div>
       </CardContent>
     </Card>

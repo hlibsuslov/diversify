@@ -36,9 +36,9 @@ import { FundDialog } from "./fund-dialog";
 const LARGE_MAX = 4;
 
 function columns(count: number): string {
-  if (count > LARGE_MAX) return "md:grid-cols-2 2xl:grid-cols-3";
+  if (count > LARGE_MAX) return "md:grid-cols-2";
   if (count === 1) return "";
-  return count === 3 ? "lg:grid-cols-2 xl:grid-cols-3" : "lg:grid-cols-2";
+  return "lg:grid-cols-2";
 }
 
 export default function StrategyListPage() {
@@ -160,7 +160,7 @@ export default function StrategyListPage() {
         </Alert>
       )}
       {loading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" role="status" aria-label={t("home.brief.loading")}>
+        <div className="grid gap-4 md:grid-cols-2" role="status" aria-label={t("home.brief.loading")}>
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-44" />
           ))}
