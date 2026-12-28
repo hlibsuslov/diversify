@@ -113,7 +113,7 @@ describe("in a measurement", () => {
     expect(size).toMatchObject({
       status: "NO_BUY_ROUTE",
       buy: null,
-      reason: "no route for this token; cow quotes it (a price only, not verified by the venue: nothing can be bought there from here)",
+      reason: "no route for this token; CoW Protocol quotes it (a price only, not verified by the venue: nothing can be bought there from here)",
       alternatives: [{ source: "cow", executable: false, verified: false, amountOut: under(0.7).toString() }],
     });
     // Neither "available" nor "an alternative route is available": no setting makes it one.

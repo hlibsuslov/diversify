@@ -23,6 +23,9 @@ export function heldToOurPrice(quote: VenueQuote, usdIn: number, worthUsd: numbe
 
 /** In a sentence about a token the engine's own route has nothing for: what another venue's quote is good for. */
 export function quotesItHow(quote: VenueQuote): string {
-  if (isPriceOnly(quote.source)) return `a price only${quote.verified === false ? ", not verified by the venue" : ""}: nothing can be bought there from here`;
+  if (isPriceOnly(quote.source))
+    return quote.verified === false
+      ? "a price only, not verified by the venue: nothing can be bought there from here"
+      : "a price only: nothing can be bought there from here";
   return quote.executable ? "executable with the venue on, when the wallet is funded" : "not executable here";
 }

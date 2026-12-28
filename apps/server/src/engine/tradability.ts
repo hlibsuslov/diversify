@@ -7,6 +7,7 @@ import {
   minBuyOf,
   NO_FILL_STATUSES,
   normalizeAsset,
+  PRICE_ONLY_VENUES,
   sizeFails,
   type ChainKey,
   type MinBuy,
@@ -406,7 +407,8 @@ function noBuy(base: Omit<Size, "status" | "reason">, err: unknown, others: Awai
   // The pinned route has none, and a venue that might have one could not be reached: nothing is known about this size, which is not "no route".
   if (f.status === "NO_BUY_ROUTE" && !route && unreachable.length > 0)
     return { ...base, alternatives, status: "PROVIDER_UNAVAILABLE", reason: `${f.reason}; ${unreachable.join(", ")} could not be reached` };
-  const reason = better ? `${f.reason}; ${better.source} quotes it (${quotesItHow(better)})` : f.reason;
+  const venue = better && (PRICE_ONLY_VENUES[better.source]?.name ?? better.source);
+  const reason = better ? `${f.reason}; ${venue} quotes it (${quotesItHow(better)})` : f.reason;
   return { ...base, alternatives, status: f.status, reason };
 }
 

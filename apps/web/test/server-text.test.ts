@@ -27,6 +27,7 @@ const SILENT: Record<string, string> = {
   "packages/shared/src/placement.ts": "the panel words a token's checks by their code (features/tokens)",
   "packages/shared/src/basket-check.ts": "faults of an agent's request; the panel has no screen for the check",
   "apps/server/src/api/basket-check.ts": "a basket check's answer, which only an agent reads",
+  "apps/server/src/api/venue-facts.ts": "what GET /api/capabilities says of a venue, which only an agent and the command line read",
   "apps/server/src/api/key-blockers.ts": "part of what a key may do (whoami), which only an agent and the command line read",
   "packages/shared/src/weights.ts": "part of a basket check's answer, which only an agent reads",
   "packages/shared/src/connect-guide.ts": "lines to paste; its faults are unreachable from the panel, which checks the sign-in first",
