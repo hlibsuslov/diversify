@@ -7,6 +7,26 @@ import { t } from "../support/i18n.ts";
 
 const NAME = "Solana majors at $20";
 
+test("strategy pairs align rule rows even when one card has a progress bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1798, height: 974 });
+  await page.goto("/strategies");
+  const rules = page.getByRole("list", { name: t("strategies.cards.rules") });
+  await expect(rules.nth(2)).toBeVisible();
+  for (const width of [1798, 980]) {
+    await page.setViewportSize({ width, height: 974 });
+    const [left, right, below] = await rules.evaluateAll((lists) =>
+      lists.map((list) => ({
+        x: list.getBoundingClientRect().x,
+        rows: Array.from(list.children, (item) => Math.round(item.getBoundingClientRect().y)),
+      })),
+    );
+    expect(left!.rows).toEqual(right!.rows);
+    expect(right!.x).toBeGreaterThan(left!.x);
+    expect(below!.x).toBe(left!.x);
+    expect(below!.rows[0]).toBeGreaterThan(left!.rows[0]!);
+  }
+});
+
 test("a card lists its rules and the pot against its target", async ({ page }) => {
   await page.goto("/strategies");
   const rules = page.getByRole("list", { name: t("strategies.cards.rules") }).first();
