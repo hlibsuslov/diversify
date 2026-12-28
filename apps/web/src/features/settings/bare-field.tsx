@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
-/** A field without a frame, as Telegram draws its own: a quiet ground that deepens while it is written in. */
+/** A borderless Telegram field. Its dark fill stays the same while typing. */
 export const BARE =
-  "block w-full min-w-0 rounded-xl bg-muted/60 px-3 py-2 text-base outline-none transition-colors placeholder:text-muted-foreground focus:bg-muted aria-invalid:bg-destructive/10 md:text-sm";
+  "block w-full min-w-0 rounded-xl bg-muted/60 px-3 py-2 text-base outline-none transition-colors placeholder:text-muted-foreground focus:bg-muted aria-invalid:bg-destructive/10 dark:bg-field dark:focus:bg-field dark:aria-invalid:bg-destructive/15 md:text-sm";
 
 /** The field's name and what goes at its other end above it, one line about it or what is wrong below. */
 export function BareField({

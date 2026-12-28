@@ -1,4 +1,5 @@
 import { CHAINS, type ChainKey, type ProviderKeyRole } from "@diversify/shared";
+import { ArrowLeftRightIcon, ChartLineIcon, KeyRoundIcon, ListOrderedIcon, RouteIcon, type LucideIcon } from "lucide-react";
 import type { ProviderItem } from "@/hooks/use-providers";
 import { chainName } from "@/lib/chains";
 import type { MessageKey, Translate } from "@/lib/i18n";
@@ -47,6 +48,17 @@ const UNLOCK_ROLE = {
   prices: "settings.connections.unlocks.prices",
   ranking: "settings.connections.unlocks.ranking",
 } as const satisfies Record<ProviderKeyRole, MessageKey>;
+
+const ROLE_ICON = { swaps: ArrowLeftRightIcon, transfers: RouteIcon, prices: ChartLineIcon, ranking: ListOrderedIcon } as const satisfies Record<
+  ProviderKeyRole,
+  LucideIcon
+>;
+
+/** The picture of what a key is for; a key, for a role the panel does not know yet. */
+export function roleIcon(item: ProviderItem): LucideIcon {
+  const role = item.unlocks?.role;
+  return role && Object.hasOwn(ROLE_ICON, role) ? ROLE_ICON[role] : KeyRoundIcon;
+}
 
 /** What a service key serves, as the server describes it: its role in words and the chains it matters on; null when there is nothing to say. */
 export function describeUnlocks(item: ProviderItem, t: Translate): { role: string | null; chains: ChainKey[] } | null {

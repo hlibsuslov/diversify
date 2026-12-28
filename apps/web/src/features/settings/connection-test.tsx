@@ -1,5 +1,5 @@
 import type { Mood } from "@diversify/shared/mascot";
-import { CheckCircle2Icon, CircleDashedIcon, XCircleIcon } from "lucide-react";
+import { CheckCircle2Icon, XCircleIcon } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { testOutcome } from "./connections-model";
@@ -30,19 +30,11 @@ export function outcomeOf(results: (CheckResult | undefined)[], typed: boolean):
 
 export function CheckLine({ result, chainName }: { result: CheckResult | null; chainName?: string }) {
   const t = useT();
-  if (!result)
-    return (
-      <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <CircleDashedIcon className="size-3.5 shrink-0" aria-hidden="true" />
-        {t("settings.connections.notTested")}
-      </span>
-    );
+  if (!result) return <span className="sr-only">{t("settings.connections.notTested")}</span>;
   const outcome = testOutcome(result.ok, result.message);
   const text =
     outcome === "ok"
-      ? result.block
-        ? t("settings.connections.outcome.ok", { block: Number(result.block).toLocaleString(), ms: result.latencyMs ?? 0 })
-        : t("settings.connections.testOk", { ms: result.latencyMs ?? 0 })
+      ? t("settings.connections.latency", { ms: result.latencyMs ?? 0 })
       : outcome === "wrongNetwork"
         ? t("settings.connections.outcome.wrongNetwork", { chain: chainName ?? "" })
         : outcome === "failed"
@@ -55,7 +47,13 @@ export function CheckLine({ result, chainName }: { result: CheckResult | null; c
       ) : (
         <XCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
       )}
-      <span className={result.ok ? "text-foreground" : "text-destructive [overflow-wrap:anywhere]"}>{text}</span>
+      <span
+        className={result.ok ? "text-muted-foreground tabular-nums" : "text-destructive [overflow-wrap:anywhere]"}
+        title={result.block ? t("settings.connections.block", { block: Number(result.block).toLocaleString() }) : undefined}
+      >
+        {result.ok && <span className="sr-only">{t("settings.connections.works")} </span>}
+        {text}
+      </span>
     </span>
   );
 }

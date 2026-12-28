@@ -1,5 +1,41 @@
 # HANDOFF
 
+## 2026-12-28 17:30, Claude: Try now for a failed buy, everything for one PR (feat/retry-now)
+
+- One branch for the next PR: feat/key-fields + codex/key-dialog + feat/strategy-align + this. feat/ui-polish was already in main.
+- `state.retryAt` says when a token set aside after a failed buy is looked at again; the owner's run-now ends such holds first (`RETRY_BY_HAND`, `releaseFailed`). Preview: `?mock=retry`.
+- Not merged: waits for the owner's word (the merge restarts the server and locks the vault).
+
+## 2026-12-28 15:45, Codex: dark field contrast and neutral Test buttons (codex/key-dialog)
+
+- Dark editable controls share a fill across cards and dialogs. Removed the bright idle outline in Connections, kept its focus cue local and gave both Test actions a compact gray button with an activity icon. No changes to saving or money movement.
+- Reviewed the key and RPC editors, Telegram, limits, deposits, wallets and asset picker in Chromium. The local mock preview is on port 5213. Ready for owner review.
+
+## 2026-12-28 15:40, Codex: RPC editor (codex/key-dialog)
+
+- Shared the service key dialog layout, field contrast, help and test action with RPC. Each result sits by its masked address. Test all validates and includes the draft URLs without saving. Closing drops late replies.
+- Checked the mock at 360 and 1440 px, 26 Playwright tests, web typecheck, Biome and six code rules. Next, check field contrast across the panel.
+
+## 2026-12-28 15:34, Codex: dark service key field contrast (codex/key-dialog)
+
+- Increased the dark fill and outline contrast for the framed service key field only. Kept the existing focus and error colors.
+- Checked desktop and 360 px in Playwright, including graphite and light themes. Biome and all 11 Connections tests passed. Ready for review on the mock preview at port 5213.
+
+## 2026-12-28 15:29, Codex: compact service key dialogs (codex/key-dialog)
+
+- Based on the preview at 9e9417d6. Moved the provider link and collapsible guide next to the field, removed dividers, softened the dark field and kept Test as an icon and text link with a check and latency. Paste failures return focus to the field. Late test replies are discarded on edit or close.
+- Extracted the existing RPC fallback view to keep both editors within the complexity limit. No provider API or storage changes.
+- Next: review the mock preview at port 5213. No merge or live restart.
+
+## 2026-12-28 16:10, Claude: key and endpoint fields (feat/key-fields)
+
+- `secret-input.tsx` is the one field for keys and tokens (Telegram, service keys): Paste, eye, Clear. RPC endpoints: an eye per endpoint with a hidden part, Paste in the add field. A saved key still never comes back from the server.
+- Owner asked to ship it to main: the merge restarts the server and locks the vault.
+## 2026-12-28 15:45 — Strategy grid alignment (Codex, feat/strategy-align)
+
+- Compact cards share row heights within each pair. Mobile wallet labels get a full line. Progress stays aligned when a target exists. Preview on 5214.
+- Verified 360–1798 px, English and Ukrainian, both themes, 18 strategy Playwright tests including row alignment, code rules, typecheck and Biome. Ready for integration.
+
 ## 2026-12-28 15:45, Claude: Telegram card approved, merging PR #151
 
 - Owner approved the card: "Bot" and "Account" groups, no token change in place (disconnect, then connect), `@ | ID` inside the field, the mascot shuts its eyes over the token. Disconnecting still drops the report choices.

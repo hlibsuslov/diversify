@@ -44,6 +44,20 @@ const POLICY: Record<string, { base: number; cap: number }> = {
 };
 const DEFAULT_POLICY = { base: 15 * MINUTE, cap: 6 * 60 * MINUTE };
 
+/** Holds a buy that did not go through leaves behind. The owner may end them early; the others come from rules, which would say the same. */
+export const RETRY_BY_HAND: ReadonlySet<string> = new Set([
+  "price_impact",
+  "independent_price",
+  "quote_rejected",
+  "no_route",
+  "low_liquidity",
+  "simulation_failed",
+  "swap_slippage",
+  "swap_route",
+  "swap_unknown",
+  "reverted",
+]);
+
 export interface AssetFailure {
   code: string;
   class: FailureClass;
