@@ -271,18 +271,23 @@ export function RpcEditorDialog({
                           {i + 1} · {t(i === 0 ? "settings.connections.rpcDialog.primary" : "settings.connections.rpcDialog.backup")}
                         </span>
                         <div className="flex shrink-0 items-center gap-0.5">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t(shown.has(entry.id) ? "settings.connections.rpcDialog.hideEndpoint" : "settings.connections.rpcDialog.showEndpoint", {
-                              name,
-                            })}
-                            aria-pressed={shown.has(entry.id)}
-                            onClick={() => toggleShown(entry.id)}
-                          >
-                            {shown.has(entry.id) ? <EyeOffIcon /> : <EyeIcon />}
-                          </Button>
+                          {masked !== entry.url && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t(
+                                shown.has(entry.id) ? "settings.connections.rpcDialog.hideEndpoint" : "settings.connections.rpcDialog.showEndpoint",
+                                {
+                                  name,
+                                },
+                              )}
+                              aria-pressed={shown.has(entry.id)}
+                              onClick={() => toggleShown(entry.id)}
+                            >
+                              {shown.has(entry.id) ? <EyeOffIcon /> : <EyeIcon />}
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             variant="ghost"
