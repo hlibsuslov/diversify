@@ -4,6 +4,11 @@
  */
 export const en = {
   common: {
+    layout: {
+      cards: "Cards",
+      dense: "Compact grid",
+      list: "List",
+    },
     code: {
       paste: "Paste",
       clear: "Clear",
@@ -1112,6 +1117,7 @@ export const en = {
       delete: "Delete",
     },
     cards: {
+      layout: "Strategy layout",
       status: { active: "Active", waiting: "Waiting", closing: "Closing" },
       buys: "Buys",
       crypto: "Crypto",
@@ -2635,9 +2641,6 @@ export const en = {
       searchAddress: "Find a strategy, wallet or address",
       noMatch: "No matching addresses",
       layout: "Wallet layout",
-      cards: "Cards",
-      dense: "Compact grid",
-      list: "List",
       overview: "Wallet overview",
       whichAddress: "Which address",
       noStrategy: "No {chain} strategy yet",

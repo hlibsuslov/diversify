@@ -2,6 +2,11 @@ import type { en } from "./en";
 
 export const uk: typeof en = {
   common: {
+    layout: {
+      cards: "Картки",
+      dense: "Щільна сітка",
+      list: "Список",
+    },
     code: {
       paste: "Вставити",
       clear: "Очистити",
@@ -1110,6 +1115,7 @@ export const uk: typeof en = {
       delete: "Видалити",
     },
     cards: {
+      layout: "Вигляд стратегій",
       status: { active: "Працює", waiting: "Очікує", closing: "Закривається" },
       buys: "Купує",
       crypto: "Крипто",
@@ -2643,9 +2649,6 @@ export const uk: typeof en = {
       searchAddress: "Пошук стратегії, гаманця або адреси",
       noMatch: "Адрес не знайдено",
       layout: "Вигляд гаманців",
-      cards: "Картки",
-      dense: "Щільна сітка",
-      list: "Список",
       overview: "Огляд гаманця",
       whichAddress: "Яка адреса",
       noStrategy: "У мережі {chain} ще немає стратегії",

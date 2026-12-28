@@ -182,7 +182,6 @@
     "apps/web/src/features/strategies/strategy-dialog.tsx Editor": 152,
     "apps/web/src/features/strategies/strategy-dialog.tsx submit": 27,
     "apps/web/src/features/strategies/strategy-draft.ts buildInput": 69,
-    "apps/web/src/features/strategies/strategy-list-page.tsx StrategyListPage": 28,
     "apps/web/src/features/strategies/strategy-performance.tsx StrategyPerformance": 41,
     "apps/web/src/features/strategies/wait-text.ts waitText": 38,
     "apps/web/src/features/tokens/tokens-page.tsx TokensPage": 35,

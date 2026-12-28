@@ -28,6 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Skeleton } from "@/components/ui/skeleton";
 import { Address } from "@/components/common/address";
 import { ChainBadge } from "@/components/common/chain-badge";
+import type { CardLayout } from "@/components/common/layout-picker";
 import { Notice } from "@/components/common/notice";
 import { TokenIcon } from "@/components/common/token-icon";
 import { usePrimaryWallets, useSetPrimaryWallet, useUpdateWallet, useWalletBalances, useWalletGas } from "@/hooks/use-wallets";
@@ -209,7 +210,7 @@ export function UsedBefore({ before }: { before: NonNullable<Wallet["use"]>["bef
 }
 
 interface WalletCardProps {
-  layout?: "cards" | "dense" | "list";
+  layout?: CardLayout;
   wallet: Wallet;
   /** The strategies in use at this address: they are listed on the card. */
   strategies?: Strategy[] | undefined;

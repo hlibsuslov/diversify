@@ -388,7 +388,7 @@ test("deposit picker cycles and searches only the current network's strategy wal
 
 test("wallet rows remember their layout and expand on a phone", async ({ page }) => {
   await page.goto("/wallets");
-  await page.getByLabel(t("wallets.receive.list"), { exact: true }).click();
+  await page.getByLabel(t("common.layout.list"), { exact: true }).click();
   await page.reload();
   await page.setViewportSize({ width: 360, height: 800 });
   const main = card(page, "strategies", MAIN.label);

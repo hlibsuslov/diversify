@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-29 00:59 — Strategy layouts (Codex, feat/deposit-networks-ui)
+
+- Wallets and Strategies share a layout picker with independent stored preferences. Cards keep the existing solo and short-list previews. Compact grid fits up to three columns, and List expands each strategy's rules without opening the dialog.
+- Checked both languages at 320–1440 px, light and dark, 42 distinct Playwright cases across runs, 29 related unit tests, lint, code rules and web typecheck. UI only. Preview on port 5214. Ready for review alongside the deposit changes.
+
 ## 2026-12-29 00:51 — Strategy deposit setup (Codex, feat/deposit-networks-ui)
 
 - The Deposits step now offers full-width network choices, automatic or free-wallet assignment and compact stablecoin controls. A fixed-network mode of the shared picker edits the token set with contract addresses, copy and an explicit Apply action. Uses the existing rules of ADR 0031.

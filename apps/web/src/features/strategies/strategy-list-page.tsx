@@ -7,12 +7,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { LayoutPicker, useCardLayout, type CardLayout } from "@/components/common/layout-picker";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
 import { PrimaryAction } from "@/components/common/primary-action";
 import { EmptyPage, ErrorPage } from "@/components/common/states";
 import { useBaskets } from "@/hooks/use-baskets";
 import { useHistoryNames } from "@/hooks/use-lookups";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useSettings } from "@/hooks/use-settings";
 import { useArchivedStrategies, useRunNow, useStrategies, useToggleStrategy } from "@/hooks/use-strategies";
 import { useVault } from "@/hooks/use-vault";
@@ -32,13 +34,50 @@ import { StrategyDialog, type SheetTab, type SheetTarget } from "./strategy-dial
 import { deliverySetting, suggestedSetting } from "./suggested-setting";
 import { FundDialog } from "./fund-dialog";
 
-/** Up to this many strategies the page shows the large cards. */
-const LARGE_MAX = 4;
+/** Cards keep the existing previews for a single strategy and short collections. */
+function strategyView(layout: CardLayout, count: number) {
+  if (layout === "list") return { variant: "list", columns: "gap-2" } as const;
+  if (layout === "dense") return { variant: "dense", columns: "gap-3 md:grid-cols-2 xl:grid-cols-3" } as const;
+  if (count === 1) return { variant: "solo", columns: "" } as const;
+  if (count <= 4) return { variant: "large", columns: "gap-4 lg:grid-cols-2" } as const;
+  return { variant: "compact", columns: "gap-4 md:grid-cols-2" } as const;
+}
 
-function columns(count: number): string {
-  if (count > LARGE_MAX) return "md:grid-cols-2";
-  if (count === 1) return "";
-  return "lg:grid-cols-2";
+function StrategyActions({
+  layout,
+  onLayout,
+  count,
+  loading,
+  onCreate,
+}: {
+  layout: CardLayout;
+  onLayout: (value: CardLayout) => void;
+  count: number;
+  loading: boolean;
+  onCreate: () => void;
+}) {
+  const t = useT();
+  // Keep the section navigation centered even when the two actions need their own lines.
+  const wide = useMediaQuery("(min-width: 64rem)");
+  const picker = count > 0 && <LayoutPicker label={t("strategies.cards.layout")} value={layout} onChange={onLayout} />;
+  return (
+    <>
+      <SectionAction>
+        {wide && picker}
+        <PrimaryAction onClick={onCreate} disabled={loading}>
+          {t("home.brief.newStrategy")}
+        </PrimaryAction>
+      </SectionAction>
+      {!wide && picker && (
+        <div className="flex items-center justify-between gap-2 -mb-3 md:-mb-4">
+          <h2 className="text-base font-semibold">
+            {t("home.brief.all")} <span className="ml-1 text-sm font-normal text-muted-foreground">{count}</span>
+          </h2>
+          {picker}
+        </div>
+      )}
+    </>
+  );
 }
 
 export default function StrategyListPage() {
@@ -128,22 +167,15 @@ export default function StrategyListPage() {
   // The wallet a deleted strategy leaves without any strategy: shared wallets stay invested by the others.
   const leftAlone =
     deleting && !list.some((o) => o.id !== deleting.id && o.walletId === deleting.walletId) ? wallets.data?.find((w) => w.id === deleting.walletId) : undefined;
-  // A short list gets big, informative cards; a long one a compact grid.
-  const large = list.length > 0 && list.length <= LARGE_MAX;
+  const [layout, setLayout] = useCardLayout("strategy");
+  const view = strategyView(layout, list.length);
 
-  // An empty list offers the same action in its empty state: one primary per screen.
   const empty = !loading && !error && (noWallets || list.length === 0);
 
   return (
     <div className={PAGE.wide}>
       <PageTitle>{t("nav.strategies")}</PageTitle>
-      {!empty && (
-        <SectionAction>
-          <PrimaryAction onClick={() => show({})} disabled={loading}>
-            {t("home.brief.newStrategy")}
-          </PrimaryAction>
-        </SectionAction>
-      )}
+      {!empty && <StrategyActions count={list.length} loading={loading} layout={layout} onLayout={setLayout} onCreate={() => show({})} />}
       {overbooked.length > 0 && wallets.data && (
         <Alert variant="warning" icon={<TriangleAlertIcon />}>
           <AlertTitle>{t("strategies.list.overbookedTitle")}</AlertTitle>
@@ -174,34 +206,15 @@ export default function StrategyListPage() {
             void baskets.refetch();
           }}
         />
-      ) : noWallets ? (
-        <EmptyPage
-          title={t("strategies.list.addWalletFirst")}
-          description={t("strategies.list.needsWallet")}
-          action={
-            <Button asChild>
-              <Link to="/wallets">{t("strategies.list.goToWallets")}</Link>
-            </Button>
-          }
-        />
-      ) : list.length === 0 ? (
-        <EmptyPage
-          title={t("home.brief.none")}
-          description={t("strategies.list.emptyDesc")}
-          action={
-            <Button onClick={() => show({})}>
-              <PlusIcon data-icon="inline-start" />
-              {t("home.brief.newStrategy")}
-            </Button>
-          }
-        />
+      ) : empty ? (
+        <EmptyStrategies noWallets={noWallets} onCreate={() => show({})} />
       ) : (
-        <div className={cn("grid gap-4", columns(list.length))}>
+        <div data-layout={layout} className={cn("grid grid-cols-[minmax(0,1fr)]", view.columns)}>
           {list.map((s) => (
             <StrategyCard
               key={s.id}
               strategy={s}
-              variant={list.length === 1 ? "solo" : large ? "large" : "compact"}
+              variant={view.variant}
               wallet={wallets.data?.find((w) => w.id === s.walletId)}
               sharedWith={list.filter((o) => o.id !== s.id && o.walletId === s.walletId).length}
               baskets={baskets.data ?? []}
@@ -245,5 +258,33 @@ export default function StrategyListPage() {
         }}
       />
     </div>
+  );
+}
+
+function EmptyStrategies({ noWallets, onCreate }: { noWallets: boolean; onCreate: () => void }) {
+  const t = useT();
+  if (noWallets)
+    return (
+      <EmptyPage
+        title={t("strategies.list.addWalletFirst")}
+        description={t("strategies.list.needsWallet")}
+        action={
+          <Button asChild>
+            <Link to="/wallets">{t("strategies.list.goToWallets")}</Link>
+          </Button>
+        }
+      />
+    );
+  return (
+    <EmptyPage
+      title={t("home.brief.none")}
+      description={t("strategies.list.emptyDesc")}
+      action={
+        <Button onClick={onCreate}>
+          <PlusIcon data-icon="inline-start" />
+          {t("home.brief.newStrategy")}
+        </Button>
+      }
+    />
   );
 }
