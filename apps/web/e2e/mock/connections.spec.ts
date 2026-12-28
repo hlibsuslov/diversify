@@ -338,6 +338,52 @@ test("connections: RPC endpoints are added, tested, reordered and saved in a dia
   });
 });
 
+test("connections: RPC paste, guide and testing a draft without saving", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/settings/connections");
+  const open = row(page, ETHEREUM).getByRole("button", { name: `${t("settings.connections.change")}: ${ETHEREUM}` });
+  await open.click();
+  const editor = dialog(page, ETHEREUM);
+  const guide = editor.getByRole("button", { name: t("help.howToGetIt") });
+  const field = editor.getByLabel(t("settings.connections.rpcDialog.addLabel"));
+  const paste = editor.getByRole("button", { name: t("common.code.paste") });
+  const testAll = editor.getByRole("button", { name: t("settings.connections.rpcDialog.testAll") });
+
+  await guide.click();
+  await expect(editor.getByText(t("settings.connections.rpcDialog.guide"))).toBeVisible();
+  await expect(editor.getByRole("link", { name: t("help.learnMore") })).toHaveAttribute("href", "/help/rpc");
+  await guide.click();
+
+  await page.evaluate(() => {
+    navigator.clipboard.readText = async () => "";
+  });
+  await paste.click();
+  await expect(field).toBeFocused();
+  await expect(editor.getByRole("alert")).toHaveText(t("settings.connections.rpcDialog.pasteFailed"));
+  await field.fill("not a URL");
+  await testAll.click();
+  await expect(editor.getByRole("alert")).toHaveText(t("settings.connections.invalidUrl"));
+  await field.clear();
+
+  await page.evaluate(() => {
+    navigator.clipboard.readText = async () => "https://rpc.example.org/test-secret\nhttps://wrong.example.org/test-secret";
+  });
+  await paste.click();
+  await expect(field).toBeFocused();
+  await testAll.click();
+  await expect(field).toHaveValue("");
+  await expect(editor).not.toContainText("test-secret");
+  const entries = editor.getByRole("listitem");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText(tPattern("settings.connections.latency"));
+  await expect(entries.last()).toContainText(t("settings.connections.outcome.wrongNetwork", { chain: CHAINS.ethereum.name }));
+  expect(await editor.evaluate((node) => Array.from(node.querySelectorAll("div")).every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  await editor.getByRole("button", { name: t("common.cancel") }).click();
+  await open.click();
+  await expect(editor).toContainText(t("settings.connections.rpcDialog.fallbackDefault"));
+  await expect(editor).not.toContainText("rpc.example.org");
+});
+
 test("connections: Test runs once per press", async ({ page }) => {
   await page.goto("/settings/connections");
   // The mock API answers inside the page, so count the calls there. It wraps fetch after an async import and never calls

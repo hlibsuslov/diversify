@@ -7,6 +7,9 @@ import { BARE } from "./bare-field";
 /** Plain-http panels have no clipboard to read; there the keyboard or the phone's own menu pastes. */
 const canPaste = () => typeof navigator !== "undefined" && window.isSecureContext && typeof navigator.clipboard?.readText === "function";
 
+export const CONNECTION_FIELD =
+  "flex gap-2 rounded-lg border border-input bg-muted/60 pr-1 pl-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 has-aria-invalid:border-destructive dark:border-foreground/30 dark:bg-input/45 dark:focus-within:border-ring dark:has-aria-invalid:border-destructive";
+
 /** A button that stands inside a field. */
 export const INSIDE =
   "flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring/60";
@@ -54,13 +57,7 @@ export function SecretInput({
   }
   return (
     <>
-      <div
-        className={cn(
-          "relative",
-          framed &&
-            "flex h-control-form items-center gap-2 rounded-lg border border-input bg-muted/60 pr-1 pl-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 has-aria-invalid:border-destructive dark:border-foreground/30 dark:bg-input/45 dark:focus-within:border-ring dark:has-aria-invalid:border-destructive",
-        )}
-      >
+      <div className={cn("relative", framed && cn(CONNECTION_FIELD, "h-control-form items-center"))}>
         <Icon
           className={cn("pointer-events-none size-4 shrink-0 text-muted-foreground", !framed && "absolute top-1/2 left-3 -translate-y-1/2")}
           aria-hidden="true"

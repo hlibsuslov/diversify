@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 15:40, Codex: RPC editor (codex/key-dialog)
+
+- Shared the service key dialog layout, field contrast, help and test action with RPC. Each result sits by its masked address. Test all validates and includes the draft URLs without saving. Closing drops late replies.
+- Checked the mock at 360 and 1440 px, 26 Playwright tests, web typecheck, Biome and six code rules. Next, check field contrast across the panel.
+
 ## 2026-12-28 15:34, Codex: dark service key field contrast (codex/key-dialog)
 
 - Increased the dark fill and outline contrast for the framed service key field only. Kept the existing focus and error colors.

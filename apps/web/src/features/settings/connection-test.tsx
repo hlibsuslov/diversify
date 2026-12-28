@@ -1,5 +1,5 @@
 import type { Mood } from "@diversify/shared/mascot";
-import { CheckCircle2Icon, CircleDashedIcon, XCircleIcon } from "lucide-react";
+import { CheckCircle2Icon, XCircleIcon } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { testOutcome } from "./connections-model";
@@ -30,13 +30,7 @@ export function outcomeOf(results: (CheckResult | undefined)[], typed: boolean):
 
 export function CheckLine({ result, chainName }: { result: CheckResult | null; chainName?: string }) {
   const t = useT();
-  if (!result)
-    return (
-      <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <CircleDashedIcon className="size-3.5 shrink-0" aria-hidden="true" />
-        {t("settings.connections.notTested")}
-      </span>
-    );
+  if (!result) return <span className="sr-only">{t("settings.connections.notTested")}</span>;
   const outcome = testOutcome(result.ok, result.message);
   const text =
     outcome === "ok"

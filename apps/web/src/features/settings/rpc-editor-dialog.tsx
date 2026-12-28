@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
-import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, LinkIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, EyeIcon, EyeOffIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import type { ChainKey } from "@diversify/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -11,25 +11,11 @@ import { ErrorState } from "@/components/common/states";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
 import { useSettings, useTestRpc } from "@/hooks/use-settings";
 import { useT } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
+import { CONNECTION_MODAL, ConnectionActions } from "./connection-dialog";
 import { CheckLine, type CheckResult, outcomeOf, testMood } from "./connection-test";
-import {
-  addEntries,
-  chainOf,
-  listChanged,
-  MAX_RPC,
-  maskRpcUrl,
-  moveEntry,
-  newEntry,
-  saveBody,
-  splitLines,
-  type DraftError,
-  type RpcEntry,
-} from "./connections-model";
+import { addEntries, chainOf, listChanged, maskRpcUrl, moveEntry, newEntry, saveBody, type DraftError, type RpcEntry } from "./connections-model";
 import type { ProviderText } from "./connections-text";
-import { BARE, BareField } from "./bare-field";
-import { INSIDE, PasteButton } from "./secret-input";
-import { HelpLink } from "@/features/help/help-link";
+import { RpcInput } from "./rpc-input";
 
 const NO_URLS: string[] = [];
 
@@ -49,7 +35,7 @@ function TestedMascot({
   list: RpcEntry[];
   results: Record<string, CheckResult>;
 }) {
-  const outcomes = current?.map((c) => c.result) ?? list.map((entry) => results[entry.id]);
+  const outcomes = list.length ? list.map((entry) => results[entry.id]) : (current?.map((c) => c.result) ?? []);
   return <Mascot mood={testMood(testing, outcomeOf(outcomes, typed), typed)} live className="size-15" />;
 }
 
@@ -73,7 +59,6 @@ export function RpcEditorDialog({
 }) {
   const t = useT();
   const formId = useId();
-  const fieldId = useId();
   const chain = chainOf(item.id) as Exclude<ChainKey, "mock">;
   const settings = useSettings();
   const savedUrls = settings.data?.sources.rpc[chain] ?? NO_URLS;
@@ -89,7 +74,7 @@ export function RpcEditorDialog({
   const [testing, setTesting] = useState(false);
   // The entries whose full URL is on the screen; all hidden again when the dialog closes.
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
-  const busy = useRef(false);
+  const probe = useRef(0);
   const listRef = useRef<HTMLOListElement>(null);
   const emptyRef = useRef<HTMLParagraphElement>(null);
   const save = useSaveProviders();
@@ -101,6 +86,10 @@ export function RpcEditorDialog({
   const typed = draft.trim() !== "";
 
   function close() {
+    probe.current++;
+    testRpc.reset();
+    testCurrent.reset();
+    setTesting(false);
     setEdited(null);
     setDraft("");
     setError(null);
@@ -114,18 +103,18 @@ export function RpcEditorDialog({
   function changeDraft(value: string) {
     setDraft(value);
     setError(null);
+    setFailure(null);
   }
 
-  /** Adds what is typed to the end of the list; false when a line is refused (the error then stands under the field). */
-  function add(): boolean {
+  /** Add, Test and Save all validate the same draft. Only Save writes the list to the server. */
+  function add(): RpcEntry[] | null {
+    if (!typed) return list;
     const next = addEntries(list, draft);
     setError(next.error);
-    if (next.error) return false;
-    if (typed) {
-      setEdited(next.list);
-      setDraft("");
-    }
-    return true;
+    if (next.error) return null;
+    setEdited(next.list);
+    setDraft("");
+    return next.list;
   }
 
   function toggleShown(id: string) {
@@ -148,20 +137,23 @@ export function RpcEditorDialog({
 
   // One run at a time: the button is busy until every URL has answered. Results stay with the entry they were taken for.
   async function runTest() {
-    if (busy.current) return;
-    busy.current = true;
+    if (testing || save.isPending) return;
+    const entries = add();
+    if (!entries) return;
+    const request = ++probe.current;
     setTesting(true);
     try {
-      if (list.length === 0) {
+      if (entries.length === 0) {
         setCurrent(null);
         const outcome = await testCurrent.mutateAsync({ id: item.id }).catch((e: unknown) => ({
           results: [{ target: text.label, ok: false, latencyMs: null, message: e instanceof Error ? e.message : String(e) }],
         }));
+        if (request !== probe.current) return;
         setCurrent(outcome.results.map((r) => ({ target: r.target, result: { ok: r.ok, latencyMs: r.latencyMs, message: r.message } })));
         return;
       }
       const tested = await Promise.all(
-        list.map(async (entry): Promise<[string, CheckResult]> => {
+        entries.map(async (entry): Promise<[string, CheckResult]> => {
           try {
             const r = await testRpc.mutateAsync({ chain, url: entry.url });
             return [entry.id, { ok: r.ok, latencyMs: r.latencyMs, block: r.blockHeight, message: r.error }];
@@ -170,33 +162,28 @@ export function RpcEditorDialog({
           }
         }),
       );
-      setResults((r) => ({ ...r, ...Object.fromEntries(tested) }));
+      if (request === probe.current) setResults(Object.fromEntries(tested));
     } finally {
-      testRpc.reset();
-      testCurrent.reset();
-      busy.current = false;
-      setTesting(false);
+      if (request === probe.current) {
+        testRpc.reset();
+        testCurrent.reset();
+        setTesting(false);
+      }
     }
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (save.isPending) return;
-    // A URL typed but not added yet is part of what the owner means to save.
-    const next = typed ? addEntries(list, draft) : { list, error: null };
-    setError(next.error);
-    if (next.error) return;
-    if (typed) {
-      setEdited(next.list);
-      setDraft("");
-    }
-    if (!listChanged(savedUrls, next.list)) return close();
+    if (save.isPending || testing) return;
+    const entries = add();
+    if (!entries) return;
+    if (!listChanged(savedUrls, entries)) return close();
     setFailure(null);
     try {
       await save.mutateAsync(
         saveBody(
           item.id,
-          next.list.map((entry) => entry.url),
+          entries.map((entry) => entry.url),
         ),
       );
       toast.success(t("settings.form.saved"));
@@ -208,24 +195,30 @@ export function RpcEditorDialog({
     }
   }
 
+  const testingCurrent = !typed && list.length === 0;
+  const unavailable = loading || failed || (testingCurrent && (item.source === "none" || item.source === "panel"));
   return (
     <Modal
       open={open}
       onOpenChange={(o) => (o ? onOpenChange(true) : close())}
-      size="md"
+      {...CONNECTION_MODAL}
       figure={<TestedMascot testing={testing} typed={typed} current={current} list={list} results={results} />}
       title={text.label}
       description={text.purpose}
       footer={
-        <>
-          <HelpLink topic="rpc" className="mr-auto" />
-          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" onClick={close}>
+        <ConnectionActions
+          label={t(testingCurrent ? "settings.connections.rpcDialog.testCurrent" : "settings.connections.rpcDialog.testAll")}
+          onTest={runTest}
+          testing={testing}
+          disabled={save.isPending || unavailable}
+        >
+          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={close}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" size="sm" form={formId} loading={save.isPending} disabled={loading || failed || (!changed && !typed)}>
+          <Button type="submit" form={formId} loading={save.isPending} disabled={loading || failed || testing || (!changed && !typed)}>
             {t("settings.connections.save")}
           </Button>
-        </>
+        </ConnectionActions>
       }
     >
       {loading ? (
@@ -233,36 +226,20 @@ export function RpcEditorDialog({
       ) : failed ? (
         <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
       ) : (
-        <form id={formId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-5" noValidate>
-          <section className="flex flex-col gap-2" aria-labelledby={`${formId}-list`}>
-            <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
-              <h3 id={`${formId}-list`} className="min-w-0 flex-1 basis-48 text-sm font-medium">
-                {t("settings.connections.rpcDialog.listLabel")}
-              </h3>
-              <Button
-                type="button"
-                size="sm"
-                variant="link"
-                className="h-auto p-0"
-                loading={testing}
-                disabled={list.length === 0 && item.source === "none"}
-                onClick={() => void runTest()}
-              >
-                {list.length === 0 ? t("settings.connections.rpcDialog.testCurrent") : t("settings.connections.rpcDialog.testAll")}
-              </Button>
-            </div>
+        <form id={formId} onSubmit={submit} className="flex flex-col gap-4" noValidate>
+          <section aria-label={t("settings.connections.rpcDialog.listLabel")} aria-busy={testing}>
             {list.length > 0 ? (
-              <ol ref={listRef} tabIndex={-1} className="divide-y divide-border/70 rounded-xl ring-1 ring-foreground/10 outline-none">
+              <ol ref={listRef} tabIndex={-1} className="flex flex-col gap-3 outline-none">
                 {list.map((entry, i) => {
                   const masked = maskRpcUrl(entry.url);
                   const name = `${i + 1}. ${masked}`;
                   return (
-                    <li key={entry.id} className="flex flex-col gap-1 py-2 pr-2 pl-3">
+                    <li key={entry.id} className="flex flex-col gap-0.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm text-muted-foreground">
+                        <span className="text-sm font-medium">
                           {i + 1} · {t(i === 0 ? "settings.connections.rpcDialog.primary" : "settings.connections.rpcDialog.backup")}
                         </span>
-                        <div className="flex shrink-0 items-center gap-0.5">
+                        <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
                           {masked !== entry.url && (
                             <Button
                               type="button"
@@ -312,8 +289,7 @@ export function RpcEditorDialog({
                           </Button>
                         </div>
                       </div>
-                      <span className="pr-1 font-mono text-sm [overflow-wrap:anywhere]">{shown.has(entry.id) ? entry.url : masked}</span>
-                      <CheckLine result={results[entry.id] ?? null} chainName={text.chain ?? undefined} />
+                      <EndpointLine address={shown.has(entry.id) ? entry.url : masked} result={results[entry.id]} chainName={text.chain} />
                     </li>
                   );
                 })}
@@ -323,39 +299,7 @@ export function RpcEditorDialog({
             )}
           </section>
 
-          <div className="flex flex-col gap-2">
-            <BareField
-              id={fieldId}
-              label={t("settings.connections.rpcDialog.addLabel")}
-              note={t("settings.connections.rpcDialog.addHelp", { max: MAX_RPC })}
-              error={error ? t(`settings.connections.${error}`, { max: MAX_RPC }) : undefined}
-            >
-              <div className="relative">
-                <LinkIcon className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground" aria-hidden="true" />
-                <textarea
-                  id={fieldId}
-                  name="rpc-endpoints"
-                  value={draft}
-                  onChange={(e) => changeDraft(e.target.value)}
-                  placeholder={t("settings.connections.rpcDialog.addPlaceholder")}
-                  rows={Math.min(Math.max(splitLines(draft).length, 1), MAX_RPC)}
-                  className={cn(BARE, "field-sizing-content resize-none py-2.5 pr-24 pl-9 font-mono")}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoComplete="off"
-                  aria-invalid={error !== null || undefined}
-                />
-                {typed ? (
-                  <button type="button" className={cn(INSIDE, "absolute top-1.5 right-1 text-link")} onClick={() => void add()}>
-                    <PlusIcon className="size-3.5" aria-hidden="true" />
-                    {t("settings.connections.rpcDialog.add")}
-                  </button>
-                ) : (
-                  <PasteButton className="absolute top-1.5 right-1" onPaste={changeDraft} />
-                )}
-              </div>
-            </BareField>
-          </div>
+          <RpcInput draft={draft} error={error} onChange={changeDraft} onAdd={add} />
 
           {failure && (
             <Alert variant="destructive">
@@ -392,23 +336,30 @@ function FallbackEndpoints({
           : t("settings.connections.rpcDialog.fallbackNone");
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-muted/50 px-3 py-3 text-sm">
-      <p ref={emptyRef} tabIndex={-1} className="text-muted-foreground outline-none">
+    <div className="flex flex-col gap-1.5 text-sm">
+      <p ref={emptyRef} tabIndex={-1} className="font-medium outline-none [overflow-wrap:anywhere]">
         {fallback}
       </p>
       {item.source !== "panel" && item.values.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <span className="text-sm font-medium">{t("settings.connections.rpcDialog.inUse")}</span>
-          <ul className="flex flex-col gap-1.5">
-            {(current ?? item.values.map((v) => ({ target: v, result: null }))).map((c, i) => (
-              <li key={i} className="flex flex-col gap-0.5">
-                <span className="font-mono [overflow-wrap:anywhere]">{maskRpcUrl(c.target)}</span>
-                {current && <CheckLine result={c.result} chainName={chainName ?? undefined} />}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ul className="flex flex-col gap-1.5">
+          {(current ?? item.values.map((v) => ({ target: v, result: null }))).map((c, i) => (
+            <li key={i}>
+              <EndpointLine address={maskRpcUrl(c.target)} result={c.result} chainName={chainName} />
+            </li>
+          ))}
+        </ul>
       )}
+    </div>
+  );
+}
+
+function EndpointLine({ address, result, chainName }: { address: string; result: CheckResult | null | undefined; chainName: string | null }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <span className="min-w-0 font-mono text-sm text-muted-foreground [overflow-wrap:anywhere]">{address}</span>
+      <span role="status" className="min-w-0">
+        <CheckLine result={result ?? null} chainName={chainName ?? undefined} />
+      </span>
     </div>
   );
 }

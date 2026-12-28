@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import { ActivityIcon, CircleHelpIcon, ExternalLinkIcon, KeyRoundIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Mascot } from "@/components/common/mascot";
 import { Modal } from "@/components/common/modal";
 import { useSaveProviders, useTestProvider, type ProviderItem } from "@/hooks/use-providers";
 import { useT } from "@/lib/i18n";
+import { CONNECTION_MODAL, ConnectionActions, ConnectionLabel } from "./connection-dialog";
 import { CheckLine, type CheckResult, testMood } from "./connection-test";
 import { MAX_KEY, parseDraft, saveBody, type DraftError } from "./connections-model";
 import type { ProviderText } from "./connections-text";
@@ -96,44 +97,31 @@ export function KeyEditorDialog({
     <Modal
       open={open}
       onOpenChange={(o) => (o ? onOpenChange(true) : close())}
-      size="md"
-      contentClassName="sm:max-w-lg"
-      headerClassName="border-b-0 pt-4 pb-2 [&_h2]:leading-snug"
-      bodyClassName="px-4 pt-2 pb-0 sm:px-5"
-      footerClassName="flex-row justify-between gap-x-3 gap-y-1 border-0 bg-transparent pt-2 sm:px-5 sm:pt-3"
+      {...CONNECTION_MODAL}
       figure={<Mascot mood={testMood(test.isPending, result, typed)} live className="size-15" />}
       title={title}
       description={text.purpose}
       footer={
-        <>
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-sm:basis-full">
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="-mx-2 gap-1.5 px-2 text-link underline decoration-current/50 underline-offset-4 hover:decoration-current"
-              loading={test.isPending}
-              disabled={save.isPending || (!typed && !saved)}
-              onClick={runTest}
-            >
-              <ActivityIcon className="size-3.5" aria-hidden="true" />
-              {t("settings.connections.test")}
-            </Button>
+        <ConnectionActions
+          onTest={runTest}
+          label={t("settings.connections.test")}
+          testing={test.isPending}
+          disabled={save.isPending || (!typed && !saved)}
+          result={
             <div aria-label={t("settings.connections.testResults")} role="status" className="min-w-0">
               {result && <CheckLine result={result} />}
             </div>
-          </div>
-          <div className="flex items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1">
-            <Button type="button" variant="ghost" className="text-muted-foreground" onClick={close}>
-              {env ? t("common.close") : t("common.cancel")}
+          }
+        >
+          <Button type="button" variant="ghost" className="text-muted-foreground" onClick={close}>
+            {env ? t("common.close") : t("common.cancel")}
+          </Button>
+          {!env && (
+            <Button type="submit" form={formId} loading={save.isPending} disabled={!typed || test.isPending}>
+              {t("settings.connections.keyDialog.save")}
             </Button>
-            {!env && (
-              <Button type="submit" form={formId} loading={save.isPending} disabled={!typed || test.isPending}>
-                {t("settings.connections.keyDialog.save")}
-              </Button>
-            )}
-          </div>
-        </>
+          )}
+        </ConnectionActions>
       }
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-3" noValidate>
@@ -145,7 +133,9 @@ export function KeyEditorDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            <KeyLabel fieldId={fieldId} url={item.getItAt} />
+            <ConnectionLabel fieldId={fieldId} label={t("settings.connections.keyDialog.field")} guide={t("settings.connections.keyDialog.guide")}>
+              <KeyLink url={item.getItAt} />
+            </ConnectionLabel>
             <SecretInput
               id={fieldId}
               name="provider-key"
@@ -181,37 +171,6 @@ export function KeyEditorDialog({
         )}
       </form>
     </Modal>
-  );
-}
-
-function KeyLabel({ fieldId, url }: { fieldId: string; url: string }) {
-  const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  const guideId = useId();
-  return (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center">
-          <label htmlFor={fieldId} className="text-sm font-medium">
-            {t("settings.connections.keyDialog.field")}
-          </label>
-          <button
-            type="button"
-            className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
-            aria-label={t("help.howToGetIt")}
-            aria-expanded={expanded}
-            aria-controls={guideId}
-            onClick={() => setExpanded(!expanded)}
-          >
-            <CircleHelpIcon className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
-        <KeyLink url={url} />
-      </div>
-      <p id={guideId} hidden={!expanded} className="text-sm text-muted-foreground">
-        {t("settings.connections.keyDialog.guide")}
-      </p>
-    </>
   );
 }
 
