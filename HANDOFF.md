@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 00:20, Claude: logos for stocks whose issuer gives none (feat/stock-logos)
+
+- Binance's bStocks list has no logos: 83 of the first 100 bStocks showed the drawn ticker. `IconService` now ends its search with the logo another
+  issuer (Ondo, then xStocks) published for the same share, matched by `sameShare`. Own sources still go first; no new host is contacted.
+- Measured on 2026-12-29: this covers 78 of the 83. A miss is remembered for a day, so after a deploy the icons fill in within 24 hours.
+- Not merged: waits for the owner's word.
+
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 
 - Disabled Recharts' 400 ms tooltip movement on portfolio and asset price charts. Verified direction changes at 2043, 1440 and 360 px, 7 mock portfolio tests, Biome and web typecheck. Ready for integration.

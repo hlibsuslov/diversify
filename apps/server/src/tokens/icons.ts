@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path";
 import { getAddress } from "viem";
 import { z } from "zod";
-import { CHAINS, NATIVE, type ChainKey } from "@diversify/shared";
+import { CHAINS, NATIVE, type ChainKey, type Token } from "@diversify/shared";
 import type { Store } from "../db/store.ts";
 import { generatedIconSvg } from "./icon-svg.ts";
 import { safeFetchImage, sniffImageType, type FetchedImage, type ImageType } from "./safe-fetch.ts";
@@ -14,7 +14,8 @@ import { safeFetchImage, sniffImageType, type FetchedImage, type ImageType } fro
  *   1. the issuer's own metadata (xStocks' API, Ondo's token list),
  *   2. curated token lists (Jupiter's verified list, Uniswap, PancakeSwap),
  *   3. CoinGecko's image for a coin it ranks, and the Trust Wallet assets repository,
- *   then the same asset on another chain (known by CoinGecko id, or issuer + underlying stock), and last the SVG the server draws.
+ *   then the same asset on another chain (known by CoinGecko id, or issuer + underlying stock),
+ *   then, for a stock, the logo another issuer published for its own token of the same share, and last the SVG the server draws.
  * A logo is never looked up by symbol or name: any token can be called USDC or TSLA. Sources outside that list (a project's own
  * claim on DexScreener, a token read from the chain) are not served at all.
  * Downloads go through safeFetchImage, which accepts nothing but raster images.
@@ -60,6 +61,11 @@ const SIMULATOR_STAND_IN: Readonly<Record<string, { chain: ChainKey; address: st
 };
 /** The same asset on other chains is looked at for this many deployments at most. */
 const MAX_TWINS = 4;
+/**
+ * Issuers whose logos a stock of another issuer may borrow, by source name: the company's mark, without the issuer's name on it.
+ * Looked at on 2026-12-29: Ondo's are plain, xStocks' carry a faint X, so Ondo's go first (`ranked` orders a tier by source name).
+ */
+const LENDING_ISSUERS: ReadonlySet<string> = new Set(["ondo", "xstocks"]);
 /** Sources tried in one round, so a token whose logos all fail does not keep a request waiting for a dozen timeouts. */
 const MAX_ATTEMPTS = 6;
 
@@ -178,7 +184,7 @@ export class IconService {
     if (standIn) twins.push(standIn);
     const elsewhere = twins.slice(0, MAX_TWINS).flatMap((t) => this.listed(t.chain, t.address));
     // The same URL can come from two sources; it is downloaded once, at the position where it first appears.
-    return [...new Map([...ranked(own), ...ranked(elsewhere)].map((c) => [c.url, c] as const)).values()];
+    return [...new Map([...ranked(own), ...ranked(elsewhere), ...ranked(token ? this.lent(token) : [])].map((c) => [c.url, c] as const)).values()];
   }
 
   /** The logos sources have given for a token, minus the sources that are not trusted for it. */
@@ -186,6 +192,15 @@ export class IconService {
     return this.store.tokenLogos(chain, address).flatMap(({ source, url }) => {
       const tier = SOURCE_TIER[source];
       return tier === undefined ? [] : [{ tier, source, url }];
+    });
+  }
+
+  /** For a stock, the logos other issuers published for their own tokens of the same share (sameShare: never by ticker alone). */
+  private lent(token: Token): Candidate[] {
+    return this.store.sameShare(token).flatMap((t) => {
+      const issuer = t.stock?.provider;
+      if (!issuer || issuer === token.stock?.provider || !LENDING_ISSUERS.has(issuer)) return [];
+      return this.listed(t.chain, t.address).filter((c) => c.source === issuer);
     });
   }
 
