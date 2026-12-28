@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import type { AuthAdmin } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -19,26 +18,25 @@ import { WalletPicker } from "./wallet-picker";
 import { useLinkWallet } from "./wallet-signin";
 
 /** Wallets that can sign in, adding one and removing one. Both outlast this session, so the server asks for the master password. */
-export function SignInWalletsPanel() {
+export function SignInWalletsPanel({ adding, onClose }: { adding: boolean; onClose: () => void }) {
   const t = useT();
   const wallets = useSignInWallets();
   const link = useLinkWallet();
   const unlink = useUnlinkWallet();
   const [confirming, setConfirming] = useState<AuthAdmin | null>(null);
-  const [adding, setAdding] = useState(false);
   const [password, setPassword] = useState("");
   const passwordInput = useRef<HTMLInputElement>(null);
   const wrongPassword = link.error?.reason === "wrongPassword";
   const error = wrongPassword ? null : link.error;
 
   function close() {
-    setAdding(false);
+    onClose();
     setPassword("");
     link.reset();
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-1">
       {wallets.isPending ? (
         <div className="flex flex-col gap-2" role="status" aria-label={t("auth.wallets.loading")}>
           <Skeleton className="h-10 w-full" />
@@ -49,21 +47,32 @@ export function SignInWalletsPanel() {
       ) : (
         <ul className="flex flex-col divide-y divide-border/60">
           {wallets.data.map((w) => (
-            <li key={`${w.kind}:${w.address}`} className="flex min-h-12 items-center gap-3 py-1.5">
-              <ChainIcon chain={w.kind === "evm" ? "ethereum" : "solana"} size={24} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-mono text-sm" title={w.address}>
-                  {shortMiddle(w.address, 6, 4)}
-                </span>
-                <span className="block text-xs text-muted-foreground">{w.kind === "evm" ? "Ethereum" : "Solana"}</span>
+            <li key={`${w.kind}:${w.address}`} className="flex min-h-14 items-center gap-2 py-2 sm:gap-3">
+              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted sm:size-9">
+                <ChainIcon chain={w.kind === "evm" ? "ethereum" : "solana"} size={22} />
               </span>
-              <CopyButton value={w.address} label={t("auth.wallets.copyAddress", { chain: w.kind === "evm" ? "Ethereum" : "Solana" })} />
+              <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-4">
+                <span className="text-sm font-medium">{w.kind === "evm" ? "Ethereum" : "Solana"}</span>
+                <div className="flex min-w-0 items-center gap-1">
+                  <span className="truncate font-mono text-xs text-muted-foreground sm:text-sm" title={w.address}>
+                    {shortMiddle(w.address, 6, 4)}
+                  </span>
+                  <CopyButton
+                    className="size-7 shrink-0"
+                    value={w.address}
+                    label={t("auth.wallets.copyAddress", { chain: w.kind === "evm" ? "Ethereum" : "Solana" })}
+                  />
+                </div>
+              </div>
               {w.current ? (
-                <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.thisSession")}</span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-success">
+                  <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                  {t("auth.wallets.thisSession")}
+                </span>
               ) : w.configured ? (
-                <span className="shrink-0 text-right text-xs text-muted-foreground sm:w-28">{t("auth.wallets.setInConfig")}</span>
+                <span className="max-w-24 text-right text-xs text-muted-foreground sm:max-w-none">{t("auth.wallets.setInConfig")}</span>
               ) : (
-                <Button type="button" variant="ghost" size="xl" className="shrink-0 sm:w-28" onClick={() => setConfirming(w)}>
+                <Button type="button" variant="ghost" size="sm" className="shrink-0 text-muted-foreground hover:text-danger" onClick={() => setConfirming(w)}>
                   {t("auth.wallets.unlink")}
                 </Button>
               )}
@@ -72,8 +81,8 @@ export function SignInWalletsPanel() {
         </ul>
       )}
 
-      {adding ? (
-        <section aria-labelledby="link-title" className="flex flex-col gap-4 border-t border-border/60 pt-4">
+      {adding && (
+        <section aria-labelledby="link-title" className="flex flex-col gap-4 border-t border-border/60 py-4">
           <div className="flex flex-col gap-0.5">
             <h3 id="link-title" className="text-sm font-medium">
               {t("auth.wallets.add")}
@@ -127,11 +136,6 @@ export function SignInWalletsPanel() {
             {t("common.cancel")}
           </Button>
         </section>
-      ) : (
-        <Button type="button" variant="ghost" size="sm" className="-ml-2 self-start text-link pointer-coarse:min-h-11" onClick={() => setAdding(true)}>
-          <PlusIcon className="size-4" data-icon="inline-start" />
-          {t("auth.wallets.add")}
-        </Button>
       )}
       <MasterPasswordDialog
         open={confirming !== null}

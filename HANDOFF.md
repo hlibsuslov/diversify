@@ -1,5 +1,9 @@
 # HANDOFF
 
+## 2026-12-28 10:19 — Sign-in wallet rows (Codex, feat/ui-polish)
+
+- Moved Add to the section header, paired addresses with Copy and highlighted the current session. Checked 360 and 1440 px, web typecheck and three account and wallet tests. Ready for integration.
+
 ## 2026-12-28 10:15 — Home notices and settings details (Codex, feat/ui-polish)
 
 - Removed the Home notice panel, grouped palette swatches in a standard section, simplified account actions and replaced network subhead bands with inline headings.

@@ -1,7 +1,7 @@
 import { PaletteSection } from "./palette-section";
 import { useState } from "react";
 import type { AuthSession } from "@diversify/shared";
-import { PowerIcon, LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
+import { PlusIcon, PowerIcon, LogOutIcon, MonitorIcon, SmartphoneIcon, UserRoundIcon, WalletIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,15 +22,38 @@ import { SettingsGroup, SettingsPage, SettingsPanel, SettingsRow, SettingsSectio
 export default function AccountSection() {
   const t = useT();
   const { data: session } = useSession();
+  const [adding, setAdding] = useState(false);
   const canLink = session?.authMode === "wallet" && (session.kind === "evm" || session.kind === "solana");
   return (
     <SettingsPage page="account">
       <IdentitySection />
       <PaletteSection />
-      <SettingsSection id="sign-in-wallets" title={t("account.signInWallets")} description={t("settings.account.walletsDesc")} icon={WalletIcon}>
+      <SettingsSection
+        id="sign-in-wallets"
+        title={t("account.signInWallets")}
+        description={t("settings.account.walletsDesc")}
+        icon={WalletIcon}
+        action={
+          canLink &&
+          !adding && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t("auth.wallets.add")}
+              title={t("auth.wallets.add")}
+              className="text-link max-sm:size-10"
+              onClick={() => setAdding(true)}
+            >
+              <PlusIcon className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("auth.wallets.add")}</span>
+            </Button>
+          )
+        }
+      >
         {canLink ? (
-          <SettingsPanel>
-            <SignInWalletsPanel />
+          <SettingsPanel className="py-1">
+            <SignInWalletsPanel adding={adding} onClose={() => setAdding(false)} />
           </SettingsPanel>
         ) : (
           <SettingsGroup>

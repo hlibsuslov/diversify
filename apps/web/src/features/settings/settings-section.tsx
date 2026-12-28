@@ -172,7 +172,7 @@ export function SettingsSection({
   return (
     <section id={id} aria-labelledby={headingId} data-tone={tone} className="group/section flex min-w-0 scroll-mt-24 flex-col gap-2.5">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
-        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-1 basis-52 flex-col gap-0.5 sm:basis-64">
           <h2 id={headingId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base leading-snug font-semibold tracking-tight">
             {icon && <SectionIcon icon={icon} tone={tone} />}
             {title}
