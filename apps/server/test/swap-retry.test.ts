@@ -275,8 +275,10 @@ describe("a buy the market refuses", () => {
     });
   };
   const unpriced = (asset: string) => {
-    const real = app.prices.limitValueUsd.bind(app.prices);
-    vi.spyOn(app.prices, "limitValueUsd").mockImplementation(async (chain, a, amount) => (a === asset ? null : real(chain, a, amount)));
+    for (const read of ["limitValueUsd", "lastValueUsd"] as const) {
+      const real = app.prices[read].bind(app.prices);
+      vi.spyOn(app.prices, read).mockImplementation(async (chain, a, amount) => (a === asset ? null : real(chain, a, amount)));
+    }
   };
 
   it.each([true, false])("buys through another venue that pays about as much (token priced: %s)", async (priced) => {
@@ -345,15 +347,17 @@ describe("a buy the market refuses", () => {
   });
 
   it.each([
-    [0.998, "confirmed"],
-    [0.5, "skipped"],
-  ])("an aggregator's quote with no price of ours to check it: the pools are bought from when they pay as much (%s: %s)", async (share, status) => {
+    ["kyberswap", 0.998, "confirmed"],
+    ["kyberswap", 0.5, "skipped"],
+    ["jupiter-order", 0.998, "confirmed"],
+    ["jupiter-order", 0.5, "skipped"],
+  ])("%s's quote with no price of ours to check it: the pools are bought from when they pay as much (%s: %s)", async (venue, share, status) => {
     const { leg } = await setup();
     unpriced(mBTC);
     const real = app.chains.mock.quote.bind(app.chains.mock);
     vi.spyOn(app.chains.mock, "quote").mockImplementation(async ({ excludeVenues, ...req }) => {
       const q = await real(req);
-      if (!excludeVenues?.includes("kyberswap")) return { ...q, venue: "kyberswap" };
+      if (!excludeVenues?.includes(venue)) return { ...q, venue };
       const scale = (v: bigint) => (v * BigInt(share * 1000)) / 1000n;
       return { ...q, expectedOut: scale(q.expectedOut), minOut: scale(q.minOut) };
     });

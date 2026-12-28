@@ -1,4 +1,5 @@
 import { buysWithoutReference, NATIVE, toFloat, type ChainKey, type LimitHit, type Token } from "@diversify/shared";
+import { ORDER_VENUE } from "../chains/solana/order-venue.ts";
 import type { ChainDriver, FeeLevel, SwapQuote } from "../chains/types.ts";
 import type { AssetHoldDetail, SeenFee, StrategyRow } from "../db/store.ts";
 import { mintSaysHalt, type TokenCatalog } from "../tokens/catalog.ts";
@@ -67,7 +68,10 @@ function wrongShareCount(ticker: string, premiumPct: number, unitsPerToken: numb
 }
 
 /** EVM venues whose routes and figures come from their own API (chains/evm/uniswap-venue.ts, kyber-venue.ts), not from the pools we read. */
-export const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+const OFF_CHAIN_EVM_VENUES: ReadonlySet<string> = new Set(["uniswap-api", "kyberswap"]);
+
+/** Every venue whose word for its price is all there is: those, and Jupiter's market makers. A price of ours has to stand beside it. */
+export const UNANCHORED_VENUES: ReadonlySet<string> = new Set([...OFF_CHAIN_EVM_VENUES, ORDER_VENUE]);
 
 /**
  * How far below a price of ours a fair on-chain fill may be, beyond the route's fee and impact: $100 buys of 19 tokens on Ethereum and BSC
@@ -133,6 +137,54 @@ export interface QuoteCheckInput {
   venuesExcluded?: boolean;
 }
 
+/** A buy on a venue's word alone, refused: whatever it pays, nothing of ours says that it is fair. */
+function unpriced(venue: string | undefined, what: "what it pays with" | "what it buys"): Verdict {
+  const reason = `${venue}'s quote can't be checked: no price of ours for ${what}`;
+  return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
+}
+
+/**
+ * The last check of a market maker's order (Solana, JupiterZ), which no pool stands behind: something of ours must have been held against
+ * it. A DEX price or the premium check did that already; without either it is the share's price, held to the impact limit, and with none the
+ * order is refused, as the EVM venues' quotes are. ANY_TIME_DEX goes on without a share price because a DEX price is one too: here there is
+ * no DEX. The last close counts only where the owner set a limit over it, which was checked by then.
+ */
+async function makerAnchored(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput, passed: Verdict): Promise<Verdict> {
+  const { quote, strategy, token } = i;
+  if (quote.venue !== ORDER_VENUE || (passed.ok && passed.reference)) return passed;
+  const worth = (asset: string, amount: bigint) => deps.prices.lastValueUsd(i.chain, asset, amount).catch(() => null);
+  const inUsd = (await deps.prices.limitValueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null)) ?? (await worth(quote.assetIn, quote.amountIn));
+  if (inUsd === null || inUsd <= 0) return unpriced(quote.venue, "what it pays with");
+  if ((await worth(quote.assetOut, quote.expectedOut)) !== null) return passed;
+  if (token?.assetClass !== "stock") return unpriced(quote.venue, "what it buys");
+  const shareNow = (opts: Parameters<TokenCatalog["stockReference"]>[2]) => deps.catalog.stockReference(i.chain, token.address, opts).catch(() => null);
+  const share = await shareNow(strategy ? { policy: strategy.pricingPolicy } : {});
+  if (share !== null) {
+    const outUsd = toFloat(quote.expectedOut, token.decimals) * share.unitsPerToken * share.priceUsd;
+    return outUsd >= inUsd * (1 - i.maxImpactBps / 10_000) ? passed : underOwnPrice(inUsd, outUsd, i.maxImpactBps);
+  }
+  const closeLimit = strategy && buysWithoutReference(strategy.pricingPolicy) ? (strategy.stockRules.maxLastClosePremiumPct ?? null) : null;
+  const closeChecked = closeLimit !== null && (await shareNow({ allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" })) !== null;
+  return closeChecked ? passed : unpriced(quote.venue, "what it buys");
+}
+
+/** The quote pays less than our own prices say, by more than is allowed. */
+function underOwnPrice(inUsd: number, outUsd: number, allowedBps: number): Verdict {
+  const minUsd = smallBuyMinimum(inUsd, outUsd, allowedBps);
+  const reason =
+    `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(allowedBps / 100).toFixed(2)}% below our own prices` +
+    (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
+  return overLimit(
+    refuse("independent_price", reason, {
+      scope: "asset",
+      code: "independent_price",
+      class: "market",
+      ...(minUsd !== null ? { detail: { minUsd } } : {}),
+    }),
+    { kind: "own_price", measured: round2((1 - outUsd / inUsd) * 100), limit: allowedBps / 100, unit: "pct" },
+  );
+}
+
 /**
  * The checks on a quote, in the executor's order: an output at all, the aggregator's quote against our own prices, the
  * price impact, a tokenized stock's rules (halt, a current reference price for the closed-market policy, the premium), the
@@ -175,24 +227,10 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
       const reason = `the price of ${unclear === quote.assetOut ? "what it buys" : "what it pays with"} can't be told: its pools and independent sources contradict each other`;
       return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
     }
-    if (offChainVenue && (inUsd === null || outUsd === null || inUsd <= 0)) {
-      const reason = `${quote.venue}'s quote can't be checked: no price of ours for ${inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys"}`;
-      return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
-    }
+    if (offChainVenue && (inUsd === null || outUsd === null || inUsd <= 0))
+      return unpriced(quote.venue, inUsd === null || inUsd <= 0 ? "what it pays with" : "what it buys");
     if (inUsd === null || outUsd === null || inUsd <= 0 || outUsd >= inUsd * (1 - allowedBps / 10_000)) return null;
-    const minUsd = smallBuyMinimum(inUsd, outUsd, allowedBps);
-    const reason =
-      `Quote pays $${outUsd.toFixed(2)} for $${inUsd.toFixed(2)}, more than ${(allowedBps / 100).toFixed(2)}% below our own prices` +
-      (minUsd !== null ? `; on a buy this small that is the route's fixed cost: about $${minUsd.toFixed(2)} or more per buy would pass` : "");
-    return overLimit(
-      refuse("independent_price", reason, {
-        scope: "asset",
-        code: "independent_price",
-        class: "market",
-        ...(minUsd !== null ? { detail: { minUsd } } : {}),
-      }),
-      { kind: "own_price", measured: round2((1 - outUsd / inUsd) * 100), limit: allowedBps / 100, unit: "pct" },
-    );
+    return underOwnPrice(inUsd, outUsd, allowedBps);
   };
   if (aggregator) {
     const refused = await ownPrice(i.maxImpactBps);
@@ -352,7 +390,7 @@ export async function checkQuote(deps: { prices: PriceService; catalog: TokenCat
     const refused = await ownPrice(i.maxImpactBps + (i.venuesExcluded ? 0 : (quote.routeFeeBps ?? 0) + PRICE_TOLERANCE_BPS));
     if (refused) return refused;
   }
-  return reference ? { ok: true, reference } : { ok: true };
+  return makerAnchored(deps, i, reference ? { ok: true, reference } : { ok: true });
 }
 
 /**

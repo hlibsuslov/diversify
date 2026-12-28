@@ -53,6 +53,9 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- With Jupiter's order venue on, a stock no pool holds could be bought at whatever the market maker asked when there was neither a DEX price nor a current
+  share price (nights, weekends). Such an order now needs a price of ours to stand beside it, as KyberSwap's and Uniswap's quotes already did; without one
+  the money waits, or the buy goes through the pools when they pay as much.
 - A window opened from a menu lost the first letters you typed when the menu was slow to go.
 - Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
 - A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the

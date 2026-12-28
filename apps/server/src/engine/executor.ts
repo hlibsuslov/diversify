@@ -44,7 +44,7 @@ import { clearNoGas, warnNoGas } from "./gas-warning.ts";
 import { refillsItself } from "./fee-coin.ts";
 import { legFeePct } from "./execution-mode.ts";
 import { AssetHealth } from "./asset-health.ts";
-import { checkFee, checkQuote, OFF_CHAIN_EVM_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
+import { checkFee, checkQuote, UNANCHORED_VENUES, type Hold, type Verdict } from "./buy-checks.ts";
 import { backoffMs, classifyFailure } from "./failure.ts";
 import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.ts";
 import { neverLanded } from "./landing.ts";
@@ -1177,8 +1177,8 @@ export class Executor {
       const q = await driver.quote(asked);
       const verdict = await check(q, asked);
       // An aggregator's answer no price of ours can vouch for: the pools the driver reads itself are taken when they pay as much.
-      if (!verdict.ok && q.venue && OFF_CHAIN_EVM_VENUES.has(q.venue) && (await unpriced(q))) {
-        const pools = { ...asked, excludeVenues: [...OFF_CHAIN_EVM_VENUES] };
+      if (!verdict.ok && q.venue && UNANCHORED_VENUES.has(q.venue) && (await unpriced(q))) {
+        const pools = { ...asked, excludeVenues: [...UNANCHORED_VENUES] };
         const own = await driver.quote(pools).catch(() => null);
         const v = own ? await check(own, pools) : null;
         if (own && v?.ok) return { quote: own, verdict: v, ask: pools };
