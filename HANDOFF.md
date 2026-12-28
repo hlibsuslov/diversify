@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-28 11:50 — README pictures retaken (Claude Code, docs/readme-shots)
+
+- PR #148 (palettes, strategies two per row, settings) is merged. All 46 framed pictures retaken from it with `capture-screens.mjs`, which passed every icon check; light ones looked through.
+- Not merged yet: any merge to main restarts the live server and locks the vault, so it waits for the owner's word.
+
 ## 2026-12-28 11:05 — Light palettes and dark jade and iris (Claude Code, feat/ui-polish)
 
 - Owner's feedback: black cobalt and graphite are liked and stay as they were (computed tokens unchanged). The light default is the previous white theme with the new status and destination colors; light graphite, jade and iris are the same surfaces in another hue. Dark jade and iris are the black theme with other accents.
