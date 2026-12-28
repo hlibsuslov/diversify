@@ -138,34 +138,44 @@ export interface QuoteCheckInput {
 }
 
 /** A buy on a venue's word alone, refused: whatever it pays, nothing of ours says that it is fair. */
-function unpriced(venue: string | undefined, what: "what it pays with" | "what it buys"): Verdict {
+function unpriced(venue: string | undefined, what: "what it pays with" | "what it buys", untilMs?: number): Verdict {
   const reason = `${venue}'s quote can't be checked: no price of ours for ${what}`;
-  return refuse("independent_price", reason, { scope: "asset", code: "independent_price", class: "market" });
+  return refuse("independent_price", reason, {
+    scope: "asset",
+    code: "independent_price",
+    class: "market",
+    ...(untilMs !== undefined ? { untilMs } : {}),
+  });
 }
 
+/** The longest an unpriced token waits before it is looked at again (asset-health.ts, independent_price). */
+const UNPRICED_WAIT_MAX_MS = 2 * 60 * 60_000;
+
 /**
- * The last check of a market maker's order (Solana, JupiterZ), which no pool stands behind: something of ours must have been held against
- * it. A DEX price or the premium check did that already; without either it is the share's price, held to the impact limit, and with none the
- * order is refused, as the EVM venues' quotes are. ANY_TIME_DEX goes on without a share price because a DEX price is one too: here there is
- * no DEX. The last close counts only where the owner set a limit over it, which was checked by then.
+ * The last check of a market maker's order (Solana, JupiterZ), which no pool stands behind: what it pays is held to a price of ours that is
+ * current, the token's on the DEXes or else the share's, by the impact limit; with neither it is refused, as the EVM venues' quotes are. An
+ * old DEX price has kept it back by then if it could, and vouches for nothing. ANY_TIME_DEX goes on without a share price because a DEX price
+ * is one too: here there is no DEX. The last close counts only where the owner set a limit over it, which was checked by then.
  */
 async function makerAnchored(deps: { prices: PriceService; catalog: TokenCatalog }, i: QuoteCheckInput, passed: Verdict): Promise<Verdict> {
   const { quote, strategy, token } = i;
   if (quote.venue !== ORDER_VENUE || (passed.ok && passed.reference)) return passed;
-  const worth = (asset: string, amount: bigint) => deps.prices.lastValueUsd(i.chain, asset, amount).catch(() => null);
-  const inUsd = (await deps.prices.limitValueUsd(i.chain, quote.assetIn, quote.amountIn).catch(() => null)) ?? (await worth(quote.assetIn, quote.amountIn));
+  const now = (asset: string, amount: bigint) => deps.prices.limitValueUsd(i.chain, asset, amount).catch(() => null);
+  const inUsd = await now(quote.assetIn, quote.amountIn);
   if (inUsd === null || inUsd <= 0) return unpriced(quote.venue, "what it pays with");
-  if ((await worth(quote.assetOut, quote.expectedOut)) !== null) return passed;
+  const held = (outUsd: number) => (outUsd >= inUsd * (1 - i.maxImpactBps / 10_000) ? passed : underOwnPrice(inUsd, outUsd, i.maxImpactBps));
+  const dexUsd = await now(quote.assetOut, quote.expectedOut);
+  if (dexUsd !== null) return held(dexUsd);
   if (token?.assetClass !== "stock") return unpriced(quote.venue, "what it buys");
-  const shareNow = (opts: Parameters<TokenCatalog["stockReference"]>[2]) => deps.catalog.stockReference(i.chain, token.address, opts).catch(() => null);
-  const share = await shareNow(strategy ? { policy: strategy.pricingPolicy } : {});
-  if (share !== null) {
-    const outUsd = toFloat(quote.expectedOut, token.decimals) * share.unitsPerToken * share.priceUsd;
-    return outUsd >= inUsd * (1 - i.maxImpactBps / 10_000) ? passed : underOwnPrice(inUsd, outUsd, i.maxImpactBps);
-  }
+  const shareAt = (opts: Parameters<TokenCatalog["stockReference"]>[2]) => deps.catalog.stockReference(i.chain, token.address, opts).catch(() => null);
+  const share = await shareAt(strategy ? { policy: strategy.pricingPolicy } : {});
+  if (share !== null) return held(toFloat(quote.expectedOut, token.decimals) * share.unitsPerToken * share.priceUsd);
+  // Looked at again when the session opens, if that is sooner than its own wait could be.
+  const opensAt = deps.catalog.referenceFailure(i.chain, token.address)?.untilMs;
+  const soon = opensAt !== undefined && opensAt > Date.now() && opensAt - Date.now() < UNPRICED_WAIT_MAX_MS ? opensAt : undefined;
   const closeLimit = strategy && buysWithoutReference(strategy.pricingPolicy) ? (strategy.stockRules.maxLastClosePremiumPct ?? null) : null;
-  const closeChecked = closeLimit !== null && (await shareNow({ allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" })) !== null;
-  return closeChecked ? passed : unpriced(quote.venue, "what it buys");
+  const closeChecked = closeLimit !== null && i.usdIn !== null && (await shareAt({ allowLastClose: true, policy: "TWENTY_FOUR_SEVEN_VERIFIED" })) !== null;
+  return closeChecked ? passed : unpriced(quote.venue, "what it buys", soon);
 }
 
 /** The quote pays less than our own prices say, by more than is allowed. */

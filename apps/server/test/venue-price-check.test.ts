@@ -150,20 +150,24 @@ describe("a market maker's order is never the only price there is", () => {
   const share = (known: "now" | "close" | "never") => ({
     stockReference: async (_c: string, _a: string, opts: { allowLastClose?: boolean } = {}) =>
       known === "now" || (known === "close" && opts.allowLastClose) ? { priceUsd: 100, unitsPerToken: 1, quote: null, others: [] } : null,
-    referenceFailure: () => ({ code: "session_closed" as const, reason: "closed", check: "market_session" as const }),
+    referenceFailure: () => ({ code: "session_closed" as const, reason: "closed", untilMs: opensAt, check: "market_session" as const }),
   });
-  /** `last`: what the token was worth at the last price we believed, per token. */
-  const buy = (quote: SwapQuote, known: "now" | "close" | "never", s: StrategyRow | null, last: number | null = null) =>
+  let opensAt = 0;
+  /** What the token is worth by our DEX price: one read lately, or only the last one we believed. */
+  type Dex = { now?: number; last?: number };
+  const buy = (quote: SwapQuote, known: "now" | "close" | "never", s: StrategyRow | null, dex: Dex = {}, usdIn: number | null = 100) =>
     checkQuote(
       {
         prices: {
-          limitValueUsd: async (_c: string, asset: string, amount: bigint) => (asset === "usdc" ? Number(amount) / 1e6 : null),
-          lastValueUsd: async (_c: string, asset: string, amount: bigint) => (asset === "usdc" || last === null ? null : (Number(amount) / 1e8) * last),
+          limitValueUsd: async (_c: string, asset: string, amount: bigint) =>
+            asset === "usdc" ? Number(amount) / 1e6 : dex.now === undefined ? null : (Number(amount) / 1e8) * dex.now,
+          lastValueUsd: async (_c: string, asset: string, amount: bigint) =>
+            asset === "usdc" || dex.last === undefined ? null : (Number(amount) / 1e8) * dex.last,
           inConflict: () => false,
         } as unknown as PriceService,
         catalog: share(known) as unknown as TokenCatalog,
       },
-      { chain: "solana", quote, usdIn: 100, token: stock, strategy: s, maxImpactBps: 300, minLiquidityUsd: null },
+      { chain: "solana", quote, usdIn, token: stock, strategy: s, maxImpactBps: 300, minLiquidityUsd: null },
     );
 
   it.each([50, 100])("with neither a DEX price nor a share price it is refused, whether it pays $%i or not", async (worth) => {
@@ -189,11 +193,28 @@ describe("a market maker's order is never the only price there is", () => {
     expect(await buy(order(96), "close", guarded)).toMatchObject({ ok: true });
     expect(await buy(order(50), "close", guarded)).toMatchObject({ ok: false, code: "premium" });
     expect(await buy(order(96), "never", guarded)).toMatchObject({ ok: false, code: "independent_price" });
+    // The premium over it can't be told without the buy's worth: nothing was held against the close.
+    expect(await buy(order(50), "close", guarded, {}, null)).toMatchObject({ ok: false, code: "independent_price" });
   });
 
-  it("a DEX price of ours, even an old one, is enough, and a pool's route needs none", async () => {
-    expect(await buy(order(99), "never", strategy(), 100)).toMatchObject({ ok: true });
-    expect(await buy(order(50), "never", strategy(), 100)).toMatchObject({ ok: false, code: "independent_price" });
+  it("a DEX price read lately vouches for it; a pool's route needs none", async () => {
+    expect(await buy(order(99), "never", strategy(), { now: 100 })).toMatchObject({ ok: true });
+    expect(await buy(order(50), "never", strategy(), { now: 100 })).toMatchObject({ ok: false, code: "independent_price" });
     expect(await buy(order(99, null), "never", strategy())).toMatchObject({ ok: true });
+  });
+
+  it("an old DEX price can only keep it back, never vouch for it", async () => {
+    expect(await buy(order(99), "never", strategy(), { last: 100 })).toMatchObject({ ok: false, code: "independent_price" });
+    expect(await buy(order(50), "never", strategy(), { last: 100 })).toMatchObject({ ok: false, code: "independent_price" });
+    // The share is $100 now; by an old DEX price of $200 the same half would look fair.
+    expect(await buy(order(50), "now", null, { last: 200 })).toMatchObject({ ok: false, code: "independent_price", limitHit: { measured: 50 } });
+  });
+
+  it("the token is looked at again no later than the session opens", async () => {
+    opensAt = Date.now() + 20 * 60_000;
+    expect(await buy(order(99), "never", strategy())).toMatchObject({ ok: false, hold: { untilMs: opensAt } });
+    // Farther off, the token's own growing wait (two hours at most) ends before it.
+    opensAt = Date.now() + 40 * 3_600_000;
+    expect(await buy(order(99), "never", strategy())).not.toHaveProperty("hold.untilMs");
   });
 });
