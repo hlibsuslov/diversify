@@ -9,6 +9,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- Sending several assets no longer waits for the wallet to be read again after each one: on a busy Solana node that took most of the time.
+
 ## [0.4.0] - 2026-12-29
 
 **In short**: the panel is new from Home to Settings, small buys are refused less often, and a strategy can take deposits on networks it doesn't buy on.
