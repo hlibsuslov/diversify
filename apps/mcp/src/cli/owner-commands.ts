@@ -680,7 +680,10 @@ export function ownerCommands(): Command[] {
       title: "Remove an address from the address book",
       route: "DELETE /api/address-book/:id",
       input: { id: idField("Address book entry") },
-      done: "Removed.",
+      say: (answer) => {
+        const { cancelled } = answer as { cancelled?: number };
+        return cancelled ? `Removed. Withdrawals to it cancelled before anything was signed: ${cancelled}.` : "Removed.";
+      },
     }),
     command({
       name: "approve_transfer",

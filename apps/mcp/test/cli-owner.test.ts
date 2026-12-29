@@ -247,6 +247,13 @@ describe("the owner's commands", () => {
     ]);
     expect((await cli([...send, "--yes"], money)).writes).toHaveLength(1);
   });
+  it("an address taken out of the book says how many withdrawals to it were cancelled, when any were", async () => {
+    const remove = async (answer: object) =>
+      (await cli(["delete-address", "--id", "a1", "--yes"], { "DELETE /api/address-book/a1": { body: { ok: true, ...answer } } })).out;
+    expect(await remove({ cancelled: 2 })).toContain("Withdrawals to it cancelled before anything was signed: 2.");
+    expect(await remove({ cancelled: 0 })).toMatch(/Removed\.\s*$/);
+    expect(await remove({})).toMatch(/Removed\.\s*$/); // an older engine
+  });
   it("several assets go in one request: all of one that has no amount, the amount of the other", async () => {
     const many = ["withdraw-many", "--wallet-id", "5b1e0000-0000-4000-8000-0000000000a1", "--to", TO, "--assets", USDC, "--assets", "native=0.25"];
     const engine = { ...money, "POST /api/withdraw/group": { body: { groupId: "g1", state: "sending" } } };

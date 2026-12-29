@@ -3302,7 +3302,7 @@ route("DELETE", "/address-book/:id", ({ params }) => {
   );
   if (users.length) throw new MockHttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
   db.addressBook = db.addressBook.filter((e) => e.id !== entry.id);
-  return { ok: true };
+  return { ok: true, cancelled: 0 };
 });
 
 let telegramTimer: ReturnType<typeof setTimeout> | undefined;

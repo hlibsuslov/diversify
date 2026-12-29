@@ -1266,8 +1266,8 @@ export const ROUTES: Record<string, RouteContract> = {
     ],
   },
   "DELETE /address-book/:id": {
-    declared: "z.object({ ok: z.literal(true) })",
-    schema: Ok,
+    declared: "z.object({ ok: z.literal(true), cancelled: z.number() })",
+    schema: z.object({ ok: z.literal(true), cancelled: z.number() }),
     samples: async (_s, call) => {
       const created = await call("POST", "/address-book", { chain: "ethereum", address: EVM_ADDRESS, label: "Unused", password: PASSWORD });
       expectOk(created.status);

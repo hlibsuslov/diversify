@@ -13,7 +13,7 @@
    "route": "DELETE /api/api-keys/:id",
    "params": "DELETE /api/address-book/:id params",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [],
    "read": false
@@ -63,7 +63,7 @@
    "route": "DELETE /api/baskets/:id",
    "params": "DELETE /api/address-book/:id params",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [
     "admin",
@@ -95,7 +95,7 @@
    "route": "DELETE /api/primary-wallets/:chain",
    "params": "DELETE /api/primary-wallets/:chain params",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [],
    "read": false
@@ -104,7 +104,7 @@
    "route": "DELETE /api/strategies/:id",
    "params": "DELETE /api/address-book/:id params",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [
     "admin",
@@ -126,7 +126,7 @@
    "params": "DELETE /api/address-book/:id params",
    "body": "DELETE /api/wallets/:id body",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [],
    "read": false
@@ -1365,7 +1365,7 @@
    "route": "POST /api/auth/device/approve",
    "body": "POST /api/auth/device/approve body",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "rateLimit": {
     "max": 20,
@@ -1454,7 +1454,7 @@
   {
    "route": "POST /api/auth/logout",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [
     "admin",
@@ -1674,7 +1674,7 @@
    "route": "POST /api/diagnostics/scan-gaps/:id/dismiss",
    "params": "DELETE /api/address-book/:id params",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "keys": [],
    "read": false
@@ -1753,7 +1753,7 @@
   {
    "route": "POST /api/integrations/telegram/test",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "rateLimit": {
     "max": 5,
@@ -2246,7 +2246,7 @@
    "route": "POST /api/vault/password",
    "body": "POST /api/vault/password body",
    "response": {
-    "200": "DELETE /api/address-book/:id 200"
+    "200": "DELETE /api/api-keys/:id 200"
    },
    "rateLimit": {
     "max": 5,
@@ -2517,6 +2517,24 @@
    "type": "object"
   },
   "DELETE /api/address-book/:id 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "cancelled": {
+     "type": "number"
+    },
+    "ok": {
+     "const": true,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "ok",
+    "cancelled"
+   ],
+   "type": "object"
+  },
+  "DELETE /api/api-keys/:id 200": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
    "properties": {

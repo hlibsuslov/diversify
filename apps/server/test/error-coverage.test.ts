@@ -303,6 +303,7 @@ describe("every reachable failure has a specific code", () => {
       "Restarted before signing; re-quoting",
       "Cancelled: superseded by a change of the strategy's configuration",
       "Cancelled by the owner; nothing was sent",
+      "Cancelled: the recipient was removed from the address book",
       "Its API key was revoked",
       "Its API key has expired",
       "Its API key may no longer send from this wallet",

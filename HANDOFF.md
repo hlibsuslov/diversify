@@ -1,5 +1,18 @@
 # HANDOFF
 
+## 2026-12-29 15:55 — Three follow-ups of send many: #175, #176, #177 (Claude, fix/book-removal)
+
+- #175, `fix/live-only-fills`: what was confirmed live is never filled on paper. With live off, a one-time run's unsigned buys fail and their money is back in the pot. The
+  purchase after a bridge fails and the bridge asks the owner (`REQUOTE_REQUIRED`), who buys again (`POST /api/crosschain/bridges/:id/requote`) or keeps the USDC.
+- #176, `fix/evm-gas-before-sign`: a withdrawal on EVM is signed only while the coin covers its fee beside what is in flight (`nonceTurn`), else it fails by name and can be
+  retried. A close with a conversion sets a fee apart for what it sends on, or closes nothing (`fee_not_free`).
+- #177, `fix/book-removal`: removing an address from the book cancels the withdrawals to it that aren't signed yet (`removeFromBook`) and answers how many (`cancelled`). One
+  to an own wallet, or confirmed by password for that send alone, stays. A conversion or purchase that pays the address is refused before signing, as before.
+- Open, seen in a simulation: a purchase, its approval and a forward on EVM are still signed without that look at the coin. The answer there is another one: a purchase gives
+  its money back to the pot, a forward has to wait for coin.
+- Open, by reading the code: the last buys of a strategy that is closed with "invest" don't remember that they were confirmed live, so with live off they are filled on paper.
+- Open for the panel: a button that buys again after a bridge, and the number of cancelled withdrawals after an address is removed.
+
 ## 2026-12-29 15:06 — A send of many assets in the mock panel (Claude, feat/send-many-ui)
 
 - #170 to #173 are in `main`. `pi` still runs v0.4.0: they arrive with the next release, which restarts the server and locks the vault.

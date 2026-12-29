@@ -699,7 +699,9 @@ export const ENGINE: ServerTextTable = [
   ["Cancelled by operator", "Скасовано вами", "Cancelled by you"],
   ["cancelled by the operator", "скасовано вами", "cancelled by you"],
   ["Cancelled: the strategy was closed", "Скасовано: стратегію закрито"],
+  ["Cancelled: the recipient was removed from the address book", "Скасовано: отримувача видалено з адресної книги"],
   ["cancelled: the strategy was closed", "скасовано: стратегію закрито"],
+  ["cancelled: the recipient was removed from the address book", "скасовано: отримувача видалено з адресної книги"],
   [
     "Cancelled: {why:say}; the money went back to the pot",
     "Скасовано: {why}. Гроші повернулися до стратегії.",
