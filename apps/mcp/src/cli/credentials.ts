@@ -1,6 +1,5 @@
-import { EnvConflictError, resolveEnv } from "@diversify/shared";
 import { z } from "zod";
-import { cliUserAgent, ConfigError, DEFAULT_URL, isInsecureRemote, loadConfig, parseBaseUrl, type ClientConfig } from "../client.ts";
+import { type ClientConfig, cliUserAgent, ConfigError, DEFAULT_URL, isInsecureRemote, loadConfig, parseBaseUrl, readSettings } from "../client.ts";
 
 /** The CLI's own files (credentials, history): a folder only this user reads. Injected, so tests touch no home folder. */
 export interface ConfigFiles {
@@ -66,25 +65,19 @@ const own = <T>(all: Record<string, T> | undefined, key: string): T | undefined 
  * given to a script never turns into the owner's session, and is never sent to the engine somebody last signed in to.
  */
 export function resolveCredentials(env: Record<string, string | undefined>, files: ConfigFiles, forgiving = false): Credentials {
-  let values: Record<string, string | undefined>;
-  try {
-    values = resolveEnv(["DIVERSIFY_URL", "DIVERSIFY_API_KEY"], env).values;
-  } catch (error) {
-    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
-    throw error;
-  }
+  const values = readSettings(env);
   const profile = profileIn(env);
   const userAgent = cliUserAgent();
   const insecure = (baseUrl: string, what: string) =>
     isInsecureRemote(baseUrl) ? [`${baseUrl} is plain http on a non-local host, so ${what} travels unencrypted. Use https.`] : [];
   // A key that came out empty ($(cat missing-file)) must not turn a script into the owner.
-  if (["DIVERSIFY_API_KEY", "ACCRUE_API_KEY"].some((name) => env[name] !== undefined) && !values.DIVERSIFY_API_KEY?.trim())
+  if (values.DIVERSIFY_API_KEY !== undefined && !values.DIVERSIFY_API_KEY.trim())
     throw new ConfigError("DIVERSIFY_API_KEY is set but empty. Give it a key, or unset it to use the saved sign-in.", "key");
   if (values.DIVERSIFY_API_KEY?.trim()) {
     // Two answers to "as whom": neither is guessed.
     if (profile !== null) throw new ConfigError("DIVERSIFY_API_KEY and a profile are both set. Unset one of them.");
-    const { deprecatedEnv, ...config } = loadConfig(env, "Set it in this shell's environment.");
-    return { ...config, userAgent, source: "env", address: null, profile, warnings: [...deprecatedEnv, ...insecure(config.baseUrl, "the API key")] };
+    const config = loadConfig(env, "Set it in this shell's environment.");
+    return { ...config, userAgent, source: "env", address: null, profile, warnings: insecure(config.baseUrl, "the API key") };
   }
   const saved = load(files, forgiving);
   const asked = values.DIVERSIFY_URL?.trim();
@@ -104,11 +97,8 @@ const SAVE_ONE = (profile: string) => `diversify login --key --profile ${profile
  * The key an MCP server over stdio works with: DIVERSIFY_API_KEY, or the one saved under the profile asked for. Never the owner's sign-in,
  * and without a profile never whatever was saved last: a client must not become whoever signed in at this terminal.
  */
-export function mcpKey(
-  env: Record<string, string | undefined>,
-  files: ConfigFiles,
-): ClientConfig & { apiKey: string; deprecatedEnv: string[]; profile: string | null } {
-  const keyed = env.DIVERSIFY_API_KEY !== undefined || env.ACCRUE_API_KEY !== undefined;
+export function mcpKey(env: Record<string, string | undefined>, files: ConfigFiles): ClientConfig & { apiKey: string; profile: string | null } {
+  const keyed = env.DIVERSIFY_API_KEY !== undefined;
   if (keyed || env.DIVERSIFY_PROFILE === undefined) {
     if (keyed && env.DIVERSIFY_PROFILE !== undefined) throw new ConfigError("DIVERSIFY_API_KEY and a profile are both set. Unset one of them.");
     const hint = `Pass it in the MCP server's environment, or save it once (${SAVE_ONE("<name>")}) and start with diversify mcp serve --profile <name>.`;
@@ -119,7 +109,7 @@ export function mcpKey(
     throw new ConfigError(`The profile ${profile} is the owner's sign-in. The MCP server takes only an API key: ${SAVE_ONE("<another name>")}`, "key");
   if (apiKey === undefined || profile === null)
     throw new ConfigError(`No API key is saved as the profile ${profile} for ${baseUrl}: ${SAVE_ONE(profile ?? "<name>")}`, "key");
-  return { baseUrl, apiKey, deprecatedEnv: [], profile };
+  return { baseUrl, apiKey, profile };
 }
 
 /** The profiles there are: where each goes and what kind of sign-in it is. Never the key. */

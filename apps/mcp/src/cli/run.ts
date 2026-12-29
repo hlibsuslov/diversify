@@ -199,7 +199,7 @@ async function login(words: readonly string[], io: CliIo): Promise<number> {
   }
   if (on.has("--panel") && on.has("--key")) throw usageError("Choose one: --panel or --key.");
   const { baseUrl, profile } = resolveCredentials(
-    { ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined, ...(url && { DIVERSIFY_URL: parseBaseUrl(url, "--url") }) },
+    { ...io.env, DIVERSIFY_API_KEY: undefined, ...(url && { DIVERSIFY_URL: parseBaseUrl(url, "--url") }) },
     io.files,
     true,
   );
@@ -579,7 +579,7 @@ const OWN: Record<string, (words: readonly string[], io: CliIo, tools: Command[]
   watch,
   logout: async (words, io) => {
     ownOptions("logout", words, []);
-    const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined }, io.files, true);
+    const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined }, io.files, true);
     await logout(io, c);
     io.err(`Signed out of ${c.baseUrl}${under(c.profile)}.\n`);
     return EXIT.ok;

@@ -356,10 +356,12 @@ describe("any request", () => {
 
 describe("what the review of the sign-in found", () => {
   it("an empty key is refused, never replaced by the owner's sign-in", async () => {
-    for (const env of [{ DIVERSIFY_API_KEY: "" }, { DIVERSIFY_API_KEY: "  " }, { ACCRUE_API_KEY: "" }]) {
+    for (const env of [{ DIVERSIFY_API_KEY: "" }, { DIVERSIFY_API_KEY: "  " }]) {
       const r = await cli(["status"], { "GET /api/whoami": owner() }, { env });
       expect(r).toMatchObject({ code: 4, calls: [] });
     }
+    // A key under its former name is not skipped for the owner's sign-in either.
+    expect(await cli(["status"], { "GET /api/whoami": owner() }, { env: { ACCRUE_API_KEY: "k" } })).toMatchObject({ code: 2, calls: [] });
   });
   it("api: a secret goes in from a file only, and is never shown", async () => {
     const body = JSON.stringify({ deep: [{ password: PASSWORD }] });

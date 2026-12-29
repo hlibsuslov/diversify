@@ -914,12 +914,10 @@ describe("over the MCP protocol", () => {
     expect(text).toContain("Chains: solana, bsc");
   });
 
-  it("still answers the guide's address from before the rename, without listing it", async () => {
+  it("answers the guide under its address only", async () => {
     const { client } = await connect({});
-    const current = await client.readResource({ uri: "diversify://guide" });
-    const former = await client.readResource({ uri: "accrue://guide" });
-    expect((former.contents[0] as { text: string }).text).toBe((current.contents[0] as { text: string }).text);
-    expect(former.contents[0]?.uri).toBe("accrue://guide");
-    expect((await client.listResources()).resources.map((r) => r.uri)).not.toContain("accrue://guide");
+    expect((await client.listResources()).resources.map((r) => r.uri)).toEqual(["diversify://guide"]);
+    expect((await client.listResourceTemplates()).resourceTemplates).toEqual([]);
+    await expect(client.readResource({ uri: "accrue://guide" })).rejects.toThrow();
   });
 });

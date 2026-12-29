@@ -36,7 +36,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import { probeRpc } from "../chains/rpc-probe.ts";
-import { AdminError, AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
+import { AdminError, AuthError, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { DeviceLogins } from "./device-login.ts";
 import { registerConnectRoutes } from "./routes-connect.ts";
 import { registerDeviceRoutes } from "./routes-device.ts";
@@ -133,18 +133,14 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       });
     // This browser's former session ends with the new one, instead of living on unseen until it expires.
     app.auth.logout(req.cookies[SESSION_COOKIE]);
-    app.auth.logout(req.cookies[LEGACY_SESSION_COOKIE]);
     setSessionCookie(app, reply, token);
     app.bus.log("info", "auth", `Signed in: ${address}`);
     return { authenticated: true, address, kind: req.body.kind, authMode: app.auth.mode, setupRequired: false };
   });
 
   r.post("/api/auth/logout", { schema: { response: { 200: Ok } } }, async (req, reply) => {
-    // Both cookies: a session from before the rename may still be in the browser under its former name.
     app.auth.logout(req.cookies[SESSION_COOKIE]);
-    app.auth.logout(req.cookies[LEGACY_SESSION_COOKIE]);
     clearSessionCookie(app, reply, SESSION_COOKIE);
-    clearSessionCookie(app, reply, LEGACY_SESSION_COOKIE);
     return { ok: true as const };
   });
 

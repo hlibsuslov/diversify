@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { DiversifyApiError, ConfigError, createClient, isInsecureRemote, loadConfig, mapHttpError } from "../src/client.ts";
+import { DiversifyApiError, ConfigError, createClient, isInsecureRemote, loadConfig, loadUrl, mapHttpError } from "../src/client.ts";
 import { fakeApi } from "./helpers.ts";
 
 describe("loadConfig", () => {
   it("requires DIVERSIFY_API_KEY and defaults the URL", () => {
     expect(() => loadConfig({})).toThrow(ConfigError);
     expect(() => loadConfig({ DIVERSIFY_API_KEY: "  " })).toThrow(/DIVERSIFY_API_KEY/);
-    expect(loadConfig({ DIVERSIFY_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k", deprecatedEnv: [] });
+    expect(loadConfig({ DIVERSIFY_API_KEY: "k" })).toEqual({ baseUrl: "http://127.0.0.1:8787", apiKey: "k" });
   });
 
   it("normalises the URL and rejects bad ones", () => {
@@ -16,29 +16,13 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", DIVERSIFY_URL: "ftp://host" })).toThrow(/http/);
   });
 
-  it("still reads the former ACCRUE_* names, with a deprecation line for each", () => {
-    expect(loadConfig({ ACCRUE_API_KEY: "k", ACCRUE_URL: "http://10.0.0.2:8787" })).toEqual({
-      baseUrl: "http://10.0.0.2:8787",
-      apiKey: "k",
-      deprecatedEnv: [
-        "ACCRUE_URL is deprecated, use DIVERSIFY_URL (support ends in 0.4.0)",
-        "ACCRUE_API_KEY is deprecated, use DIVERSIFY_API_KEY (support ends in 0.4.0)",
-      ],
-    });
-    // The same value under both names is no conflict and no warning.
-    expect(loadConfig({ DIVERSIFY_API_KEY: "k", ACCRUE_API_KEY: "k" }).deprecatedEnv).toEqual([]);
-  });
-
-  it("refuses two different values for one setting and never prints the key", () => {
-    const run = () => loadConfig({ DIVERSIFY_API_KEY: "new-secret", ACCRUE_API_KEY: "old-secret", DIVERSIFY_URL: "http://a:1", ACCRUE_URL: "http://b:2" });
-    expect(run).toThrow(ConfigError);
-    expect(run).toThrow(/DIVERSIFY_URL="http:\/\/a:1" and ACCRUE_URL="http:\/\/b:2" differ/);
-    expect(run).toThrow(/DIVERSIFY_API_KEY \(set\) and ACCRUE_API_KEY \(set\) differ/);
-    try {
-      run();
-    } catch (error) {
-      expect((error as Error).message).not.toMatch(/new-secret|old-secret/);
-    }
+  it("refuses the former ACCRUE_* names, set alone or beside the current ones, and never prints the key", () => {
+    const alone = () => loadConfig({ ACCRUE_API_KEY: "old-secret", ACCRUE_URL: "http://10.0.0.2:8787" });
+    expect(alone).toThrow(ConfigError);
+    expect(alone).toThrow(/ACCRUE_URL is now DIVERSIFY_URL; ACCRUE_API_KEY is now DIVERSIFY_API_KEY/);
+    expect(alone).not.toThrow(/old-secret/);
+    expect(() => loadConfig({ DIVERSIFY_API_KEY: "k", ACCRUE_API_KEY: "k" })).toThrow(ConfigError);
+    expect(() => loadUrl({ ACCRUE_API_KEY: "k" })).toThrow(ConfigError);
   });
 
   it("flags plain http to non-local hosts", () => {

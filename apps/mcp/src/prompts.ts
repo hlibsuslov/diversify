@@ -1,16 +1,6 @@
 import { z } from "zod";
-import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/server";
-import {
-  GUIDE,
-  GUIDE_URI,
-  LEGACY_GUIDE_URI,
-  designStrategyText,
-  diagnoseFailureText,
-  rebalanceText,
-  reviewLanesText,
-  reviewPortfolioText,
-  sendAssetsText,
-} from "./guide.ts";
+import { type McpServer } from "@modelcontextprotocol/server";
+import { GUIDE, GUIDE_URI, designStrategyText, diagnoseFailureText, rebalanceText, reviewLanesText, reviewPortfolioText, sendAssetsText } from "./guide.ts";
 
 /** Registers the guide resource and the workflow prompts. */
 export function registerPrompts(server: McpServer): void {
@@ -25,14 +15,6 @@ export function registerPrompts(server: McpServer): void {
     },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: GUIDE }] }),
   );
-  // The former address answers too until 0.4.0. A template without a list callback is readable but absent from resources/list.
-  server.registerResource(
-    "guide-former-address",
-    new ResourceTemplate(LEGACY_GUIDE_URI, { list: undefined }),
-    { title: "Former address of the guide", description: `Same text as ${GUIDE_URI}; kept until 0.4.0.`, mimeType: "text/markdown" },
-    async (uri) => ({ contents: [{ uri: uri.href, mimeType: "text/markdown", text: GUIDE }] }),
-  );
-
   server.registerPrompt(
     "design_strategy",
     {

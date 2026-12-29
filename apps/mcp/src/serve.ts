@@ -13,8 +13,7 @@ type Env = Record<string, string | undefined>;
 // stdout carries the MCP protocol: all diagnostics go to stderr.
 export const say = (message: string) => process.stderr.write(`diversify-mcp: ${message}\n`);
 
-function warnAbout({ baseUrl, deprecatedEnv }: { baseUrl: string; deprecatedEnv: string[] }): void {
-  for (const line of deprecatedEnv) say(`warning: ${line}`);
+function warnAbout({ baseUrl }: { baseUrl: string }): void {
   if (isInsecureRemote(baseUrl)) say(`warning: ${baseUrl} is plain http on a non-local host, so the API key travels unencrypted. Use https.`);
 }
 
@@ -36,8 +35,7 @@ async function overStdio(env: Env, files: ConfigFiles): Promise<void> {
 async function overHttp(options: HttpOptions, env: Env): Promise<void> {
   const config = loadUrl(env);
   warnAbout(config);
-  if (env.DIVERSIFY_API_KEY ?? env.ACCRUE_API_KEY)
-    say("warning: the API key in the environment is not used over HTTP: every client sends its own. Take it out.");
+  if (env.DIVERSIFY_API_KEY) say("warning: the API key in the environment is not used over HTTP: every client sends its own. Take it out.");
   if (env.DIVERSIFY_PROFILE !== undefined) say("warning: the profile is not used over HTTP: every client sends its own API key.");
   if (options.door) say("this is the public door: it takes only keys made for the internet.");
   else if (options.remote)

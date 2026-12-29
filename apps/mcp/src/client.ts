@@ -1,4 +1,4 @@
-import { DOOR_HEADER, EnvConflictError, ErrorBody, resolveEnv, type ResolvedEnv } from "@diversify/shared";
+import { DOOR_HEADER, ErrorBody, FormerEnvError, readEnv } from "@diversify/shared";
 import type { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
 
@@ -29,26 +29,19 @@ export class ConfigError extends Error {
   }
 }
 
-/** Environment variables the MCP server reads; until 0.4.0 their former ACCRUE_* names work too (with a warning). */
-const ENV_NAMES = ["DIVERSIFY_URL", "DIVERSIFY_API_KEY"] as const;
-
-/**
- * Reads DIVERSIFY_URL (default http://127.0.0.1:8787) and DIVERSIFY_API_KEY (required), or their former names
- * ACCRUE_URL and ACCRUE_API_KEY. `deprecatedEnv` lists the former names in use, for one warning on stderr. `keyHint` says
- * where this program expects the key.
- */
-export function loadConfig(
-  env: Record<string, string | undefined>,
-  keyHint = "Pass it in the MCP server's environment.",
-): ClientConfig & { apiKey: string; deprecatedEnv: string[] } {
-  let resolved: ResolvedEnv<(typeof ENV_NAMES)[number]>;
+/** The address and the key from the environment. A former name (ACCRUE_*, up to 0.2.x) that is still set is an error that names the new one. */
+export function readSettings(env: Record<string, string | undefined>): { DIVERSIFY_URL?: string; DIVERSIFY_API_KEY?: string } {
   try {
-    resolved = resolveEnv(ENV_NAMES, env);
+    return readEnv(["DIVERSIFY_URL", "DIVERSIFY_API_KEY"], env);
   } catch (error) {
-    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
+    if (error instanceof FormerEnvError) throw new ConfigError(error.message);
     throw error;
   }
-  const { values, deprecated } = resolved;
+}
+
+/** Reads DIVERSIFY_URL (default http://127.0.0.1:8787) and DIVERSIFY_API_KEY (required). `keyHint` says where this program expects the key. */
+export function loadConfig(env: Record<string, string | undefined>, keyHint = "Pass it in the MCP server's environment."): ClientConfig & { apiKey: string } {
+  const values = readSettings(env);
   const apiKey = values.DIVERSIFY_API_KEY?.trim();
   if (!apiKey) {
     throw new ConfigError(`DIVERSIFY_API_KEY is not set. Create an API key in the diversify admin panel under Settings > Agents & API keys. ${keyHint}`, "key");
@@ -57,18 +50,12 @@ export function loadConfig(
   if (!/^[\x21-\x7e]+$/.test(apiKey)) {
     throw new ConfigError("DIVERSIFY_API_KEY has a line break, a space or another character no key has. Copy the key again, in one piece.", "key");
   }
-  return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), apiKey, deprecatedEnv: deprecated };
+  return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), apiKey };
 }
 
 /** The engine's address alone, for a server that gets its keys from its clients (MCP over HTTP). */
-export function loadUrl(env: Record<string, string | undefined>): { baseUrl: string; deprecatedEnv: string[] } {
-  try {
-    const { values, deprecated } = resolveEnv(["DIVERSIFY_URL"], env);
-    return { baseUrl: parseBaseUrl(values.DIVERSIFY_URL?.trim() || DEFAULT_URL), deprecatedEnv: deprecated };
-  } catch (error) {
-    if (error instanceof EnvConflictError) throw new ConfigError(error.message);
-    throw error;
-  }
+export function loadUrl(env: Record<string, string | undefined>): { baseUrl: string } {
+  return { baseUrl: parseBaseUrl(readSettings(env).DIVERSIFY_URL?.trim() || DEFAULT_URL) };
 }
 
 const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { darwin: "Mac OS X", win32: "Windows", linux: "Linux" };

@@ -105,7 +105,7 @@ function printRule(io: CliIo, { client, name }: Setup): void {
 
 /** What the first buy would run into, said while the owner is still here. */
 async function printBlockers(io: CliIo, profile: string): Promise<void> {
-  const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined, DIVERSIFY_PROFILE: profile }, io.files);
+  const c = resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, DIVERSIFY_PROFILE: profile }, io.files);
   const who = await createClient(c, io.fetch)
     .get("/api/whoami", Whoami)
     .catch(() => null);

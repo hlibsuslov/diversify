@@ -1,19 +1,25 @@
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { replanStrategy } from "./engine/replan.ts";
 import { DataDirError, dataDirState, dbPath, migrateDataFiles } from "./db/data-files.ts";
 import { needsUpdate, openDb } from "./db/db.ts";
 import { acquireInstanceLock, InstanceLockedError } from "./db/lock.ts";
 import { Store } from "./db/store.ts";
-import { REPAIR_CONFIRMATION } from "@diversify/shared";
+import { FormerEnvError, REPAIR_CONFIRMATION } from "@diversify/shared";
 import { reconcile, repairOrphans } from "./engine/reconcile.ts";
 
 /** Maintenance commands that need direct access to the data directory. */
 const [command, ...args] = process.argv.slice(2);
-const config = loadConfig();
-if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
+let config: Config;
+try {
+  config = loadConfig();
+} catch (err) {
+  if (!(err instanceof FormerEnvError)) throw err;
+  console.error(err.message);
+  process.exit(1);
+}
 
 // The commands work next to a running engine, so they take no lock, except for the one-time rename of a database from
-// before 0.3 and for an update of the database: those need both instance locks, exactly as at the engine's start.
+// before 0.3 and for an update of the database: those need the instance lock, exactly as at the engine's start.
 if (["legacy", "both"].includes(dataDirState(config.dataDir)) || needsUpdate(dbPath(config.dataDir))) {
   try {
     const release = acquireInstanceLock(config.dataDir);

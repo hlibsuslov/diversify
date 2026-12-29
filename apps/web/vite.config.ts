@@ -5,11 +5,8 @@ import { defineConfig } from "vite";
 import { compressAssets } from "./vite.compress.ts";
 
 // Default server address. Point the dev proxy at another backend with DIVERSIFY_API_TARGET=http://127.0.0.1:8790.
-// The former name ACCRUE_API_TARGET still works until 0.4.0.
-if (process.env.ACCRUE_API_TARGET !== undefined && process.env.DIVERSIFY_API_TARGET === undefined) {
-  console.warn("ACCRUE_API_TARGET is deprecated, use DIVERSIFY_API_TARGET (support ends in 0.4.0)");
-}
-const API_TARGET = process.env.DIVERSIFY_API_TARGET ?? process.env.ACCRUE_API_TARGET ?? "http://127.0.0.1:8787";
+if (process.env.ACCRUE_API_TARGET !== undefined) throw new Error("ACCRUE_API_TARGET is now DIVERSIFY_API_TARGET: rename it (see UPGRADING.md)");
+const API_TARGET = process.env.DIVERSIFY_API_TARGET ?? "http://127.0.0.1:8787";
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), compressAssets()],
