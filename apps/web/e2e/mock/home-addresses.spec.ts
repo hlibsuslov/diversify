@@ -61,9 +61,11 @@ test("gas and the whole address are told in tooltips reached by keyboard", async
 test("copying takes the whole address and moves nothing", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
+  // A place is read in two steps: until the page has its data, a block above may come in between them.
+  await page.locator("#boot").waitFor({ state: "detached" });
   const entry = entryOf(page, "Daily BNB DeFi");
   const copy = entry.getByRole("button", { name: t("home.deposit.copy", { chain: "BNB Smart Chain" }) });
-  // Read inside the entry: blocks above it may still be loading and moving the page. To the pixel.
+  // Read inside the entry, to the pixel.
   const place = async (button: Locator) => {
     const [box, around] = [await button.boundingBox(), await entry.boundingBox()];
     return [box!.x - around!.x, box!.y - around!.y, box!.width, box!.height, around!.height].map(Math.round);

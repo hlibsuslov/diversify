@@ -137,6 +137,31 @@ describe("text of a terminal", () => {
   });
 });
 
+describe("the whole window", () => {
+  it("the prompt stays at the bottom, the wheel and PgUp go back through the answers, typing comes to the newest", async () => {
+    const a = await app({}, { size: [90, 24] });
+    expect(a.window().split("\n").at(-1)).toContain("vault open");
+    expect(a.behind()).toBe("");
+    for (let i = 0; i < 4; i++) await a.enter("/wallets");
+    const newest = a.window();
+    await a.key("wheelup");
+    expect(a.window()).toMatch(/↓ \d+ more lines · PgDn/);
+    await a.key("pageup");
+    await a.key("pageup");
+    await a.key("pageup");
+    expect(a.window().trimStart()).toMatch(/^❯ \/wallets/);
+    await a.key("x");
+    await a.key("backspace");
+    expect(a.window()).toBe(newest);
+  });
+  it("a long text on it is moved by the wheel too", async () => {
+    const a = await app({}, { size: [90, 24] });
+    await a.enter("/help");
+    await a.key("wheeldown");
+    expect(a.window()).toMatch(/ 4-\d+ of /);
+  });
+});
+
 describe("typing", () => {
   const press = (l: Line, name: string, over = {}): Line => edit(l, { name, text: "", ctrl: false, meta: false, shift: false, ...over }) ?? l;
   it("moves and deletes by letter, word and line", () => {
