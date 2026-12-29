@@ -281,8 +281,8 @@ describe("the swap after its approval reads the chain after it (ENA)", () => {
     if (landed.state !== "confirmed") throw new Error(`approval is ${landed.state}`);
 
     const args = (calls: unknown[][], label: string) => calls.find(([tx]) => (tx as PreparedTx).label === label)?.[2];
-    expect(args(simulate.mock.calls, "approve")).toBeUndefined();
-    expect(args(simulate.mock.calls, "swap")).toEqual({ atBlock: landed.height });
+    expect(args(simulate.mock.calls, "approve")).toEqual({ feeLevel: "standard" });
+    expect(args(simulate.mock.calls, "swap")).toEqual({ feeLevel: "standard", atBlock: landed.height });
     expect(args(sign.mock.calls, "approve")).toEqual({ feeLevel: "standard", beforeSign: expect.any(Function) });
     expect(args(sign.mock.calls, "swap")).toEqual({
       feeLevel: "standard",

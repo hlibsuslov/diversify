@@ -272,6 +272,8 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
   const [moved, setMoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<Sent[]>([]);
+  // From the confirmation on nothing is estimated: each queued asset would have every estimate read again.
+  const [sending, setSending] = useState(false);
   // One id per send: a second click or a retried request reuses the same keys, and the server returns the withdrawals it already
   // created instead of sending twice. The assets sent together are one operation (GET /api/withdrawals/:groupId).
   const [groupId] = useState(() => crypto.randomUUID());
@@ -296,7 +298,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
       : undefined
     : [...own, ...saved].find((d) => sameAddress(d.address, to));
 
-  const residuals = useWalletResiduals(wallet.id);
+  const residuals = useWalletResiduals(wallet.id, !sending);
 
   const held = balances.data ?? [];
   const tokens = held.filter((b) => b.asset !== NATIVE && b.amount !== "0");
@@ -316,7 +318,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
         : listed.filter((b) => chosen.includes(b.asset)).map((b) => b.asset);
   // A contract wallet's operator pays its fees: nothing to estimate, and all of it can be sent.
   const assets = wallet.keySource === "contract" ? [] : selectedAssets;
-  const estimates = useWithdrawEstimates(wallet.id, assets, dest?.address);
+  const estimates = useWithdrawEstimates(wallet.id, assets, dest?.address, !sending);
   const estimateOf = (a: string): WithdrawEstimate | undefined => estimates[assets.indexOf(a)]?.data;
   const estimating = (a: string) => estimates[assets.indexOf(a)]?.isPending ?? false;
   // What no strategy, open buy or transfer claims, per asset: unknown until read (the server checks it again either way). The chain's
@@ -412,6 +414,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
     // The fee can leave nothing of the chain's coin to send: say so before anything is queued.
     if (plan.some((p) => p.asset === NATIVE) && estimateOf(NATIVE)?.max === "0") return setError(t("wallets.transfer.feeTakesAll"));
     setError(null);
+    setSending(true);
     const queued: Sent[] = [];
     for (const p of plan) {
       try {
@@ -435,6 +438,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
         break;
       }
     }
+    setSending(queued.length > 0);
     if (queued.length > 0) {
       setSent(queued);
       setNewAddress((n) => ({ ...n, password: "" }));
@@ -531,7 +535,7 @@ function TransferFlow({ wallet, canChange, fromShown, onChange, initialTo, sweep
           onTakeCommitted={() => setTakeCommitted(true)}
           onPassword={(password) => setNewAddress((n) => ({ ...n, password }))}
           error={error}
-          pending={withdraw.isPending}
+          pending={sending}
           checking={estimates.some((e) => e.isFetching)}
           onBack={() => goTo(recipientShown ? "recipient" : "amount")}
           onChangeRecipient={() => goTo("recipient")}
