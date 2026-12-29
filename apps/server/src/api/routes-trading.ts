@@ -28,17 +28,14 @@ import {
   WithdrawEstimateQuery,
   type ChainKey as ChainKeyT,
 } from "@diversify/shared";
-import { randomUUID } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import { assertKeyBuyLimit, countedShareOf, isKeyCountedBuy, type KeyBuy, keyBuyOf, recountKeyBuys, setKeyBuy } from "../engine/key-buys.ts";
-import { committedFeeOf, committedOf, CommittedShortError, queueWithdrawal, withdrawalByKey } from "../engine/withdrawals.ts";
+import { CommittedShortError, queueWithdrawal, withdrawalByKey, withdrawalRetryRefusal } from "../engine/withdrawals.ts";
 import { askedNow, assertAsAsked, keyBuyer, keyBuyUsd, walletTurn } from "./funding.ts";
 import { feeReserveOf, swapFeeReserve, transferFeeReserve } from "./fee-reserve.ts";
 import { walletResiduals } from "../engine/residuals.ts";
 import { walletBalances } from "../engine/wallet-balances.ts";
 import { quoteView } from "./trade-quote.ts";
-import { isBlockedAddress } from "../engine/primary-wallet.ts";
-import { BOOK_KEY, addressBook } from "../engine/address-book.ts";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { ChainDriver } from "../chains/types.ts";
@@ -54,7 +51,7 @@ import { assertNotLookalike, HttpError, isOwner, requireAdmin, requireOwner, typ
 import { assertInAddressBook } from "./routes-book.ts";
 import { registerActivityRoutes } from "./routes-activity.ts";
 import { registerErrorRoutes } from "./routes-errors.ts";
-import { isAllowedTransferDestination } from "../engine/address-book.ts";
+import { assertRecipient, confirmWithdrawal } from "./withdraw-checks.ts";
 
 const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
@@ -66,28 +63,23 @@ function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void 
   // A withdrawal moves the owner's money out: its retry is the owner's call, within a day of the request it repeats. A
   // successful one can never be retried (only failed or skipped ones), so nothing already sent goes twice.
   requireOwner(req, "retrying a withdrawal");
-  // A signed transaction may still be on chain (or land): retrying could send twice. Only one that never signed anything.
-  if (target.txs.length > 0) {
-    throw new HttpError(
-      409,
-      "signed_before",
-      "A transaction of this withdrawal was signed: its outcome must be settled first",
-      "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
-    );
-  }
-  // Its money credited to strategies went back to them when it failed: sending it now would take it without asking again.
-  if (committedOf(target) || committedFeeOf(target)) {
-    throw new HttpError(
-      409,
-      "committed_returned",
-      "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
-      "Start a new withdrawal: it asks for the master password again.",
-    );
-  }
-  if (Date.now() - Date.parse(target.createdAt) > WITHDRAW_RETRY_WINDOW_MS) {
-    throw new HttpError(409, "retry_expired", "This withdrawal was requested more than a day ago", "Start a new withdrawal for what is still on the wallet.");
-  }
+  const refusal = withdrawalRetryRefusal(target);
+  if (!refusal) return;
+  const { message, nextAction } = RETRY_REFUSED[refusal];
+  throw new HttpError(409, refusal, message, nextAction);
 }
+
+const RETRY_REFUSED: Record<NonNullable<ReturnType<typeof withdrawalRetryRefusal>>, { message: string; nextAction: string }> = {
+  signed_before: {
+    message: "A transaction of this withdrawal was signed: its outcome must be settled first",
+    nextAction: "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
+  },
+  committed_returned: {
+    message: "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
+    nextAction: "Start a new withdrawal: it asks for the master password again.",
+  },
+  retry_expired: { message: "This withdrawal was requested more than a day ago", nextAction: "Start a new withdrawal for what is still on the wallet." },
+};
 
 function logRemoval(app: App, w: WalletRow, { erased, unproven }: ReturnType<typeof removeWallet>): void {
   if (unproven.length)
@@ -106,9 +98,8 @@ function logRemoval(app: App, w: WalletRow, { erased, unproven }: ReturnType<typ
 
 type Status = Execution["status"];
 
-const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
-/** A failed withdrawal may be retried within a day of the owner's request; later it takes a new one. */
-const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
+export const WITHDRAW_LIMIT = { rateLimit: { max: 30, timeWindow: "1 minute" } };
+
 export function registerTradingRoutes(r: ZodApi, app: App): void {
   const wallet = (id: string): WalletRow => {
     const w = app.store.getWallet(id);
@@ -407,57 +398,9 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     requireAdmin(req);
     const asked = askedNow(app);
     const w = wallet(req.body.walletId);
-    if (!driver(w.chain).isValidAddress(req.body.to)) throw new HttpError(400, "bad_address", "Invalid destination address");
-    if (normalizeAsset(w.chain, req.body.to) === normalizeAsset(w.chain, w.address)) throw new HttpError(400, "same_wallet", "That is the same wallet");
-    // Zero, burn and system addresses: what is sent there is lost.
-    if (isBlockedAddress(w.chain, req.body.to))
-      throw new HttpError(400, "blocked_address", "That is a zero, burn or system address: nothing can be sent there");
-    if (!isAllowedTransferDestination(app.store, w.chain, req.body.to)) {
-      const confirm = req.body.confirmNewAddress;
-      if (!confirm) {
-        throw new HttpError(
-          400,
-          "not_in_address_book",
-          `${req.body.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`,
-          "Confirm the new address with the master password (confirmNewAddress), or add it to the address book first.",
-        );
-      }
-      // A new recipient takes what adding it to the address book takes: the master password, so a stolen session can't send out.
-      await app.passwords.check(
-        req,
-        () => app.vault.verifyPassword(confirm.password),
-        (err) => {
-          app.bus.log("warn", "withdraw", "Withdrawal to a new address refused: wrong master password");
-          return new HttpError(403, "bad_password", err instanceof Error ? err.message : "Wrong master password");
-        },
-      );
-      if (confirm.saveAs) {
-        const address = normalizeAsset(w.chain, req.body.to);
-        const book = addressBook(app.store);
-        if (!book.some((e) => e.chain === w.chain && e.address === address)) {
-          app.store.setKv(BOOK_KEY, [...book, { id: randomUUID(), chain: w.chain, address, label: confirm.saveAs, createdAt: new Date().toISOString() }]);
-          app.bus.log("warn", "address-book", `Address added to the book: ${confirm.saveAs} ${address} (${CHAINS[w.chain].name})`);
-        }
-      }
-      app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${req.body.to}`, { walletId: w.id });
-    }
-    // Money credited to strategies or owed to lanes (ADR 0006): the owner's session and the master password, checked before anything.
+    assertRecipient(driver(w.chain), w, req.body.to);
+    const { confirmedTo } = await confirmWithdrawal(app, req, w, req.body);
     const spendCommitted = req.body.spendCommitted;
-    if (spendCommitted) {
-      requireOwner(req, "withdrawing money credited to strategies");
-      // What the vault says stays in the log: the caller learns only that the password was not accepted.
-      await app.passwords.check(
-        req,
-        () => app.vault.verifyPassword(spendCommitted.password),
-        (err) => {
-          app.bus.log("warn", "withdraw", "Withdrawal of money credited to strategies refused: wrong master password", {
-            walletId: w.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return new HttpError(403, "bad_password", "Wrong master password");
-        },
-      );
-    }
     const a = asset(w.chain, req.body.asset);
     const amount = BigInt(req.body.amount);
     const created = await walletTurn(w.id, async () => {
@@ -512,7 +455,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           mode: asked.mode,
           feeReserve: room.feeReserve,
           ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
-          ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
+          ...(req.body.groupId ? { groupId: req.body.groupId, ownersSend: isOwner(req) } : {}),
+          confirmedTo,
           ...(committed > 0n ? { committed } : {}),
           ...(committedFee > 0n ? { committedFee } : {}),
           // What strategies' coin paid toward the fee reserve, refunded down to the fee paid once it is mined (settlement.ts). The coin

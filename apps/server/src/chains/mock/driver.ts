@@ -19,6 +19,7 @@ import {
   type SweepItem,
   type SwapQuoteRequest,
   type TokenMeta,
+  type TransferFacts,
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
@@ -57,6 +58,7 @@ export const MOCK_ACCOUNT_RENT = 1_000_000_000_000_000n; // 0.001 MOCK
 
 interface MockTx {
   from: string;
+  sentAt: number;
   height: bigint;
   status: "confirmed" | "failed";
   outs: { owner: string; asset: string; amount: bigint }[];
@@ -73,6 +75,8 @@ export class MockDriver implements ChainDriver {
   private nonces = new Map<string, number>();
   /** Signed but not (yet) broadcast: like an EVM tx whose nonce is still unused, it can still land. */
   private signedOnly = new Set<string>();
+  /** How long a transaction takes to confirm once it is sent; what it moves, it moves at once (DIVERSIFY_SIMULATOR_CONFIRM_MS). */
+  confirmMs = 0;
   /** Test hook: make the next broadcasts fail on-chain. */
   failNextTxs = 0;
   /** Test hook: output assets whose route can't pay a recipient other than the wallet (buildSwap then throws DirectUnsupportedError). */
@@ -264,6 +268,20 @@ export class MockDriver implements ChainDriver {
     return { fee: FEE_PER_TX, maxFee: FEE_PER_TX };
   }
 
+  async transferFacts(wallet: string, _to: string, assets: readonly string[]): Promise<TransferFacts[]> {
+    return Promise.all(
+      assets.map(async (asset) => ({
+        asset,
+        balance: await this.getBalance(wallet, asset),
+        blocked: null,
+        withheld: null,
+        fee: FEE_PER_TX,
+        maxFee: FEE_PER_TX,
+        rent: 0n,
+      })),
+    );
+  }
+
   /** Test hook: swaps leave the approval out while the wallet's allowance covers them, as on EVM chains; by default each sends its own. */
   sharesApprovals = false;
   readonly typicalSwapGas = 150_000n;
@@ -410,7 +428,7 @@ export class MockDriver implements ChainDriver {
         outs.push({ owner: p.to!.toLowerCase(), asset: i.asset, amount: i.amount });
       }
     const height = this.nextHeight();
-    this.txs.set(signed.hash, { from, height, status: fail ? "failed" : "confirmed", outs });
+    this.txs.set(signed.hash, { from, sentAt: Date.now(), height, status: fail ? "failed" : "confirmed", outs });
     // Like a real chain: what lands on someone other than the sender is an incoming transfer for that address's scan.
     for (const o of outs) {
       if (o.owner === from.toLowerCase()) continue;
@@ -430,6 +448,7 @@ export class MockDriver implements ChainDriver {
   async getTxStatus(signed: SignedTx, watch?: { owner: string; asset: string; also?: readonly string[] }): Promise<TxStatus> {
     const t = this.txs.get(signed.hash);
     if (!t) return this.signedOnly.has(signed.hash) ? { state: "pending" } : { state: "expired" };
+    if (Date.now() < t.sentAt + this.confirmMs) return { state: "pending" };
     if (t.status === "failed") return { state: "failed", fee: FEE_PER_TX, error: "execution reverted" };
     const got = (asset: string) =>
       watch ? t.outs.filter((o) => o.owner === watch.owner.toLowerCase() && o.asset === asset).reduce((s, o) => s + o.amount, 0n) : null;

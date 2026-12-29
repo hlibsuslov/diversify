@@ -1,6 +1,7 @@
 import { CHAINS, NATIVE } from "@diversify/shared";
 import type { ChainKey, ChainKind, ChainMeta, DexId } from "@diversify/shared";
 import {
+  ContractFunctionExecutionError,
   TransactionReceiptNotFoundError,
   bytesToHex,
   hexToBytes,
@@ -13,7 +14,7 @@ import {
 } from "viem";
 import type { Address, Hex, TransactionReceipt, TransactionSerialized } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { DirectUnsupportedError } from "../types.ts";
+import { CoinShort, DirectUnsupportedError } from "../types.ts";
 import type {
   CctpEvmReader,
   ChainDriver,
@@ -32,18 +33,20 @@ import type {
   SwapQuote,
   SwapQuoteRequest,
   TokenMeta,
+  TransferFacts,
   TransferFee,
   TxStatus,
   VaultSupport,
 } from "../types.ts";
-import { erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
+import { blockStateAbi, erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
 import { analyzeEvmToken, transferRuleRisk } from "./analyze.ts";
-import { createEvmClient } from "./client.ts";
+import { MULTICALL3, createEvmClient } from "./client.ts";
 import { TransferLogs } from "./logs.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
+import { mapLimit } from "./util.ts";
 import {
   FEE_CACHE_MS,
   GAS_BUFFER_DEN,
@@ -114,6 +117,10 @@ const ALREADY_KNOWN = /already known|known transaction|already imported|already 
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
 const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+const BEHIND = "The node has not seen this wallet's last transaction yet";
+/** A node behind a load balancer is a block or two late: it is asked this often, `pollMs` apart, while others of the send wait their turn. */
+const BEHIND_TRIES = 4;
 
 /** Permit2's allowance for the router is good for half an hour, and is set again when less than ten minutes of it is left. */
 const PERMIT2_VALID_SEC = 30 * 60;
@@ -219,10 +226,15 @@ function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () 
   };
 }
 
+/** Gas estimates of one send asked at a time. */
+const FACTS_CONCURRENCY = 6;
+
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
   readonly sharesApprovals = true;
+  /** geth keeps this many executable transactions of one account whatever else its pool holds (legacypool.go, AccountSlots; read 2026-12-29). */
+  readonly queuedTransfers = 16;
   readonly typicalSwapGas = TYPICAL_SWAP_GAS;
   /** Set on the chains whose blocks are faster than the engine's own tick (1.5 s); a look at one not mined yet is three requests. */
   readonly pollMs?: number;
@@ -750,6 +762,44 @@ export class EvmDriver implements ChainDriver {
     return { fee: gas * fees.effectiveGasPrice, maxFee: limit * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice) };
   }
 
+  /** The balances of one block in one request, then each token's gas: only the token itself can tell it, and whether it lets the transfer go. */
+  async transferFacts(wallet: string, to: string, assets: readonly string[], level: FeeLevel, opts: { atHeight?: bigint } = {}): Promise<TransferFacts[]> {
+    const owner = toAddress(wallet);
+    const tokens = assets.filter((a) => a !== NATIVE);
+    const [coin, read, snapshot, head] = await Promise.all([
+      this.client.getBalance({ address: owner }),
+      this.client.multicall({
+        allowFailure: true,
+        contracts: tokens.map((a) => ({ address: toAddress(a), abi: erc20Abi, functionName: "balanceOf" as const, args: [owner] as const })),
+      }),
+      this.feeSnapshot(0),
+      opts.atHeight === undefined ? null : this.client.getBlockNumber({ cacheTime: 0 }),
+    ]);
+    if (head !== null && head < opts.atHeight!) throw new Error(BEHIND); // head is read only with atHeight
+    // multicall splits long lists and reports a request the node didn't answer as a failure of each call in it: nothing was read of those.
+    const unanswered = read.find((r) => r.error instanceof ContractFunctionExecutionError && r.error.functionName === "aggregate3");
+    if (unanswered) throw unanswered.error;
+    const fees = feesFor(snapshot, level);
+    const ceiling = fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice;
+    const held = new Map(tokens.map((a, i) => [a, read[i]!])); // one answer per call
+    return mapLimit(assets, FACTS_CONCURRENCY, async (asset): Promise<TransferFacts> => {
+      const none = { asset, withheld: asset === NATIVE ? null : ("unknown" as const), rent: 0n, blocked: null, fee: 0n, maxFee: 0n };
+      const got = held.get(asset);
+      if (got?.status === "failure") return { ...none, balance: 0n, blocked: { code: "not_transferable", detail: "its contract does not tell the balance" } };
+      const balance = got ? got.result : coin;
+      if (balance === 0n) return { ...none, balance };
+      const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
+      const { to: target, data, value } = parseTxPayload(probe!.payload);
+      try {
+        const gas = await this.client.estimateGas({ account: owner, to: target, data, value });
+        return { ...none, balance, fee: gas * fees.effectiveGasPrice, maxFee: ((gas * GAS_BUFFER_NUM) / GAS_BUFFER_DEN) * ceiling };
+      } catch (err) {
+        if (!isExecutionFailure(err)) throw err;
+        return { ...none, balance, blocked: { code: "not_transferable", detail: revertReason(err) } };
+      }
+    });
+  }
+
   async simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult> {
     const { to, data, value } = parseTxPayload(tx.payload);
     // Vault mode: the operator sends the transaction, the wallet argument is only the vault that holds the funds.
@@ -767,6 +817,28 @@ export class EvmDriver implements ChainDriver {
       const failure = tx.label === "swap" ? slippageRevert(error) : undefined;
       return { ok: false, error, fee: null, amountOut: null, ...(failure ? { failure } : {}) };
     }
+  }
+
+  maxCost({ raw }: SignedTx): bigint {
+    const { value = 0n, gas = 0n, maxFeePerGas, gasPrice = 0n } = parseTransaction(raw as TransactionSerialized);
+    return value + gas * (maxFeePerGas ?? gasPrice);
+  }
+
+  /** The coin of `owner` in one answer with the block it is of: behind a load balancer two requests may ask two nodes. */
+  private async coinSince(owner: Address, atHeight = 0n): Promise<bigint> {
+    const state = { address: MULTICALL3, abi: blockStateAbi } as const;
+    for (let asked = 0; asked < BEHIND_TRIES; asked++) {
+      if (asked > 0) await new Promise((resolve) => setTimeout(resolve, this.pollMs));
+      const [height, coin] = await this.client.multicall({
+        allowFailure: false,
+        contracts: [
+          { ...state, functionName: "getBlockNumber" },
+          { ...state, functionName: "getEthBalance", args: [owner] },
+        ],
+      });
+      if (height >= atHeight) return coin;
+    }
+    throw new Error(BEHIND);
   }
 
   /** `opts.feeLevel` picks the bid for inclusion (default "standard"); see fees.ts for what each level pays. */
@@ -793,9 +865,17 @@ export class EvmDriver implements ChainDriver {
       const pending = await this.client.getTransactionCount({ address: account.address, blockTag: "pending" });
       return opts?.minNonce !== undefined && opts.minNonce > pending ? opts.minNonce : pending;
     };
-    const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
+    const waiting = opts?.waiting;
+    const [nonce, gas, snapshot, coin] = await Promise.all([
+      nextNonce(),
+      estimateGas(),
+      this.feeSnapshot(0),
+      waiting ? this.coinSince(account.address, waiting.atHeight) : 0n,
+    ]);
     const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
     if (opts?.maxFee !== undefined) assertUnderCeiling(fees, opts.maxFee / gas);
+    const most = gas * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice);
+    if (waiting && coin < waiting.cost + value + most) throw new CoinShort(coin, most);
     opts?.beforeSign?.();
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };

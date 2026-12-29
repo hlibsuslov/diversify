@@ -64,6 +64,8 @@ const Env = z.object({
   DIVERSIFY_POLL_MS: z.coerce.number().int().min(500).default(4000),
   // Polling slows to this when no deposit or open execution was seen for a while; it speeds back up on activity.
   DIVERSIFY_POLL_IDLE_MS: z.coerce.number().int().min(500).default(20_000),
+  // The simulator chain only: how long its transactions take to confirm (0 = at once), to watch a send or a buy as on a real chain.
+  DIVERSIFY_SIMULATOR_CONFIRM_MS: z.coerce.number().int().min(0).max(60_000).default(0),
   // always: a long-running service. on_demand: started when needed (laptop), catches up first, defers token-list sync.
   DIVERSIFY_MODE: z.enum(["always", "on_demand"]).default("always"),
   // on_demand/headless runs: exit by itself after this many seconds with nothing left to do (0 = never).
@@ -111,6 +113,7 @@ export interface Config extends Record<KeyField, string | undefined> {
   pollMs: number;
   /** Polling interval while nothing is happening (>= pollMs). */
   pollIdleMs: number;
+  simulatorConfirmMs: number;
   mode: "always" | "on_demand";
   exitWhenIdleSec: number;
   shutdownGraceSec: number;
@@ -198,6 +201,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     chains: e.DIVERSIFY_CHAINS,
     pollMs: e.DIVERSIFY_POLL_MS,
     pollIdleMs: Math.max(e.DIVERSIFY_POLL_IDLE_MS, e.DIVERSIFY_POLL_MS),
+    simulatorConfirmMs: e.DIVERSIFY_SIMULATOR_CONFIRM_MS,
     mode: e.DIVERSIFY_MODE,
     exitWhenIdleSec: e.DIVERSIFY_EXIT_WHEN_IDLE_SEC,
     shutdownGraceSec: e.DIVERSIFY_SHUTDOWN_GRACE_SEC,

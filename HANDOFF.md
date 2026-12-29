@@ -1,5 +1,40 @@
 # HANDOFF
 
+## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
+
+- Fixed, failing tests first: with live trading switched off, what was confirmed live and not signed yet was filled on paper and shown as confirmed. Every withdrawal,
+  purchase by hand, conversion and close of token accounts now fails instead, gives strategies' coin back and can be retried (`onlyForReal` in the executor).
+- Fixed: a recipient's token account closed after a send was queued was opened again with strategies' coin. Free coin pays it now, or the asset fails by name.
+- The owner accepted ADR 0035 on 2026-12-29. #172 is merged in.
+- Open, the same false "done" elsewhere, by reading the code: the purchase after a bridge takes the mode of the moment it starts (`startBuy` in `bridge.ts`), and
+  the buys of a one-time run confirmed live are filled on paper once live is off.
+- Next, each as its own pull request after #173: gas of a single EVM withdrawal is not checked before it is signed; removing an address from the book doesn't stop
+  what is queued to it. Then the smallest live test, as below.
+- CI: `parallel-speed` ("shared forwards", limit 40 s) took 44.8 s once. 56 runs here with this change and 56 without it gave 28 to 36 s, the same spread, so its
+  limit was left alone. Re-running only the failed shard doesn't help: the coverage job merges the report of the first attempt. It takes a new run.
+
+## 2026-12-29 13:38 — Send many: what the review found (Claude, feat/send-many-backend)
+
+- Fixed, each with a failing test first: gas that rose between queueing and signing (nothing is signed on an EVM chain that the coin can't pay for beside what waits;
+  "max" waits for the tokens and is measured again); rent of a shared Solana transaction goes to the asset that opened the account; with live off, what is sent is
+  still followed, lowest nonce first; only the owner's own request shares the wallet (`params.ownersSend`), not a key's, a closing strategy's or an approved request's.
+- An address confirmed with the master password and not saved was accepted by `/api/withdraw`, and then the transfer failed. It is remembered for that send now
+  (`params.confirmedTo`). ADR 0035 says what stops a send: the emergency stop does not, as for every withdrawal of the owner's.
+- Open, also on `main`: a single withdrawal of a token is signed even when the coin can't pay for its gas; the node then refuses it until coin arrives.
+- Nothing was sent for real.
+
+## 2026-12-29 12:36 — Many assets in one send, and who chose a strategy's wallet (Claude, feat/send-many-backend)
+
+- `POST /api/withdraw/group` with an estimate, a status and the stream event `send_group`: one request, one password check, one write. Solana packs six tokens a
+  transaction, four in flight; EVM takes consecutive nonces, 16 in flight; the coin goes last. [ADR 0035](docs/adr/0035-one-send-of-many-assets.md) is accepted:
+  it lets the transfers of one send share the wallet, nothing else. Contract for the panel: [send-many.md](docs/design/send-many.md).
+- 20 tokens and the coin, simulated confirmations: Solana 66 → 8 s, BNB Smart Chain 15 → 6 s, Ethereum 252 → 25 s. `DIVERSIFY_SIMULATOR_CONFIRM_MS=3000` shows it.
+- The slow send of last night: 50 of its 192 s were the engine's; the rest was the panel's wait for reads (#170) while the server's own Solana endpoint refused them,
+  most likely a temporary rate limit. The log now says so when it happens (`rpc.limited`).
+- MCP: `create_strategy` names a wallet nobody chose and says that purchases stay on it; `update_strategy` and `set_strategy_enabled` too.
+- Next: the panel's send window moves to the group (feat/send-many-ui). Open: no real send was made. The smallest live test is two cheap
+  tokens and a little SOL to an own address, then the same on BNB Smart Chain.
+
 ## 2026-12-29 12:28 — The owner's panel refinements, ready to merge later (Claude, feat/panel-refinements)
 
 - The three interface commits of `feat/deposit-networks-ui` that main lacked, on top of #171: a new page starts at the top, the appearance settings

@@ -37,6 +37,8 @@ export class ChainRegistry {
     this.config = config;
     this.store = store;
     this.venueLog = venueLog;
+    // Slow like a real chain, it also packs the tokens of a send as Solana does: what the panel shows is what the owner will see.
+    if (config.simulatorConfirmMs > 0) Object.assign(this.mock, { confirmMs: config.simulatorConfirmMs, sweepMax: 6 });
   }
 
   /** The Uniswap Trading API is offered on this chain: a Universal Router is pinned for it (Ethereum, BNB Chain). */

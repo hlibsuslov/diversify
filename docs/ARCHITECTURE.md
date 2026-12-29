@@ -115,7 +115,8 @@ flowchart LR
   enabled wallet and an allowed recipient: without them the never-sent transaction is dropped for good and the row is judged like
   one that was never signed. Two settings
   let the token-paid buys of one Solana batch, and transactions that forward several bought tokens, share their wallet:
-  each claims its input, fee and rent first (`engine/wallet-work.ts`, ADR 0015). On EVM an
+  each claims its input, fee and rent first (`engine/wallet-work.ts`, ADR 0015). The transfers of one send of several assets
+  (`POST /api/withdraw/group`) share it too, on Solana six tokens a transaction, on EVM on consecutive nonces ([ADR 0035](adr/0035-one-send-of-many-assets.md)). On EVM an
   approval covers every open buy of the wallet from that token (at most its balance, never unlimited), and a swap uses an
   allowance only when it covers them all, so no buy spends what another one's swap relies on. The swap after its
   approval is simulated at the approval's block and signed above the approval's nonce.

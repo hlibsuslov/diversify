@@ -155,18 +155,18 @@ describe("a sweep: several tokens to one recipient in one transaction", () => {
     for (const [what, over] of bad) await expect(assertSafeSweepTx(decoded(tx!), { ...ok, ...over }), what).rejects.toThrow();
   });
 
-  it("reads what the recipient got of every token from one answer", async () => {
+  it("reads what the recipient got of every token, and the rent of the account each opened, from one answer", async () => {
     const meta = {
       err: null,
       fee: 5_000,
-      preBalances: [10_000_000, 0, 0, 0, 0],
-      postBalances: [9_995_000, 0, 0, 0, 0],
-      preTokenBalances: [tokenEntry(1, MINTS[0]!, WALLET.address, 10), tokenEntry(3, MINTS[1]!, WALLET.address, 20)],
+      preBalances: [10_000_000, 0, 0, 0, 2_039_280],
+      postBalances: [7_955_720, 0, 2_039_280, 0, 2_039_280],
+      preTokenBalances: [tokenEntry(1, MINTS[0]!, WALLET.address, 10), tokenEntry(3, MINTS[1]!, WALLET.address, 20), tokenEntry(4, MINTS[1]!, COLD, 1)],
       postTokenBalances: [
         tokenEntry(1, MINTS[0]!, WALLET.address, 0),
         tokenEntry(2, MINTS[0]!, COLD, 10),
         tokenEntry(3, MINTS[1]!, WALLET.address, 0),
-        tokenEntry(4, MINTS[1]!, COLD, 19),
+        tokenEntry(4, MINTS[1]!, COLD, 20),
       ],
     };
     const net = await network(
@@ -184,7 +184,7 @@ describe("a sweep: several tokens to one recipient in one transaction", () => {
     const { tx } = await d.buildSweep(WALLET.address, COLD, items(2), "standard");
     const signed = await d.sign(tx!, WALLET.secret, { feeLevel: "standard" });
     const status = await d.getTxStatus(signed, { owner: COLD, asset: MINTS[0]!, also: [MINTS[1]!] });
-    expect(status).toMatchObject({ state: "confirmed", amountOut: 10n, alsoOut: [19n] });
+    expect(status).toMatchObject({ state: "confirmed", fee: 2_044_280n, amountOut: 10n, alsoOut: [19n], rents: [2_039_280n, 0n] });
     expect(net.calls("getTransaction")).toHaveLength(1);
   });
 });

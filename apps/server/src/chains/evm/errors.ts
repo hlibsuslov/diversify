@@ -77,6 +77,9 @@ export function errorText(err: unknown): string {
   return parts.join(" | ").toLowerCase();
 }
 
+/** A contract chooses the text it reverts with, and a node repeats it: stored and shown as one short line without control or invisible characters. */
+const shown = (text: string): string => [...text.replace(/[\p{C}\p{Z}]+/gu, " ")].slice(0, 300).join("");
+
 /**
  * One line for an RPC failure: the node's own words (viem's `details`) with viem's summary after them. viem's summary alone
  * names a JSON-RPC error by its code: every -32000 reads "Missing or invalid parameters", whether the node refused a stale
@@ -84,6 +87,10 @@ export function errorText(err: unknown): string {
  */
 export function rpcReason(err: unknown): string {
   if (!(err instanceof BaseError)) return err instanceof Error ? err.message : String(err);
+  return shown(nodeWords(err));
+}
+
+function nodeWords(err: BaseError): string {
   const summary = (err.shortMessage.split("\n")[0] ?? "").trim();
   const said = (err.details?.split("\n")[0] ?? "").trim();
   if (!said || said === summary) return summary;
@@ -128,6 +135,10 @@ function findRevertData(err: unknown): string | null {
 
 /** Human-readable revert reason: Error(string), Panic(uint256), a custom error selector, or the RPC message. */
 export function revertReason(err: unknown): string {
+  return shown(reasonOf(err));
+}
+
+function reasonOf(err: unknown): string {
   if (err instanceof BaseError) {
     const reverted = err.walk((e) => e instanceof ContractFunctionRevertedError);
     if (reverted instanceof ContractFunctionRevertedError) {
@@ -145,5 +156,5 @@ export function revertReason(err: unknown): string {
     }
   }
   const message = err instanceof BaseError ? err.shortMessage : err instanceof Error ? err.message : String(err);
-  return message.split("\n")[0]?.slice(0, 300) ?? "unknown error";
+  return message.split("\n")[0] ?? "unknown error";
 }

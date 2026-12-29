@@ -10,6 +10,8 @@ import {
   REPAIR_CONFIRMATION,
   type Execution,
   type RepairResult,
+  type SendGroup,
+  type SendGroupEstimate,
   type Strategy,
   type Wallet,
   type WithdrawEstimate,
@@ -20,6 +22,7 @@ import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { fundingSources } from "../src/api/funding.ts";
 import { walletResiduals } from "../src/engine/residuals.ts";
+import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { insertBridgeOp } from "../src/db/bridge-store.ts";
 import { archiveStrategy } from "../src/engine/lifecycle.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
@@ -656,5 +659,170 @@ describe("POST /api/withdraw takes only the free balance", () => {
     })!;
     expect(walletClaims(app.store, w.id).get(NATIVE)).toBe(1030n);
     expect(coinClaimedByOthers(app.store, sent)).toBe(0n);
+  });
+});
+
+describe("a send of several assets takes only the free balance", () => {
+  const GROUP = "send-many-1";
+  const group = (items: [asset: string, amount: string][], extra: Record<string, unknown> = {}) => ({
+    walletId: w.id,
+    to: COLD,
+    items: items.map(([asset, amount]) => ({ asset, amount })),
+    ...extra,
+  });
+  const send = <T = SendGroup>(items: [string, string][], extra: Record<string, unknown> = {}) =>
+    call<T>("POST", "/api/withdraw/group", group(items, { confirm: true, groupId: GROUP, ...extra }));
+  const stateOf = (g: SendGroup) => Object.fromEntries(g.items.map((i) => [i.asset, i.refusal ?? i.state]));
+  const drive = async (g: SendGroup) => {
+    for (const i of g.items) if (i.executionId) await app.executor.drive(i.executionId);
+    return (await call<SendGroup>("GET", `/api/withdraw/group/${GROUP}`)).body;
+  };
+
+  it("what is credited is refused by name and the rest goes; the estimate says the same before", async () => {
+    live();
+    app.chains.mock.injectDeposit(w.address, mETH, E18);
+    const items: [string, string][] = [
+      [mUSD, USD(5).toString()],
+      [mETH, "max"],
+      [mBTC, "max"],
+    ];
+    const estimate = (await call<SendGroupEstimate>("POST", "/api/withdraw/group/estimate", group(items))).body;
+    expect(estimate.items.map((i) => [i.asset, i.refusal?.code ?? null, i.refusal?.passwordHelps ?? null, i.free])).toEqual([
+      [mUSD, "committed_funds", true, USD(4).toString()],
+      [mETH, null, null, E18.toString()],
+      [mBTC, "nothing_to_send", false, "0"],
+    ]);
+    expect(executions()).toBe(0);
+
+    const { body: sent } = await send(items);
+    expect(stateOf(sent)).toEqual({ [mUSD]: "committed_funds", [mETH]: "waiting", [mBTC]: "nothing_to_send" });
+    expect(sent.items.map((i) => i.asset)).toEqual([mUSD, mETH, mBTC]);
+    expect(executions()).toBe(1);
+    expect(openSum()).toBe(USD(6));
+    expect(await drive(sent)).toMatchObject({ state: "partial", counts: { confirmed: 1, refused: 2 } });
+  });
+
+  it("every asset refused: 409 with the first reason, and no group", async () => {
+    live();
+    const res = await send<Err>([
+      [mUSD, USD(5).toString()],
+      [mBTC, "max"],
+    ]);
+    expect(res).toMatchObject({ status: 409, body: { error: "committed_funds" } });
+    expect(res.body.message).toContain("4");
+    expect(executions()).toBe(0);
+    expect((await call("GET", `/api/withdraw/group/${GROUP}`)).status).toBe(404);
+  });
+
+  it("with the master password it takes credits of a token and of the coin, once, and the books balance to the fee", async () => {
+    live();
+    app.store.addCredit({ id: "c-coin", strategyId: s.id, walletId: w.id, depositId: null, asset: NATIVE, amount: (E18 / 2n).toString() });
+    const items: [string, string][] = [
+      [mUSD, USD(5).toString()],
+      [NATIVE, ((E18 * 3n) / 4n).toString()],
+    ];
+    const wrong = await send<Err>(items, { spendCommitted: { password: "nope" } });
+    expect(wrong).toMatchObject({ status: 403, body: { error: "bad_password" } });
+    expect(executions()).toBe(0);
+
+    const { body: sent } = await send(items, { spendCommitted: { password: PASSWORD } });
+    expect(stateOf(sent)).toEqual({ [mUSD]: "waiting", [NATIVE]: "waiting" });
+    // The same request again takes nothing more.
+    expect((await send(items, { spendCommitted: { password: PASSWORD } })).body.items.map((i) => i.executionId)).toEqual(sent.items.map((i) => i.executionId));
+    expect(openSum()).toBe(USD(5));
+    const done = await drive(sent);
+    expect(done.state).toBe("done");
+    for (const asset of [mUSD, NATIVE])
+      expect(
+        reconcileStrategy(app.store, s.id)!.assets.find((a) => a.asset === asset),
+        asset,
+      ).toMatchObject({ unexplained: "0" });
+    // The two fees came out of the coin's free part and what the credits gave for them came back.
+    expect(sumOf(NATIVE)).toBe(E18 / 4n - 2n * FEE);
+  });
+
+  it("nothing sent of an asset gives back what it took, and leaves the others alone", async () => {
+    live();
+    app.chains.mock.injectDeposit(w.address, mETH, E18);
+    const { body: sent } = await send(
+      [
+        [mUSD, USD(5).toString()],
+        [mETH, "max"],
+      ],
+      { spendCommitted: { password: PASSWORD } },
+    );
+    expect(openSum()).toBe(USD(5));
+    expect((await call("POST", `/api/executions/${sent.items[0]!.executionId}/cancel`)).status).toBe(200);
+    expect(openSum()).toBe(USD(6));
+    const done = await drive(sent);
+    expect(stateOf(done)).toEqual({ [mUSD]: "failed", [mETH]: "confirmed" });
+    expect(done.items.map((i) => i.canRetry)).toEqual([false, false]);
+  });
+
+  it("paper mode takes no strategy's money, whatever the password", async () => {
+    const res = await send<Err>([[mUSD, USD(5).toString()]], { spendCommitted: { password: PASSWORD } });
+    expect(res).toMatchObject({ status: 409, body: { error: "committed_funds" } });
+    expect(openSum()).toBe(USD(6));
+  });
+
+  it("a new recipient needs the password, once for both questions, and is saved when asked", async () => {
+    live();
+    const NEW = "0x2222222222222222222222222222222222222222";
+    const verify = vi.spyOn(app.vault, "verifyPassword");
+    const items: [string, string][] = [[mUSD, USD(5).toString()]];
+    expect((await send<Err>(items, { to: NEW })).body.error).toBe("not_in_address_book");
+    const res = await send(items, { to: NEW, confirmNewAddress: { password: PASSWORD, saveAs: "New" }, spendCommitted: { password: PASSWORD } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(app.store.getExecution(res.body.items[0]!.executionId!)!.toAddress).toBe(NEW);
+  });
+
+  it("the same id with another recipient, amount or asset is another send: refused, and nothing is queued", async () => {
+    live();
+    await send([[mUSD, USD(1).toString()]]);
+    for (const items of [[[mUSD, USD(2).toString()]], [[NATIVE, USD(1).toString()]], [[mUSD, "max"]]] as [string, string][][])
+      expect(await send<Err>(items)).toMatchObject({ status: 409, body: { error: "group_differs" } });
+    expect(executions()).toBe(1);
+  });
+
+  it("two of the same request at once make one group", async () => {
+    live();
+    const [a, b] = await Promise.all([send([[mUSD, "max"]]), send([[mUSD, "max"]])]);
+    expect(a.body.items[0]!.executionId).toBe(b.body.items[0]!.executionId);
+    expect(executions()).toBe(1);
+  });
+
+  it("a switch or the address book changed while the chain answered: nothing is sent", async () => {
+    live();
+    const facts = app.chains.mock.transferFacts.bind(app.chains.mock);
+    const meanwhile = (change: () => void) =>
+      vi.spyOn(app.chains.mock, "transferFacts").mockImplementationOnce(async (...a) => {
+        const out = await facts(...a);
+        change();
+        return out;
+      });
+    meanwhile(() => app.store.updateSettings({ tradingMode: "paper" }));
+    expect((await send<Err>([[mUSD, "max"]])).status).toBe(409);
+    live();
+    expect(executions()).toBe(0);
+    // The address book is asked again before the signature.
+    meanwhile(() => app.store.setKv(BOOK_KEY, []));
+    const done = await drive((await send([[mUSD, "max"]])).body);
+    expect(done).toMatchObject({ state: "failed", transactions: [] });
+  });
+
+  it("refuses what is no send at all: an asset twice, the wallet itself, a burn address", async () => {
+    const bad = async (extra: Record<string, unknown>, items: [string, string][] = [[mUSD, "max"]]) => (await send<Err>(items, extra)).body.error;
+    expect(
+      await bad({}, [
+        [mUSD, "1"],
+        [mUSD, "2"],
+      ]),
+    ).toBe("duplicate_asset");
+    expect(await bad({ to: w.address })).toBe("same_wallet");
+    expect(await bad({ to: "0x000000000000000000000000000000000000dEaD" })).toBe("blocked_address");
+    expect(await bad({ to: "0x-not-an-address-at-all" })).toBe("bad_address");
+    expect(await bad({ walletId: "nope" })).toBe("not_found");
+    expect(executions()).toBe(0);
   });
 });

@@ -1139,6 +1139,15 @@
    "read": true
   },
   {
+   "route": "GET /api/withdraw/group/:groupId",
+   "params": "GET /api/convert/:groupId params",
+   "response": {
+    "200": "GET /api/withdraw/group/:groupId 200"
+   },
+   "keys": [],
+   "read": true
+  },
+  {
    "route": "GET /api/withdrawals/:groupId",
    "params": "GET /api/convert/:groupId params",
    "response": {
@@ -2378,6 +2387,32 @@
    },
    "rateLimit": {
     "max": 30,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
+   "route": "POST /api/withdraw/group",
+   "body": "POST /api/withdraw/group body",
+   "response": {
+    "200": "GET /api/withdraw/group/:groupId 200"
+   },
+   "rateLimit": {
+    "max": 30,
+    "timeWindow": "1 minute"
+   },
+   "keys": [],
+   "read": false
+  },
+  {
+   "route": "POST /api/withdraw/group/estimate",
+   "body": "POST /api/withdraw/group/estimate body",
+   "response": {
+    "200": "POST /api/withdraw/group/estimate 200"
+   },
+   "rateLimit": {
+    "max": 120,
     "timeWindow": "1 minute"
    },
    "keys": [],
@@ -26991,6 +27026,295 @@
    ],
    "type": "object"
   },
+  "GET /api/withdraw/group/:groupId 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "chain": {
+     "enum": [
+      "ethereum",
+      "bsc",
+      "solana",
+      "sepolia",
+      "bsc-testnet",
+      "solana-devnet",
+      "mock"
+     ],
+     "type": "string"
+    },
+    "counts": {
+     "additionalProperties": false,
+     "properties": {
+      "confirmed": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "failed": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "preparing": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "refused": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "sent": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "total": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "unknown": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "waiting": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      }
+     },
+     "required": [
+      "total",
+      "waiting",
+      "preparing",
+      "sent",
+      "confirmed",
+      "failed",
+      "unknown",
+      "refused"
+     ],
+     "type": "object"
+    },
+    "feePaid": {
+     "pattern": "^\\d+$",
+     "type": "string"
+    },
+    "feePaidUsd": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "finishedAt": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "groupId": {
+     "type": "string"
+    },
+    "items": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "amount": {
+        "pattern": "^\\d+$",
+        "type": "string"
+       },
+       "asset": {
+        "type": "string"
+       },
+       "canRetry": {
+        "type": "boolean"
+       },
+       "decimals": {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "type": "integer"
+       },
+       "error": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "executionId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "explorerUrl": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "hash": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "received": {
+        "anyOf": [
+         {
+          "pattern": "^\\d+$",
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "refusal": {
+        "anyOf": [
+         {
+          "enum": [
+           "nothing_to_send",
+           "not_available",
+           "committed_funds",
+           "fee_not_free",
+           "frozen",
+           "transfer_hook",
+           "not_transferable"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "state": {
+        "enum": [
+         "waiting",
+         "preparing",
+         "sent",
+         "confirmed",
+         "failed",
+         "unknown",
+         "refused"
+        ],
+        "type": "string"
+       },
+       "symbol": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "asset",
+       "symbol",
+       "decimals",
+       "amount",
+       "received",
+       "state",
+       "hash",
+       "explorerUrl",
+       "error",
+       "refusal",
+       "executionId",
+       "canRetry"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "mode": {
+     "enum": [
+      "paper",
+      "live"
+     ],
+     "type": "string"
+    },
+    "startedAt": {
+     "type": "string"
+    },
+    "state": {
+     "enum": [
+      "sending",
+      "done",
+      "partial",
+      "failed"
+     ],
+     "type": "string"
+    },
+    "to": {
+     "type": "string"
+    },
+    "transactions": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "assets": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "explorerUrl": {
+        "type": "string"
+       },
+       "hash": {
+        "type": "string"
+       },
+       "sentAt": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "state": {
+        "enum": [
+         "sent",
+         "confirmed",
+         "failed",
+         "unknown"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "hash",
+       "explorerUrl",
+       "state",
+       "assets",
+       "sentAt"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "walletId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "groupId",
+    "walletId",
+    "chain",
+    "to",
+    "mode",
+    "state",
+    "counts",
+    "items",
+    "transactions",
+    "feePaid",
+    "feePaidUsd",
+    "startedAt",
+    "finishedAt"
+   ],
+   "type": "object"
+  },
   "GET /api/withdrawals/:groupId 200": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "additionalProperties": false,
@@ -42515,6 +42839,397 @@
     "amount",
     "to",
     "confirm"
+   ],
+   "type": "object"
+  },
+  "POST /api/withdraw/group body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "confirm": {
+     "const": true,
+     "type": "boolean"
+    },
+    "confirmNewAddress": {
+     "additionalProperties": false,
+     "properties": {
+      "password": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "saveAs": {
+       "maxLength": 64,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "password"
+     ],
+     "type": "object"
+    },
+    "groupId": {
+     "maxLength": 100,
+     "minLength": 8,
+     "type": "string"
+    },
+    "items": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "amount": {
+        "anyOf": [
+         {
+          "pattern": "^\\d+$",
+          "type": "string"
+         },
+         {
+          "const": "max",
+          "type": "string"
+         }
+        ]
+       },
+       "asset": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "asset",
+       "amount"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "minItems": 1,
+     "type": "array"
+    },
+    "spendCommitted": {
+     "additionalProperties": false,
+     "properties": {
+      "password": {
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "password"
+     ],
+     "type": "object"
+    },
+    "to": {
+     "maxLength": 64,
+     "minLength": 20,
+     "type": "string"
+    },
+    "walletId": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "walletId",
+    "to",
+    "items",
+    "confirm",
+    "groupId"
+   ],
+   "type": "object"
+  },
+  "POST /api/withdraw/group/estimate body": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "items": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "amount": {
+        "anyOf": [
+         {
+          "pattern": "^\\d+$",
+          "type": "string"
+         },
+         {
+          "const": "max",
+          "type": "string"
+         }
+        ]
+       },
+       "asset": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "asset",
+       "amount"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "minItems": 1,
+     "type": "array"
+    },
+    "to": {
+     "maxLength": 64,
+     "minLength": 20,
+     "type": "string"
+    },
+    "walletId": {
+     "minLength": 1,
+     "type": "string"
+    }
+   },
+   "required": [
+    "walletId",
+    "to",
+    "items"
+   ],
+   "type": "object"
+  },
+  "POST /api/withdraw/group/estimate 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "chain": {
+     "enum": [
+      "ethereum",
+      "bsc",
+      "solana",
+      "sepolia",
+      "bsc-testnet",
+      "solana-devnet",
+      "mock"
+     ],
+     "type": "string"
+    },
+    "coinLeft": {
+     "pattern": "^\\d+$",
+     "type": "string"
+    },
+    "fee": {
+     "additionalProperties": false,
+     "properties": {
+      "accountsToOpen": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "decimals": {
+       "maximum": 9007199254740991,
+       "minimum": -9007199254740991,
+       "type": "integer"
+      },
+      "expected": {
+       "pattern": "^\\d+$",
+       "type": "string"
+      },
+      "expectedUsd": {
+       "anyOf": [
+        {
+         "minimum": 0,
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "rent": {
+       "pattern": "^\\d+$",
+       "type": "string"
+      },
+      "reserved": {
+       "pattern": "^\\d+$",
+       "type": "string"
+      },
+      "symbol": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "symbol",
+      "decimals",
+      "expected",
+      "expectedUsd",
+      "reserved",
+      "rent",
+      "accountsToOpen"
+     ],
+     "type": "object"
+    },
+    "items": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "amount": {
+        "pattern": "^\\d+$",
+        "type": "string"
+       },
+       "amountUsd": {
+        "anyOf": [
+         {
+          "minimum": 0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "asset": {
+        "type": "string"
+       },
+       "committed": {
+        "pattern": "^\\d+$",
+        "type": "string"
+       },
+       "decimals": {
+        "maximum": 9007199254740991,
+        "minimum": -9007199254740991,
+        "type": "integer"
+       },
+       "free": {
+        "pattern": "^\\d+$",
+        "type": "string"
+       },
+       "receives": {
+        "anyOf": [
+         {
+          "pattern": "^\\d+$",
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "refusal": {
+        "anyOf": [
+         {
+          "additionalProperties": false,
+          "properties": {
+           "code": {
+            "enum": [
+             "nothing_to_send",
+             "not_available",
+             "committed_funds",
+             "fee_not_free",
+             "frozen",
+             "transfer_hook",
+             "not_transferable"
+            ],
+            "type": "string"
+           },
+           "message": {
+            "type": "string"
+           },
+           "passwordHelps": {
+            "type": "boolean"
+           }
+          },
+          "required": [
+           "code",
+           "message",
+           "passwordHelps"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "symbol": {
+        "type": "string"
+       },
+       "warnings": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "code": {
+           "enum": [
+            "transfer_fee",
+            "transfer_tax"
+           ],
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "code",
+          "message"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "asset",
+       "symbol",
+       "decimals",
+       "amount",
+       "amountUsd",
+       "receives",
+       "free",
+       "committed",
+       "refusal",
+       "warnings"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "mode": {
+     "enum": [
+      "paper",
+      "live"
+     ],
+     "type": "string"
+    },
+    "newAddress": {
+     "type": "boolean"
+    },
+    "ready": {
+     "maximum": 9007199254740991,
+     "minimum": -9007199254740991,
+     "type": "integer"
+    },
+    "seconds": {
+     "maximum": 9007199254740991,
+     "minimum": -9007199254740991,
+     "type": "integer"
+    },
+    "to": {
+     "type": "string"
+    },
+    "transactions": {
+     "maximum": 9007199254740991,
+     "minimum": -9007199254740991,
+     "type": "integer"
+    },
+    "walletId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "walletId",
+    "chain",
+    "to",
+    "mode",
+    "newAddress",
+    "items",
+    "ready",
+    "fee",
+    "transactions",
+    "seconds",
+    "coinLeft"
    ],
    "type": "object"
   },

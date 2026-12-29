@@ -29,7 +29,7 @@ diversify: your engine from the terminal
   diversify status                           who you are, the trading mode, the vault
   diversify stop --reason "..."              stop buying now
   diversify api GET /api/overview            any request to the engine's API
-  diversify commands [words]                 all 179 commands, or those about something
+  diversify commands [words]                 all 181 commands, or those about something
   diversify help <command>                   one command and its options
 
 Options for every command:
@@ -1001,6 +1001,27 @@ Send from a wallet to an address. Send from a wallet to an address. It asks for 
 - `--spend-committed`: Take money credited to strategies too, when the free balance is not enough.
 - `--idempotency-key <text>`: Repeating the call with the same key returns the first result instead of doing it twice.
 - `--password <-|@file>` (secret)
+
+### withdraw-many
+
+Send several assets from a wallet at once. Send several assets from a wallet to one address, together. It asks for consent, because it moves money or lets it move.
+
+- `--wallet-id <text>` (required): Wallet id as returned by the list tools.
+- `--assets <a,b,…>` (required): What to send, one each.
+- `--to <text>` (required): The recipient's address.
+- `--new-address`: The recipient is not in the address book yet.
+- `--save-as <text>`: With newAddress.
+- `--spend-committed`: Take money credited to strategies too, when the free balance is not enough.
+- `--idempotency-key <text>`: Repeating the call with the same key returns the first result instead of doing it twice.
+- `--password <-|@file>` (secret)
+
+### estimate-withdraw-many
+
+Fee, time and refusals of a send of several assets. Fee, time and refusals of a send of several assets. It asks nothing.
+
+- `--wallet-id <text>` (required): Wallet id as returned by the list tools.
+- `--assets <a,b,…>` (required): What to send, one each.
+- `--to <text>` (required): The recipient's address.
 
 ### estimate-withdrawal
 

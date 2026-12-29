@@ -45,6 +45,7 @@ import {
   clearSessionCookie,
   eventVisibleTo,
   HttpError,
+  isOwner,
   requireAdmin,
   requireOwner as requireOwnerFor,
   setSessionCookie,
@@ -53,10 +54,27 @@ import {
 } from "./request.ts";
 import { vaultStatus } from "./vault-status.ts";
 import { NOT_CONVERSION } from "../db/store.ts";
+import { sendGroupView } from "../engine/send-group.ts";
 import { getBridgeOp, publicBridgeOp } from "../db/bridge-store.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 const Ok = z.object({ ok: z.literal(true) });
+/** A stream tells of a send as a whole at most this often: a group of 60 changes a few hundred times. */
+const SEND_GROUP_EVENT_MS = 250;
+/** Tells of a send of several assets as a whole, once for all that changed within a moment. */
+function sendGroupTeller(app: App, tell: (e: StreamEvent) => void): { changed: (groupId: string) => void; stop: () => void } {
+  const timers = new Map<string, NodeJS.Timeout>();
+  const now = (groupId: string) => {
+    timers.delete(groupId);
+    const group = sendGroupView(app.store, groupId);
+    if (group) tell({ type: "send_group", group });
+  };
+  return {
+    changed: (id) => void (timers.has(id) || timers.set(id, setTimeout(now, SEND_GROUP_EVENT_MS, id))),
+    stop: () => timers.forEach((t) => clearTimeout(t)),
+  };
+}
+
 const authLimit = { rateLimit: { max: 20, timeWindow: "1 minute" } };
 
 /** RPC URLs often hold an API key: an API key client (an AI agent) sees only where they point. */
@@ -269,11 +287,15 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
       reply.raw.end();
       return true;
     };
+    const sends = sendGroupTeller(app, (e) => {
+      if (!ended()) reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
+    });
     const unsubscribe = app.bus.subscribe((e) => {
       if (ended()) return;
       if (e.type === "event" && !eventVisibleTo(req.principal, e.event)) return;
       reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
       // A move's steps are logged: the move itself follows, as the bridge list gives it, so a screen can show it at once.
+      if (e.type === "execution" && e.execution.kind === "withdraw" && e.execution.groupId && isOwner(req)) sends.changed(e.execution.groupId);
       const op = e.type === "event" && /^(bridge|lanes)\./.test(e.event.type) ? moveOfEvent(app, e.event.data) : null;
       if (op) reply.raw.write(`data: ${JSON.stringify({ type: "move", move: op } satisfies StreamEvent)}\n\n`);
     });
@@ -282,6 +304,7 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
     }, 20_000);
     const stop = () => {
       clearInterval(ping);
+      sends.stop();
       unsubscribe();
     };
     req.raw.on("close", stop);

@@ -9,6 +9,11 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- Many assets go from one wallet to one address at once: 20 tokens and SOL in about 8 seconds instead of a minute, with one password check and the reason for
+  each asset that can't go. In the terminal as `diversify withdraw-many`; the panel's window follows.
+
 ### Changed
 
 - The result of a transfer is compact: a line per asset with its explorer link, and the buttons stay in view under a long list.
@@ -17,7 +22,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Fixed
 
 - A page opened from the navigation starts at its top. Going back keeps your place.
+- An AI agent that sets up a strategy is told when nobody chose its wallet and that purchases stay there, and to ask you before it turns the strategy on.
+- With live trading switched off in the middle, a send, a purchase by hand or a conversion that was not signed yet fails and says so: it was shown as done.
 - Sending all of a wallet's SOL goes out: it was refused by the engine's own check before it was signed.
+- A send to a new address you confirm with the master password goes out without saving the address too: it was accepted and then failed.
 - Sending several assets no longer waits for the wallet to be read again after each one: on a busy Solana node that took most of the time.
 
 ## [0.4.0] - 2026-12-29

@@ -383,6 +383,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_MODE` | `always` | `always` (a service that stays up) or `on_demand` (catch up with the chains first, readiness at `GET /api/ready`). |
 | `DIVERSIFY_EXIT_WHEN_IDLE_SEC` | `0` | In on-demand runs, exit after this many seconds with nothing left to do (`0` = never). |
 | `DIVERSIFY_POLL_MS` / `DIVERSIFY_POLL_IDLE_MS` | `4000` / `20000` | Deposit scan interval while active, and while nothing is happening. |
+| `DIVERSIFY_SIMULATOR_CONFIRM_MS` | `0` | The simulator only: how long its transactions take to confirm. |
 | `DIVERSIFY_PARALLEL_LEGS` / `DIVERSIFY_SWEEP` | `false` / `false` | Solana: up to four buys of one batch at a time; up to six bought tokens forwarded in one transaction ([ADR 0015](docs/adr/0015-parallel-legs-and-sweeps.md)). |
 | `DIVERSIFY_SESSION_HOURS` | `12` | Owner session lifetime. |
 | `DIVERSIFY_COOKIE_SECURE` | `false` | Set `true` behind HTTPS. |

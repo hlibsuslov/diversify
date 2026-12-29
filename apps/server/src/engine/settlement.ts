@@ -13,6 +13,7 @@ import {
   withdrawFeeReturnKey,
   withdrawReturnKey,
   withdrawSentBatchId,
+  feeReserveOfRow,
   feeTakeOf,
 } from "./withdrawals.ts";
 
@@ -251,6 +252,27 @@ export function settleSentWithdrawal(store: Store, e: ExecutionRow): bigint | st
 }
 
 /**
+ * A withdrawal that shared its transaction may have cost more than was kept for it: the recipient's account was there when it was queued and
+ * had to be opened after all. That came out of the coin kept for the others, the first of them first: this is `e`'s part, or together they
+ * would give back more than was left. Read once all of them are written.
+ */
+function paidForOthers(store: Store, e: ExecutionRow): bigint {
+  const shared = e.txs.find((t) => t.state === "confirmed")?.sweep ?? [];
+  const left = shared.flatMap((id) => {
+    const row = store.getExecution(id);
+    return row ? [{ id, coin: feeReserveOfRow(row) - BigInt(row.feeNative ?? "0") }] : [];
+  });
+  let over = left.reduce((sum, r) => (r.coin < 0n ? sum - r.coin : sum), 0n);
+  for (const r of left) {
+    if (r.coin <= 0n) continue;
+    const part = r.coin < over ? r.coin : over;
+    if (r.id === e.id) return part;
+    over -= part;
+  }
+  return 0n;
+}
+
+/**
  * What strategies' coin paid toward a withdrawal's fee was the reserve (`feeTake`), not the fee: the fee paid (`feeNative`) is known
  * once its transaction is mined, and the difference, up to what they paid, goes back to them once (to the strategy of the last coin
  * credit taken).
@@ -258,7 +280,7 @@ export function settleSentWithdrawal(store: Store, e: ExecutionRow): bigint | st
 function refundFeeExcess(store: Store, e: ExecutionRow): void {
   const take = feeTakeOf(e);
   if (!take) return;
-  const excess = BigInt(take.reserve) - BigInt(e.feeNative ?? "0");
+  const excess = BigInt(take.reserve) - BigInt(e.feeNative ?? "0") - paidForOthers(store, e);
   const back = excess <= 0n ? 0n : excess < BigInt(take.short) ? excess : BigInt(take.short);
   if (back === 0n) return;
   const last = store.db

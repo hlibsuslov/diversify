@@ -643,3 +643,37 @@ describe("a rate limit costs no more than it has to", () => {
     expect(second! - first!).toBeGreaterThanOrEqual(1_000);
   });
 });
+
+describe("a node that refuses what somebody waits for", () => {
+  it("is said in the log once in ten minutes, with how often, and not for background scans", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    const said: [string, number][] = [];
+    const p = new RpcPool([OWN, PUB], {
+      retryBaseMs: 0,
+      minIntervalMs: 0,
+      onLimited: (label, refused) => said.push([label, refused]),
+      create: (url) =>
+        (async () => {
+          if (url === OWN) throw limited();
+          return { result: url };
+        }) as never,
+    });
+    const ask = (priority: RpcPriority) => withRpcPriority(priority, () => p.transport({ payload: { method: "getBalance" } } as never));
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    await ask(2);
+    later(60_000);
+    expect(said).toEqual([]);
+    // The own node refuses, the public one answers: nothing failed, and yet every read took longer.
+    for (let i = 0; i < 4; i++) {
+      await ask(1);
+      later(60_000);
+    }
+    expect(said).toEqual([["own.example", 1]]);
+    later(10 * 60_000);
+    await ask(0);
+    expect(said).toEqual([
+      ["own.example", 1],
+      ["own.example", 4],
+    ]);
+  });
+});

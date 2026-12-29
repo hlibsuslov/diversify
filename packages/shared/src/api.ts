@@ -9,6 +9,7 @@ import { LaneWait, TopUp, WaitRecord } from "./lanes.ts";
 import { LimitHit, RetryState, SwapFailure } from "./limits.ts";
 import { DEFAULT_PRICING_POLICY, PricingPolicy } from "./pricing-policy.ts";
 import { Schedule, ScheduleInput } from "./schedule.ts";
+import type { SendGroup } from "./send-group.ts";
 import { Sources } from "./sources.ts";
 import { TradabilitySummary, TradingStatus } from "./trading-status.ts";
 
@@ -2004,6 +2005,8 @@ export type StreamEvent =
   | { type: "execution"; execution: Execution }
   /** A move between chains changed (read-only, as GET /api/crosschain/bridges gives it). */
   | { type: "move"; move: BridgeOp }
+  /** A send of several assets went on (as GET /api/withdraw/group/:groupId gives it), at most four times a second each. */
+  | { type: "send_group"; group: SendGroup }
   | { type: "event"; event: EventEntry }
   | { type: "state"; tradingMode: "paper" | "live"; killSwitch: boolean };
 

@@ -38,6 +38,7 @@ import {
   EventCategory,
 } from "@diversify/shared";
 import { DiversifyApiError, type DiversifyClient } from "./client.ts";
+import { placesText } from "./strategy-places.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
 import { basketTools } from "./basket-tools.ts";
@@ -778,11 +779,11 @@ function readTools(): Tool[] {
         const result = await api.patch(`/api/strategies/${encodeURIComponent(strategyId)}`, { enabled }, z.unknown());
         const strategy = Strategy.safeParse(result);
         const name = strategy.success ? `${untrusted(strategy.data.name, 60)} ` : "";
-        let warning = "";
+        let warning = enabled && strategy.success ? await placesText(api, strategy.data) : "";
         if (enabled) {
           try {
             const overview = await api.get("/api/overview", Overview);
-            warning =
+            warning +=
               overview.tradingMode === "live"
                 ? " The engine is in LIVE mode: this strategy can now spend real funds."
                 : " The engine is in paper mode: trades are simulated.";

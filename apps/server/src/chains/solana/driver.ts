@@ -76,6 +76,7 @@ import {
   type TokenAccountStaticBlock,
   type TokenMeta,
   type UiMultiplier,
+  type TransferFacts,
   type TransferFee,
   type TxStatus,
 } from "../types.ts";
@@ -84,6 +85,7 @@ import {
   exactSpendError,
   extractDeposits,
   lamportDelta,
+  openedRent,
   receivedAmount,
   receivedAsset,
   type BalanceMeta,
@@ -269,7 +271,7 @@ export interface SolanaDriverOptions {
   priorityFeeMaxLamports?: number;
   /** The owner's `venues.jupiterOrder` setting, read at every quote so a change applies at once. Default: off. */
   jupiterOrder?: () => VenueSetting;
-  /** Where the order venue says why it did not use a route (the engine's log). */
+  /** The engine's log: why the order venue did not use a route, and that a node refuses requests somebody waits for. */
   onVenue?: VenueLog;
 }
 
@@ -356,6 +358,8 @@ const TransferFeeState = z.looseObject({
   newerTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
   olderTransferFee: z.looseObject({ transferFeeBasisPoints: Int }),
 });
+const FeeRate = z.looseObject({ transferFeeBasisPoints: Int, maximumFee: z.union([z.number(), z.bigint()]).transform(BigInt) });
+const WithheldFee = z.looseObject({ newerTransferFee: FeeRate, olderTransferFee: FeeRate });
 const OwnedTokenAccount = z.object({
   parsed: z.object({ info: z.object({ mint: z.string(), tokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }) }) }),
 });
@@ -428,6 +432,15 @@ const samePinned = (q: SwapQuote, req: SwapQuoteRequest): boolean =>
   !q.venues?.some((v) => req.excludeVenues?.includes(v)) &&
   Date.now() - q.quotedAt <= PINNED_REUSE_MS;
 
+/** A transaction that several transfers share: what each delivered, and the rent of the account it opened. */
+function sharedOutcome(meta: BalanceMeta, watch?: { owner: string; asset: string; also?: readonly string[] }): { alsoOut?: bigint[]; rents?: bigint[] } {
+  if (!watch?.also) return {};
+  return {
+    alsoOut: watch.also.map((asset) => receivedAmount(meta, watch.owner, asset, null, 0n)),
+    rents: [watch.asset, ...watch.also].map((asset) => openedRent(meta, watch.owner, asset)),
+  };
+}
+
 export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind = "solana" as const;
@@ -467,6 +480,8 @@ export class SolanaDriver implements ChainDriver {
       backgroundPaceMs: BACKGROUND_PACE_MS,
       limitedPaceMs: LIMITED_PACE_MS,
       ownPaceMs: LIMITED_PACE_MS,
+      onLimited: (node, refused) =>
+        options.onVenue?.("warn", "rpc.limited", `${node} refuses requests over its limit: reads and transfers wait or go to another node`, { node, refused }),
     });
     this.rpc = createSolanaRpcFromTransport(this.rpcPool.transport);
     this.commitment = options.commitment;
@@ -922,17 +937,18 @@ export class SolanaDriver implements ChainDriver {
 
   private async fetchMint(asset: string): Promise<MintDetails | null> {
     const { value } = await send(this.rpc.getAccountInfo(address(asset), { encoding: "jsonParsed", commitment: this.commitment }));
-    if (!value || (value.owner !== TOKEN_PROGRAM_ADDRESS && value.owner !== TOKEN_2022_PROGRAM)) return null;
-    const parsed = MintInfo.safeParse(value.data);
-    if (!parsed.success) return null;
-    const { info } = parsed.data.parsed;
-    return {
-      programId: value.owner,
-      decimals: info.decimals,
-      mintAuthority: info.mintAuthority,
-      freezeAuthority: info.freezeAuthority,
-      extensions: new Map((info.extensions ?? []).map((e) => [e.extension, e.state])),
-    };
+    return mintDetails(value);
+  }
+
+  /** The same for several, a hundred to a request; what is not a mint is left out. */
+  private async fetchMints(assets: readonly string[]): Promise<Map<string, MintDetails>> {
+    const accounts = await this.parsedAccounts(assets);
+    return new Map(
+      assets.flatMap((asset, i): [string, MintDetails][] => {
+        const mint = mintDetails(accounts[i] ?? null);
+        return mint ? [[asset, mint]] : [];
+      }),
+    );
   }
 
   // ── swaps ──────────────────────────────────────────────────────────────────
@@ -1418,6 +1434,7 @@ export class SolanaDriver implements ChainDriver {
   }
 
   readonly sweepMax = SWEEP_MAX;
+  readonly baseFee = BASE_FEE_LAMPORTS;
 
   async buildSweep(wallet: string, to: string, items: readonly SweepItem[], level: FeeLevel, opts: { atHeight?: bigint } = {}): Promise<Sweep> {
     assertAddress(wallet, "wallet");
@@ -1454,7 +1471,7 @@ export class SolanaDriver implements ChainDriver {
         : held.data.parsed.info.state !== "initialized"
           ? `the wallet's token account is ${held.data.parsed.info.state}`
           : BigInt(held.data.parsed.info.tokenAmount.amount) < p.amount
-            ? "the wallet holds less than was bought"
+            ? "the wallet holds less than this"
             : null;
       if (reason === null) return [{ ...p, opens: value[n * 2 + 1] === null }];
       alone.push({ index: p.index, reason });
@@ -1648,6 +1665,59 @@ export class SolanaDriver implements ChainDriver {
     const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
     const fee = messageFeeLamports(decodeWireTransaction(variantFor(readPayload(probe!), level))) + (await this.accountSetupCost(to, asset));
     return { fee, maxFee: fee };
+  }
+
+  /**
+   * Two requests for up to 49 tokens, and none of getTokenAccountsByOwner: api.mainnet-beta takes 10 of those in 10 s and publicnode none
+   * (2026-12-29), so a send of many assets that asked them asset by asset took minutes.
+   */
+  async transferFacts(wallet: string, to: string, assets: readonly string[], level: FeeLevel, opts: { atHeight?: bigint } = {}): Promise<TransferFacts[]> {
+    assertAddress(wallet, "wallet");
+    assertAddress(to, "recipient");
+    const tokens = assets.filter((a) => a !== NATIVE);
+    for (const a of tokens) assertAddress(a, "asset");
+    const mints = await this.fetchMints(tokens);
+    const known = tokens.flatMap((asset) => {
+      const mint = mints.get(asset);
+      return mint ? [{ asset, mint }] : [];
+    });
+    const atas = await Promise.all(
+      known.flatMap(({ asset, mint }) =>
+        [wallet, to].map(async (owner) => (await findAssociatedTokenPda({ owner: address(owner), tokenProgram: mint.programId, mint: address(asset) }))[0]),
+      ),
+    );
+    const accounts = await this.parsedAccounts([wallet, ...atas], max(opts.atHeight ?? 0n, this.balanceSlot()));
+    const priority = (limit: number) => (level === "economy" ? 0n : (TRANSFER_CU_PRICE[level] * BigInt(limit) + 999_999n) / 1_000_000n);
+    const facts = new Map<string, TransferFacts>();
+    const fact = (asset: string, limit: number, balance: bigint): TransferFacts => {
+      const fee = BASE_FEE_LAMPORTS + priority(limit);
+      return { asset, balance, blocked: null, withheld: null, fee, maxFee: fee, rent: 0n };
+    };
+    facts.set(NATIVE, fact(NATIVE, TRANSFER_CU_LIMIT.native, accounts[0]?.lamports ?? 0n));
+    for (const [n, { asset, mint }] of known.entries()) {
+      const [source, destination] = [accounts[1 + n * 2], accounts[2 + n * 2]];
+      const held = source ? HeldTokens.parse(source.data).parsed.info : null; // the wallet's own account of this mint: unreadable is an error, not a zero
+      const theirs = HeldTokens.safeParse(destination?.data);
+      facts.set(asset, {
+        ...fact(asset, TRANSFER_CU_LIMIT.token, BigInt(held?.tokenAmount.amount ?? "0")),
+        blocked: transferBlock(mint, held?.state ?? null, theirs.success ? theirs.data.parsed.info.state : null),
+        withheld: withheldBy(mint),
+        rent: destination ? 0n : await this.rentOf(recipientAccountSize(mint.programId)),
+      });
+    }
+    const unknown = (asset: string): TransferFacts => ({
+      ...fact(asset, TRANSFER_CU_LIMIT.token, 0n),
+      blocked: { code: "not_transferable", detail: "it is not a token on this chain" },
+    });
+    return assets.map((a) => facts.get(a) ?? unknown(a));
+  }
+
+  /** Accounts as the node parses them, in the order asked; null where nothing is there. */
+  private async parsedAccounts(addresses: readonly string[], atHeight = 0n) {
+    const at = { encoding: "jsonParsed" as const, commitment: this.commitment, ...(atHeight > 0n ? { minContextSlot: atHeight } : {}) };
+    const starts = Array.from({ length: Math.ceil(addresses.length / MULTIPLE_ACCOUNTS_MAX) }, (_, i) => i * MULTIPLE_ACCOUNTS_MAX);
+    const parts = starts.map((i) => addresses.slice(i, i + MULTIPLE_ACCOUNTS_MAX).map((a) => address(a)));
+    return (await Promise.all(parts.map((part) => send(this.rpc.getMultipleAccounts(part, at))))).flatMap((r) => r.value);
   }
 
   // ── simulate / sign / broadcast / status ───────────────────────────────────
@@ -2089,9 +2159,7 @@ export class SolanaDriver implements ChainDriver {
         }
       }
     }
-    const { meta } = tx;
-    const also = watch?.also?.map((asset) => receivedAmount(meta, watch.owner, asset, null, 0n));
-    return { state: "confirmed", fee, height: status.slot, amountOut, ...(also ? { alsoOut: also } : {}) };
+    return { state: "confirmed", fee, height: status.slot, amountOut, ...sharedOutcome(tx.meta, watch) };
   }
 
   private lastHeight: { height: bigint; at: number } | null = null;
@@ -2554,6 +2622,43 @@ function decodeWireTransaction(base64: string) {
   return getTransactionDecoder().decode(getBase64Encoder().encode(base64));
 }
 
+/** What an account says as a mint of either token program; null: it is none. */
+function mintDetails(account: { owner: Address; data: unknown } | null): MintDetails | null {
+  if (!account || (account.owner !== TOKEN_PROGRAM_ADDRESS && account.owner !== TOKEN_2022_PROGRAM)) return null;
+  const parsed = MintInfo.safeParse(account.data);
+  if (!parsed.success) return null;
+  const { info } = parsed.data.parsed;
+  return {
+    programId: account.owner,
+    decimals: info.decimals,
+    mintAuthority: info.mintAuthority,
+    freezeAuthority: info.freezeAuthority,
+    extensions: new Map((info.extensions ?? []).map((e) => [e.extension, e.state])),
+  };
+}
+
+/** Why the token program refuses every transfer of this mint between these two accounts (their states; null: no account). */
+function transferBlock(mint: MintDetails, source: string | null, destination: string | null): TransferFacts["blocked"] {
+  if (source === "frozen") return { code: "frozen", detail: "its issuer froze this wallet's account of it" };
+  if (destination === "frozen") return { code: "frozen", detail: "its issuer froze the recipient's account of it" };
+  if (hookProgram(mint)) return { code: "transfer_hook", detail: "it runs a program of its issuer on every transfer, which is not supported" };
+  if (mint.extensions.has("nonTransferable")) return { code: "not_transferable", detail: "its issuer made it non-transferable" };
+  const pausable = z.looseObject({ paused: z.boolean() }).safeParse(mint.extensions.get("pausableConfig"));
+  if (pausable.success && pausable.data.paused) return { code: "not_transferable", detail: "its issuer paused all transfers of it" };
+  return null;
+}
+
+/** The Token-2022 transfer fee. Two rates are set while one replaces the other, two epochs later: which one a transfer pays is not guessed. */
+function withheldBy(mint: MintDetails): TransferFacts["withheld"] {
+  const config = mint.extensions.get("transferFeeConfig");
+  if (config === undefined) return null;
+  const parsed = WithheldFee.safeParse(config);
+  if (!parsed.success) return "changing";
+  const { newerTransferFee: newer, olderTransferFee: older } = parsed.data;
+  if (newer.transferFeeBasisPoints !== older.transferFeeBasisPoints || newer.maximumFee !== older.maximumFee) return "changing";
+  return newer.transferFeeBasisPoints === 0 ? null : { bps: newer.transferFeeBasisPoints, max: newer.maximumFee };
+}
+
 function hookProgram(mint: MintDetails): string | null {
   const hook = z.looseObject({ programId: z.string().nullable() }).safeParse(mint.extensions.get("transferHook"));
   return hook.success ? hook.data.programId : null;
@@ -2604,6 +2709,7 @@ const BACKGROUND_YIELD_MS = 10_000;
  */
 const LIMITED_BACKGROUND_GAP_MS = 200;
 const LIMITED_MEMORY_MS = 5 * 60_000;
+const LIMITED_SAID_MS = 10 * 60_000;
 /**
  * The same gap before any limit, for this driver's endpoints: one deposit scan is a request per token account, and 25 a second (one per
  * 40 ms) is over what the smallest plan takes (Helius free: 10 a second, helius.dev/docs/billing/rate-limits,
@@ -2702,6 +2808,9 @@ interface Endpoint {
   sendsWaiting: number;
   /** When it last rate limited (0: never): see LIMITED_BACKGROUND_GAP_MS. */
   limitedAt: number;
+  /** Urgent requests it refused that the log has not told of, and when the log last did. */
+  limitedUnsaid: number;
+  limitedSaidAt: number | null;
   /** The earliest start of the next background request, and how many of them are waiting for it. */
   nextBackgroundAt: number;
   backgroundWaiting: number;
@@ -2739,6 +2848,7 @@ export class RpcPool {
   private backgroundPaceMs: number;
   private limitedPaceMs: number;
   private ownPaceMs: number;
+  private onLimited: ((label: string, refused: number) => void) | undefined;
   /** The list holds both own and public endpoints: who is asked first depends on the request (see order()). */
   private tiered: boolean;
 
@@ -2757,6 +2867,8 @@ export class RpcPool {
       limitedPaceMs?: number;
       /** The gap between any two requests to an own endpoint beside public ones, from the start; default the usual one. */
       ownPaceMs?: number;
+      /** Told at most every LIMITED_SAID_MS per endpoint: how many urgent requests (priority 0-1) it refused since the last time. */
+      onLimited?: (label: string, refused: number) => void;
     } = {},
   ) {
     const create = opts.create ?? ((url: string) => createDefaultRpcTransport({ url }));
@@ -2768,6 +2880,7 @@ export class RpcPool {
     this.backgroundPaceMs = opts.backgroundPaceMs ?? 0;
     this.limitedPaceMs = Math.max(this.minIntervalMs, opts.limitedPaceMs ?? 0);
     this.ownPaceMs = opts.ownPaceMs ?? 0;
+    this.onLimited = opts.onLimited;
     this.endpoints = [...new Set(urls)].map((url) => ({
       url,
       label: endpointLabel(url),
@@ -2786,6 +2899,8 @@ export class RpcPool {
       othersSpent: { used: 0, at: 0, over: false },
       sendsWaiting: 0,
       limitedAt: 0,
+      limitedUnsaid: 0,
+      limitedSaidAt: null,
       nextBackgroundAt: 0,
       backgroundWaiting: 0,
       denied: new Map(),
@@ -2884,6 +2999,13 @@ export class RpcPool {
 
   private record(endpoint: Endpoint, method: string, outcome: CapabilityOutcome): void {
     endpoint.outcomes.set(capabilityOf(method), { outcome, at: Date.now() });
+    // Background scans run into the public nodes' limits all day: only what somebody waits for is worth a line.
+    if (outcome !== "rate_limited" || currentRpcPriority() > 1) return;
+    endpoint.limitedUnsaid++;
+    if (endpoint.limitedSaidAt !== null && Math.abs(Date.now() - endpoint.limitedSaidAt) < LIMITED_SAID_MS) return;
+    this.onLimited?.(endpoint.label, endpoint.limitedUnsaid);
+    endpoint.limitedUnsaid = 0;
+    endpoint.limitedSaidAt = Date.now();
   }
 
   /**

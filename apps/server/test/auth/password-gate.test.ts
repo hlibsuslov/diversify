@@ -72,6 +72,27 @@ const CHECKS: Record<string, { url?: () => string; body: (password: string) => u
     url: () => "/api/withdraw",
     body: (password) => ({ walletId: wallet.id, asset: NATIVE, amount: "1000", to: other.address, confirm: true, spendCommitted: { password } }),
   },
+  "POST /api/withdraw/group": {
+    body: (password) => ({
+      walletId: wallet.id,
+      to: address(),
+      items: [{ asset: NATIVE, amount: "1000" }],
+      confirm: true,
+      groupId: "group-12345",
+      confirmNewAddress: { password },
+    }),
+  },
+  "POST /api/withdraw/group (spendCommitted)": {
+    url: () => "/api/withdraw/group",
+    body: (password) => ({
+      walletId: wallet.id,
+      to: other.address,
+      items: [{ asset: NATIVE, amount: "1000" }],
+      confirm: true,
+      groupId: "group-67890",
+      spendCommitted: { password },
+    }),
+  },
   "POST /api/convert/execute": { body: (password) => ({ ...plan, confirmNewAddress: { password, saveAs: "Cold" } }) },
   "POST /api/vault/unlock": { body: (password) => ({ password }) },
   "POST /api/vault/password": { body: (current) => ({ current, next: "another long password" }) },

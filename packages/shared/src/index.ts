@@ -26,6 +26,7 @@ export * from "./tradability.ts";
 export * from "./lifecycle.ts";
 export * from "./convert.ts";
 export * from "./send.ts";
+export * from "./send-group.ts";
 export * from "./key-bounds.ts";
 export * from "./hosted-clients.ts";
 export * from "./market-hours.ts";
