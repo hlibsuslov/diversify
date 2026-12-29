@@ -10,6 +10,8 @@
   the buys of a one-time run confirmed live are filled on paper once live is off.
 - Next, each as its own pull request after #173: gas of a single EVM withdrawal is not checked before it is signed; removing an address from the book doesn't stop
   what is queued to it. Then the smallest live test, as below.
+- CI: `parallel-speed` ("shared forwards", limit 40 s) took 44.8 s once. 56 runs here with this change and 56 without it gave 28 to 36 s, the same spread, so its
+  limit was left alone. Re-running only the failed shard doesn't help: the coverage job merges the report of the first attempt. It takes a new run.
 
 ## 2026-12-29 13:38 — Send many: what the review found (Claude, feat/send-many-backend)
 
