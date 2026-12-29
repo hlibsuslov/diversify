@@ -56,7 +56,7 @@ import { coinClaimedByOthers, walletClaims } from "./wallet-claims.ts";
 import { owedBy, waitsForReserve } from "./coin-owed.ts";
 import { isClosed, releaseClosedPot } from "./lifecycle.ts";
 import { feesLeft } from "./send-group.ts";
-import { committedOf, feeReserveOfRow } from "./withdrawals.ts";
+import { committedFeeOf, committedOf, feeReserveOfRow } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
@@ -752,6 +752,8 @@ export class Executor {
       throw new DeferError(`${blocked.reason ?? "the token can't be bought right now"} (checked again after ${until} UTC)`, { scope: "none" });
     }
     const mode = this.modeFor(e);
+    const dryRun = mode === "paper" && e.chain !== "mock";
+    if (dryRun && this.onlyForReal(e)) throw new PermanentError("Live trading is off, so this was not signed; nothing was sent");
     // A buy that will be signed waits while the vault is locked, without quoting and without using an attempt: nothing can sign
     // it, and asking the DEX meanwhile only spends its rate limit. It goes on by itself once the vault is unlocked.
     if ((mode === "live" || e.chain === "mock") && wallet.secret && !this.vault.unlocked) {
@@ -791,10 +793,6 @@ export class Executor {
       });
     }
 
-    const dryRun = mode === "paper" && e.chain !== "mock";
-    // Strategies' money taken by a withdrawal (ADR 0006) leaves only for real: a paper fill would keep the credits taken while the
-    // wallet still holds the money. Live was turned off since it was queued: it fails before anything is signed and the money goes back.
-    if (dryRun && committedOf(e)) throw new PermanentError("Live trading is off: a withdrawal of strategies' money is never simulated; nothing was sent");
     if (dryRun) return this.paperFill(e, wallet, driver, prepared.txs);
 
     if (!wallet.secret) throw new PermanentError("Watch-only wallet: import its private key to trade");
@@ -882,7 +880,7 @@ export class Executor {
     if (this.simulatedFunds(e)) return "paper";
     if (e.parentId) return this.store.getExecution(e.parentId)?.mode ?? "paper";
     const live = this.config.allowLive && this.store.getSettings().tradingMode === "live";
-    // A one-time run's buys, and what a person asked for, keep the mode they were confirmed in: paper stays paper; live goes live only while live is still on.
+    // A one-time run's buys, and what a person asked for, keep the mode they were confirmed in: paper stays paper; live goes live only while live is still on (onlyForReal: else it fails).
     if (e.params.runMode === "paper") return "paper";
     return live ? "live" : "paper";
   }
@@ -891,6 +889,16 @@ export class Executor {
   private simulatedFunds(e: ExecutionRow): boolean {
     if (e.params.simulated === true) return true;
     return e.depositId ? Boolean(this.store.getDeposit(e.depositId)?.simulated) : false;
+  }
+
+  /**
+   * What a person confirmed live, and strategies' money taken by a withdrawal (ADR 0006), goes for real or not at all: filled on paper
+   * after live was switched off, it would count as done while the wallet still holds the money. The engine's own close is skipped instead.
+   */
+  private onlyForReal(e: ExecutionRow): boolean {
+    if (this.simulatedFunds(e)) return false;
+    if (committedOf(e) || committedFeeOf(e)) return true;
+    return e.params.runMode === "live" && (e.kind === "withdraw" || e.kind === "manual_buy" || (isClose(e) && !isAutoClose(e)));
   }
 
   /**

@@ -429,9 +429,9 @@ export const ENGINE: ServerTextTable = [
   ],
   ["the token can't be bought right now", "токен зараз не купити"],
   [
-    "Live trading is off: a withdrawal of strategies' money is never simulated; nothing was sent",
-    "Торгівлю наживо вимкнено, тож виведення не виконано. Нічого не надіслано.",
-    "Live trading is off, so the withdrawal did not run. Nothing was sent.",
+    "Live trading is off, so this was not signed; nothing was sent",
+    "Торгівлю наживо вимкнено, тож це не підписано. Нічого не надіслано.",
+    "Live trading is off, so this was not signed. Nothing was sent.",
   ],
   [
     "Watch-only wallet: import its private key to trade",

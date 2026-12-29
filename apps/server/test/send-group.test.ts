@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type BridgePlan, NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent } from "@diversify/shared";
+import { type BridgePlan, NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent, type Wallet, type WalletResiduals } from "@diversify/shared";
 import { getBridgeOp, insertBridgeOp, transitionBridgeOp } from "../src/db/bridge-store.ts";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import type { BridgeAdapter } from "../src/engine/bridge-cctp.ts";
+import { convertResult, queueConvert } from "../src/engine/convert.ts";
+import { keySendLimit } from "../src/engine/key-sends.ts";
 import { groupRows, sendGroupView } from "../src/engine/send-group.ts";
 import { isOwnersSend } from "../src/engine/wallet-work.ts";
 import { queueWithdrawal, withdrawFeeRefundKey } from "../src/engine/withdrawals.ts";
@@ -327,6 +329,174 @@ describe("what stops a send in the middle", () => {
     await sixteenOut();
     w.app.store.updateSettings({ killSwitch: true });
     allArrived(await w.finish());
+  });
+});
+
+describe("live trading is switched off with a part of a send out", () => {
+  const PASSWORD = "correct horse battery staple";
+  const OFF = "Live trading is off, so this was not signed; nothing was sent";
+  const liveOff = () => w.app.store.updateSettings({ tradingMode: "paper" });
+  const rows = () => groupRows(w.app.store, GROUP);
+  const credited = () => {
+    const open = w.app.store.db.prepare("SELECT amount FROM credits WHERE batch_id IS NULL").all() as { amount: string }[];
+    return open.reduce((sum, c) => sum + BigInt(c.amount), 0n);
+  };
+  const free = async (asset: string) => {
+    const { body } = await ask<WalletResiduals>("GET", `/api/wallets/${w.wallet.id}/residuals`);
+    return BigInt(body.assets.find((a) => a.asset === asset)?.free ?? "0");
+  };
+  /** The send ends in part: what is out lands, the rest is failed by name, was never signed and can be asked for again. */
+  const restFailed = (g: SendGroup, out: string[]) => {
+    const total = g.items.length;
+    expect(g).toMatchObject({ mode: "live", state: "partial", counts: { total, confirmed: out.length, failed: total - out.length } });
+    for (const i of g.items) {
+      if (out.includes(i.asset)) expect(i).toMatchObject({ state: "confirmed", error: null });
+      else expect(i).toMatchObject({ state: "failed", hash: null, received: null, canRetry: true, error: expect.stringMatching(/^Live trading /) });
+      expect(moved(i.asset), i.asset).toHaveLength(out.includes(i.asset) ? 1 : 0);
+    }
+    expect(g.items.some((i) => i.error === OFF)).toBe(true);
+    expect(rows().every((e) => e.status !== "confirmed" || e.txs.length === 1)).toBe(true);
+  };
+
+  describe.each([
+    ["the process lives on", null],
+    ["the process restarts at the next write", 1],
+    ["the process restarts at the fourth write after it", 4],
+    ["the process restarts at the ninth write after it", 9],
+  ] as const)("%s", (_name, write) => {
+    const switchedOff = () => {
+      liveOff();
+      if (write !== null) w.killAt(write);
+    };
+
+    it.each(["bsc", "ethereum"] as const)("four of nine out on %s: those four are confirmed, five failed, and what they held is free again", async (chain) => {
+      await world({ chain, tokens: 8 });
+      await w.send();
+      await w.runUntil(() => w.node.sent.length === 4);
+      switchedOff();
+      const out = w.node.sent.map((t) => t.moves[0]!.asset);
+      const g = await w.finish();
+      restFailed(g, out);
+      expect(w.node.sent).toHaveLength(4);
+      for (const i of g.items) expect(await free(i.asset), i.asset).toBe(w.node.held.get(i.asset));
+      expect(w.node.held.get(NATIVE)).toBe(10n ** 18n - BigInt(g.feePaid!));
+    });
+
+    it("on Solana: the shared transactions signed before it land for all of their assets, the others failed", async () => {
+      await world({ chain: "solana", tokens: 28 });
+      await w.send();
+      await w.runUntil(() => w.node.sent.length === 1);
+      switchedOff();
+      const sign = vi.spyOn(w.app.chains.get("solana"), "sign");
+      const signed = rows().filter((e) => e.txs.length > 0);
+      const g = await w.finish();
+      expect(signed.length % 6).toBe(0);
+      restFailed(
+        g,
+        signed.map((e) => e.assetIn),
+      );
+      expect(sign).not.toHaveBeenCalled();
+      for (const i of g.items) expect(await free(i.asset), i.asset).toBe(w.node.held.get(i.asset));
+    });
+  });
+
+  it("strategies' coin that was to pay the fees of the five goes back to them, and the four took what they cost", async () => {
+    await world({ chain: "bsc", tokens: 9 });
+    // Free coin for the fees of two transfers and a bit.
+    const coins = 10n ** 18n - 8_000_000_000_000n;
+    await strategyCoin(coins);
+    const items = w.node.tokens.map((asset) => ({ asset, amount: "max" }));
+    expect((await w.send({ items, spendCommitted: { password: PASSWORD } })).status).toBe(200);
+    expect(rows().filter((e) => e.params.committedFee).length).toBeGreaterThan(5);
+    await w.runUntil(() => w.node.sent.length === 4);
+    liveOff();
+    const g = await w.finish();
+    expect(g).toMatchObject({ mode: "live", state: "partial", counts: { confirmed: 4, failed: 5 } });
+    const paid = 10n ** 18n - w.node.held.get(NATIVE)!;
+    expect(g.feePaid).toBe(paid.toString());
+    // Only what is really left is owed to them, and no more was taken than the four paid.
+    expect(credited() <= w.node.held.get(NATIVE)!).toBe(true);
+    expect(coins - credited() <= paid).toBe(true);
+    expect(await free(NATIVE)).toBe(w.node.held.get(NATIVE)! - credited());
+    for (const i of g.items.filter((x) => x.state === "failed")) expect(await free(i.asset)).toBe(HELD);
+  });
+
+  it("what failed can be asked for again once live trading is on, and goes once", async () => {
+    await world({ chain: "bsc", tokens: 8 });
+    await w.send();
+    await w.runUntil(() => w.node.sent.length === 4);
+    liveOff();
+    const g = await w.finish();
+    w.app.store.updateSettings({ tradingMode: "live" });
+    for (const i of g.items.filter((x) => x.canRetry)) expect((await ask("POST", `/api/executions/${i.executionId}/retry`)).status).toBe(200);
+    allArrived(await w.finish());
+  });
+
+  /** One withdrawal waits for the vault while live trading is switched off. */
+  const oneOff = async (queue: () => Promise<unknown>) => {
+    await ask("POST", "/api/vault/lock");
+    await queue();
+    const [e, ...more] = w.app.store.listExecutions({ limit: 10, offset: 0 }).items;
+    expect(more).toEqual([]);
+    expect(w.app.store.getExecution(e!.id)).toMatchObject({ kind: "withdraw", status: "pending", params: { runMode: "live" } });
+    liveOff();
+    await ask("POST", "/api/vault/unlock", { password: PASSWORD });
+    await w.runUntil(() => w.app.store.getExecution(e!.id)!.status !== "pending");
+    expect(w.app.store.getExecution(e!.id)).toMatchObject({ status: "failed", error: OFF, txs: [], actualOut: null });
+    expect(w.node.sent).toEqual([]);
+    expect(await free(e!.assetIn)).toBe(w.node.held.get(e!.assetIn));
+  };
+
+  it.each(["bsc", "solana"] as const)("a single withdrawal on %s fails too", async (chain) => {
+    await world({ chain, tokens: 1 });
+    const body = { walletId: w.wallet.id, asset: w.node.tokens[0], amount: HELD.toString(), to: w.node.recipient, confirm: true };
+    await oneOff(async () => expect((await ask("POST", "/api/withdraw", body)).status).toBe(200));
+  });
+
+  it("so does what a key sends", async () => {
+    await world({ chain: "bsc", tokens: 1 });
+    const from = w.app.store.getWallet(w.wallet.id)!;
+    const asked = { asset: w.node.tokens[0]!, amount: HELD.toString(), to: w.node.recipient, mode: "live" } as const;
+    w.app.store.db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'agent', 'full', 'x', ?)").run(new Date().toISOString());
+    await oneOff(async () => {
+      queueWithdrawal(w.app.store, w.app.bus, from, { ...asked, keySend: { keyId: "k", request: "r", usd: 5 } });
+      expect(keySendLimit(w.app.store, "live").usedUsd).toBe(5);
+    });
+    expect([keySendLimit(w.app.store, "live").usedUsd, keySendLimit(w.app.store, "paper").usedUsd]).toEqual([0, 0]);
+  });
+
+  it("so does a transfer between the owner's wallets that was approved", async () => {
+    await world({ chain: "bsc", tokens: 1 });
+    const { body: to } = await ask<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "bsc", label: "Savings" });
+    const assets = [{ asset: w.node.tokens[0], amount: HELD.toString() }];
+    const { body } = await ask<{ id: string }>("POST", "/api/transfer-requests", { fromWalletId: w.wallet.id, toWalletId: to.id, assets });
+    await oneOff(async () => expect((await ask("POST", `/api/transfer-requests/${body.id}/approve`, { confirm: true })).status).toBe(200));
+  });
+
+  it("so does the money of a closed strategy", async () => {
+    await world({ chain: "bsc", tokens: 2 });
+    const strategyId = await strategyOnIt();
+    w.app.store.addCredit({ strategyId, walletId: w.wallet.id, depositId: null, asset: w.node.tokens[0]!, amount: HELD.toString() });
+    const pot = { action: "send", to: w.node.recipient };
+    await oneOff(async () => expect((await ask("POST", `/api/strategies/${strategyId}/close`, { pot, confirm: "CLOSE STRATEGY" })).status).toBe(200));
+  });
+
+  it("and so does a conversion: what was to be bought and sent on is not told as received", async () => {
+    await world({ chain: "bsc", tokens: 1, venue: true });
+    await ask("POST", "/api/vault/lock");
+    const legs = [
+      { asset: USDT, amount: 20n * 10n ** 18n, action: "convert" as const, minOut: null },
+      { asset: w.node.tokens[0]!, amount: HELD, action: "send" as const, minOut: null },
+    ];
+    const plan = { groupId: GROUP, target: BOUGHT, to: w.node.recipient, legs, slippageBps: 100, maxImpactBps: 500, maxFeePct: 2 };
+    queueConvert(w.app.store, w.app.bus, w.app.store.getWallet(w.wallet.id)!, plan, "live");
+    liveOff();
+    w.app.executor.wake();
+    await w.runUntil(() => convertResult(w.app.store, GROUP)!.failed === 2);
+    const told = convertResult(w.app.store, GROUP)!;
+    expect(told).toMatchObject({ total: 2, done: 0, failed: 2 });
+    expect(told.legs.map((l) => [l.received, l.error])).toEqual(Array(2).fill([null, OFF]));
+    expect(w.node.sent).toEqual([]);
   });
 });
 

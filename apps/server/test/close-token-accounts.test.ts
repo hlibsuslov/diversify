@@ -599,6 +599,25 @@ describe("running a close execution", () => {
     expect(sign).not.toHaveBeenCalled();
     expect(done.txs).toEqual([]);
   });
+
+  it("one confirmed live is not recorded as done after live trading was switched off", async () => {
+    const w = await keyedWallet("Testnet", "sepolia");
+    hold(w.address, account(w.address, 1, mUSD));
+    (app.config as { allowLive: boolean }).allowLive = true;
+    app.store.updateSettings({ tradingMode: "live" });
+    const e = await queue(w, [hex(1)]);
+    expect(e.mode).toBe("live");
+    app.store.updateSettings({ tradingMode: "paper" });
+    const sign = vi.spyOn(testnet, "sign");
+
+    expect(await app.executor.drive(e.id)).toMatchObject({
+      status: "failed",
+      error: "Live trading is off, so this was not signed; nothing was sent",
+      actualOut: null,
+      txs: [],
+    });
+    expect(sign).not.toHaveBeenCalled();
+  });
 });
 
 function publicNote(id: string): string | null {

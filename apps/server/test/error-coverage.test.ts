@@ -68,7 +68,7 @@ const BUY: Record<string, readonly [string, string][]> = {
     ["Wallet was deleted", "DVF-TX-002"],
     ["Wallet is disabled", "DVF-TX-009"],
     ["Waiting for the vault to be unlocked: nothing can be signed while it is locked", "DVF-TX-001"],
-    ["Live trading is off: a withdrawal of strategies' money is never simulated; nothing was sent", "DVF-TX-003"],
+    ["Live trading is off, so this was not signed; nothing was sent", "DVF-TX-003"],
     ["Live trading is not enabled", "DVF-TX-003"],
     ["Signed, not sent: live trading is off", "DVF-TX-003"],
     ["Signed, not sent: emergency stop is on", "DVF-TX-012"],
