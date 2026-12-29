@@ -31,6 +31,10 @@ export function purchasesText(s: Strategy, stay: string): string {
   return `goes to ${[s.destination.address, ...Object.values(s.destination.family ?? {})].join(", ")}`;
 }
 
+/** Both in one sentence, for the moment the strategy is switched on. */
+export const placesText = async (api: DiversifyClient, s: Strategy): Promise<string> =>
+  ` ${depositPlacesText(s, await placesOf(api, s))}; what it buys ${purchasesText(s, "there")}.`;
+
 /** The wallets the engine picked, by name, with whose they were before; empty when there is none. */
 export function notChosenText(picked: readonly Place[]): string {
   if (picked.length === 0) return "";

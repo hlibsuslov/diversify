@@ -509,7 +509,7 @@ export async function sendWorld(o: WorldOptions): Promise<SendWorld> {
       DIVERSIFY_CHAINS: o.chain,
       DIVERSIFY_AUTH: "none",
       DIVERSIFY_ALLOW_LIVE: "true",
-      DIVERSIFY_LOG_LEVEL: process.env.SPEED_LOG ?? "error",
+      DIVERSIFY_LOG_LEVEL: "error",
       ...node.env,
     }),
   );

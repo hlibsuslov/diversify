@@ -1,5 +1,17 @@
 # HANDOFF
 
+## 2026-12-29 12:36 — Many assets in one send, and who chose a strategy's wallet (Claude, feat/send-many-backend)
+
+- `POST /api/withdraw/group` with an estimate, a status and the stream event `send_group`: one request, one password check, one write. Solana packs six tokens a
+  transaction, four in flight; EVM takes consecutive nonces, 16 in flight; the coin goes last. [ADR 0035](docs/adr/0035-one-send-of-many-assets.md) is **proposed**:
+  it lets the transfers of one send share the wallet, nothing else. Contract for the panel: [send-many.md](docs/design/send-many.md).
+- 20 tokens and the coin, simulated confirmations: Solana 66 → 8 s, BNB Smart Chain 15 → 6 s, Ethereum 252 → 25 s. `DIVERSIFY_SIMULATOR_CONFIRM_MS=3000` shows it.
+- The slow send of last night: 50 of its 192 s were the engine's; the rest was the panel's wait for reads (#170) while the server's own Solana endpoint refused them,
+  most likely a temporary rate limit. The log now says so when it happens (`rpc.limited`).
+- MCP: `create_strategy` names a wallet nobody chose and says that purchases stay on it; `update_strategy` and `set_strategy_enabled` too.
+- Next: the owner decides on the ADR; the panel's send window moves to the group (feat/send-many-ui). Open: no real send was made. The smallest live test is two cheap
+  tokens and a little SOL to an own address, then the same on BNB Smart Chain.
+
 ## 2026-12-29 12:09 — Sending several assets: the panel no longer waits (Claude, fix/send-wait)
 
 - v0.4.0 is out, signed, and runs on `pi` (installed by the new script, the vault was unlocked after it). `main` and `v*` tags are protected, squash only. Merged branches are gone.

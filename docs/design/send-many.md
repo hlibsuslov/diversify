@@ -1,26 +1,36 @@
 # Sending many assets at once (design and contract)
 
-Status: contract final 2026-12-29, engine work on `feat/send-many-backend`. Decision: ADR 0035 (proposed). The panel works from "Contract" and
-"What the panel shows". Schemas: `packages/shared/src/send-group.ts`.
+Status: built on `feat/send-many-backend`, 2026-12-29. Decision: [ADR 0035](../adr/0035-one-send-of-many-assets.md) (proposed). The panel works from
+"Contract" and "What the panel shows". Schemas: `packages/shared/src/send-group.ts`.
 
 ## Findings
 
-Today the panel posts one `POST /api/withdraw` per asset, one after another, and the engine sends one transaction per wallet at a time, each
-waiting for the one before to be confirmed. Measured by the real engine and drivers on a simulated clock against a fake chain
-(`apps/server/test/send-world.ts`): 60 ms per RPC answer, Solana confirms in 2.6 to 4.2 s, BNB Smart Chain blocks 0.45 s, Ethereum 12 s. The coin is
-one of the transactions from 5 tokens on.
+**The real send**: Solana, 9 assets, 2026-12-29 01:58 UTC, 192 s. The executor's own time per asset was 5.6, 9.6, 2.9, 6.1, 5.5, 5.6, 4.5, 5.9 and 4.7 s, 50 s
+together: one transaction at a time. The other 142 s passed between a confirmation and the next post, 6 to 31 s each. Two causes, by code and by a reproduction:
 
-| tokens | Solana | BNB Smart Chain | Ethereum | requests to the node (Solana / BSC / Ethereum) |
-|---|---|---|---|---|
-| 1 | 3.6 s | 0.5 s | 12 s | 24 / 13 / 34 |
-| 5 + coin | 19 s | 5.0 s | 72 s | 129 / 110 / 242 |
-| 20 + coin | 66 s | 15 s | 252 s | 454 / 692 / 1,160 |
+- The 0.4.0 panel waited after every post for balances, residuals and one estimate per asset, 12 to 16 `getTokenAccountsByOwner` each time (fixed in #170).
+- The server's own Solana endpoint must have refused requests then. With it healthy, or held to 10 requests a second, the same nine posts take 47 s in the
+  reproduction. With it refusing, 133 s, and 204 s with 4 of the 10 lists that api.mainnet-beta gives in 10 s taken by other work. publicnode denies the
+  method, so nobody else was left to ask. Most likely a temporary rate limit: the endpoint was healthy the next morning. Not proven, because nothing recorded it; a
+  node that refuses requests over its limit is now in the log (`rpc.limited`, at most once in 10 minutes a node).
 
-- **One transaction at a time** is nearly all of it: 21 confirmations in a row. Preparing and signing one takes 0.3 to 0.4 s.
-- **The posts themselves** take 10 s for 21 assets: each reads the wallet's whole balance again. With a new address or strategies' money each also
-  runs the password's scrypt (about 0.25 s on a desktop, more on a Pi). Past 30 a minute the server answers 429 and the panel stops: 60 assets can't be sent.
-- **The coin** looks every 10 s whether the others are over. **Older buys** of the wallet, queued before the send, go first.
-- On real public nodes it is slower still: the 454 requests run into their limits (docs/design/buy-speed.md).
+**On healthy nodes** (the real engine and drivers on a simulated clock against a fake chain, `apps/server/test/send-world.ts`: 60 ms per RPC answer, Solana
+confirms in 2.6 to 4.2 s, BNB Smart Chain blocks 0.45 s, Ethereum 12 s). Before: one post per asset, without the panel's waits, the coin included from 5 tokens
+on. After: the group with the coin, `test/send-group-speed.test.ts`. Seconds until the last confirmation, transactions in brackets:
+
+| tokens | Solana before | after | BSC before | after | Ethereum before | after |
+|---|---|---|---|---|---|---|
+| 1 | 3.6 (1) | 3.3 (1) | 0.5 to 1.2 (1) | the same | 12 (1) | 12 (1) |
+| 1 + coin | not measured | 6.4 (2) | not measured | 1.7 (2) | not measured | 12 (2) |
+| 5 + coin | 19 (6) | 6.9 (2) | 5.0 (6) | 2.7 (6) | 72 (6) | 12 (6) |
+| 20 + coin | 66 (21) | 8.0 (5) | 15 (21) | 5.7 (21) | 252 (21) | 25 (21) |
+| 60 + coin | refused: 30 posts a minute | 17 (11) | refused | 15 (61) | refused | 48 (61) |
+
+- Requests to the node for 20 and the coin: 454 → 77 on Solana, 692 → 215 on BNB Smart Chain, 1,160 → 257 on Ethereum.
+- The send is accepted in 0.1 to 0.7 s, its estimate takes as long. The target is 2 s for 20 assets on a healthy node; past 12 s without an answer it gives up with
+  503, queues nothing then or later, and the same request can be repeated.
+- With the server's nodes (publicnode denying both ways to read many accounts) and its own endpoint held to 10 requests a second: 13 s; refusing everything: 7 s.
+- The simulated confirmations are not a promise: only a real send shows how fast a busy network is.
 
 ## Research (read 2026-12-29)
 
@@ -39,11 +49,10 @@ one of the transactions from 5 tokens on.
 1. One request for the group: one password check, one read of the balances, one write that queues every asset. Refused assets are listed, the rest go.
 2. **Solana**: up to 6 tokens a transaction, up to 4 transactions in flight. **EVM**: one transaction per asset on consecutive nonces, up to 16 in flight,
    sent without waiting for each other. A nonce is given only after the one before it is stored and marked as sent.
-3. The coin goes last: on EVM right behind the tokens (the nonces keep the order), on Solana when they are over.
+3. The coin goes last: on EVM right behind the tokens (the nonces keep the order), on Solana when they are over. "Max" leaves nothing on Solana; on EVM the
+   difference between the fees set apart (1.3 times the highest fee) and the fees paid stays on the wallet.
 4. Nothing else changes: an asset is an execution, stored before it is sent, sent again as the same bytes, replaced only with the proof that it never
    landed. A shared transaction that fails moved nothing; its assets are then sent one by one. Buys, bridges and top-ups of the wallet wait for the group.
-
-After (same measurement): to be filled in with the engine work.
 
 ## Contract
 
@@ -87,7 +96,7 @@ Estimate (`refusal` or null per item; the same codes come back in the group):
   "transactions": [{ "hash": "0xaa…", "explorerUrl": "…", "state": "confirmed", "assets": ["0xb0…"], "sentAt": "2026-12-29T10:00:01Z" }],
   "feePaid": "2300000000000", "feePaidUsd": 0.001, "startedAt": "2026-12-29T10:00:00Z", "finishedAt": null }
 { "state": "done", "counts": { "total": 4, "confirmed": 4 }, "finishedAt": "2026-12-29T10:00:03Z" }
-{ "state": "partial", "counts": { "total": 4, "confirmed": 3, "failed": 1 }, "items": [{ "state": "failed", "error": "On-chain failure (transfer): …", "canRetry": true }] }
+{ "state": "partial", "counts": { "total": 4, "confirmed": 3, "failed": 1 }, "items": [{ "state": "failed", "hash": "0xcc…", "error": "On-chain failure (transfer): …", "canRetry": false }] }
 { "state": "failed", "counts": { "total": 2, "failed": 1, "unknown": 1 }, "items": [{ "state": "unknown", "error": "…no node can prove that it never landed", "canRetry": false }] }
 ```
 
@@ -96,7 +105,10 @@ Estimate (`refusal` or null per item; the same codes come back in the group):
 - **Choosing and review**: call the estimate when the recipient and the assets are known (and again on change, debounced). Show the total fee, the number of
   transactions, about how long, and `coinLeft`. A refused asset stays in the list with its `message`; the button counts `ready` only.
 - **Password**: once, when `newAddress`, or when the owner accepts a refusal with `passwordHelps`. Never per asset.
-- **After Send**: the response is already the first status. Follow the stream event for the `groupId`; ask `GET` every 2 s only while the stream is down. One bar
-  from `counts` (`confirmed` of `total` − `refused`), one row per asset, one link per transaction (Solana: several assets share it).
-- **Closing the window** stops nothing. `partial` or `failed`: name the assets, offer Retry where `canRetry`. `unknown`: say that the engine keeps looking;
-  never offer to send it again.
+- **After Send**: the response is already the first status; wait for no refetch of balances or residuals, and don't ask the old estimate per asset. Follow the
+  stream event for the `groupId`; ask `GET` every 2 s only while the stream is down. One bar from `counts` (`confirmed` of `total` − `refused`), one row per
+  asset, one link per transaction (Solana: several assets share it).
+- **Closing the window** stops nothing. `partial` or `failed`: name the assets, offer Retry where `canRetry` (never signed; after a failure on chain it is a new
+  send). `unknown`: say that the engine keeps looking; never offer to send it again.
+- **To watch it**: `DIVERSIFY_CHAINS=mock DIVERSIFY_SIMULATOR_CONFIRM_MS=3000`; the simulator then confirms in 3 s and packs six tokens a transaction, as Solana
+  does.

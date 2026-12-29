@@ -38,7 +38,7 @@ import {
   EventCategory,
 } from "@diversify/shared";
 import { DiversifyApiError, type DiversifyClient } from "./client.ts";
-import { depositPlacesText, placesOf, purchasesText } from "./strategy-places.ts";
+import { placesText } from "./strategy-places.ts";
 import { adminTools } from "./admin-tools.ts";
 import { runAdminTools, runReadTools } from "./run-tools.ts";
 import { basketTools } from "./basket-tools.ts";
@@ -779,11 +779,7 @@ function readTools(): Tool[] {
         const result = await api.patch(`/api/strategies/${encodeURIComponent(strategyId)}`, { enabled }, z.unknown());
         const strategy = Strategy.safeParse(result);
         const name = strategy.success ? `${untrusted(strategy.data.name, 60)} ` : "";
-        let warning = "";
-        if (enabled && strategy.success) {
-          const places = await placesOf(api, strategy.data);
-          warning = ` ${depositPlacesText(strategy.data, places)}; what it buys ${purchasesText(strategy.data, "there")}.`;
-        }
+        let warning = enabled && strategy.success ? await placesText(api, strategy.data) : "";
         if (enabled) {
           try {
             const overview = await api.get("/api/overview", Overview);

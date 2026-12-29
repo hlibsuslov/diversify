@@ -9,8 +9,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- Many assets go from one wallet to one address at once: 20 tokens and SOL in about 8 seconds instead of a minute, with one password check and the reason for
+  each asset that can't go. In the terminal as `diversify withdraw-many`; the panel's window follows.
+
 ### Fixed
 
+- An AI agent that sets up a strategy is told when nobody chose its wallet and that purchases stay there, and to ask you before it turns the strategy on.
 - Sending all of a wallet's SOL goes out: it was refused by the engine's own check before it was signed.
 - Sending several assets no longer waits for the wallet to be read again after each one: on a busy Solana node that took most of the time.
 
