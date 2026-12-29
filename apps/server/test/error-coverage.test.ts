@@ -98,7 +98,7 @@ const BUY: Record<string, readonly [string, string][]> = {
     ["Balance is within the gas reserve (SOL); not forwarding it", "DVF-FND-002"],
     ["The wallet holds 0.001 SOL, not enough for this transfer's network fee (0.002 SOL); nothing was sent", "DVF-FND-001"],
     [
-      "The recipient's account for this token was closed, and the free coin (0 SOL) is not enough for this transfer to open it again (0.00203928 SOL); nothing was sent",
+      "The recipient has no account for this token, and the free coin (0 SOL) is not enough for this transfer to open one (0.00203928 SOL); nothing was sent",
       "DVF-FND-001",
     ],
     ["The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent", "DVF-FND-001"],

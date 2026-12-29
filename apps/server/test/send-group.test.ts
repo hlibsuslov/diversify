@@ -990,7 +990,8 @@ describe("the fee of a shared transaction, paid with strategies' coin", () => {
         const closed = then.filter((i) => !now.includes(i));
         const told = sendGroupView(w.app.store, groupId)!;
         for (const [i, token] of tokens.entries()) {
-          if (closed.includes(i)) expect(row(told, i), context).toMatchObject({ state: "failed", hash: null, error: expect.stringContaining("was closed") });
+          if (closed.includes(i))
+            expect(row(told, i), context).toMatchObject({ state: "failed", hash: null, error: expect.stringContaining("has no account for this token") });
           else expect(row(told, i), context).toMatchObject({ state: "confirmed", error: null });
           expect(w.node.sent.slice(sentBefore).filter((t) => t.moves.some((m) => m.asset === token)).length, context).toBe(closed.includes(i) ? 0 : 1);
         }
@@ -1038,7 +1039,7 @@ describe("a recipient's token account that is closed after the send was queued",
       hash: null,
       canRetry: true,
       error:
-        "The recipient's account for this token was closed, and the free coin (0 SOL) is not enough for this transfer to open it again (0.00203928 SOL); nothing was sent",
+        "The recipient has no account for this token, and the free coin (0 SOL) is not enough for this transfer to open one (0.00203928 SOL); nothing was sent",
     });
     expect(moved(w.node.tokens[1]!)).toEqual([]);
     expect(creditedCoin() <= w.node.held.get(NATIVE)!).toBe(true);
@@ -1077,7 +1078,7 @@ describe("a recipient's token account that is closed after the send was queued",
     let id = "";
     await closedMeanwhile(0n, async () => (id = (await ask<{ id: string }>("POST", "/api/withdraw", body())).body.id));
     await w.runUntil(() => !["pending", "quoted", "simulated"].includes(w.app.store.getExecution(id)!.status));
-    expect(w.app.store.getExecution(id)).toMatchObject({ status: "failed", txs: [], error: expect.stringContaining("was closed") });
+    expect(w.app.store.getExecution(id)).toMatchObject({ status: "failed", txs: [], error: expect.stringContaining("has no account for this token") });
     expect(w.node.sent).toEqual([]);
   });
 });

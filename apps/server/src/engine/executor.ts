@@ -1902,8 +1902,8 @@ export class Executor {
   }
 
   /**
-   * The recipient's token account is looked at again: one that was there when the withdrawal was queued and was closed since costs a rent
-   * nobody set apart. Only coin that is nobody's pays it, or strategies would be owed more than the wallet holds (ADR 0006).
+   * The recipient's token account is looked at again: without one the transfer costs a rent, and nobody set that apart if the account was
+   * there when the withdrawal was queued. Only coin that is nobody's pays it, or strategies would be owed more than the wallet holds (ADR 0006).
    */
   private async assertRentCovered(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<void> {
     if (e.kind !== "withdraw" || e.assetIn === NATIVE || !driver.accountSetupCost) return;
@@ -1915,7 +1915,7 @@ export class Executor {
     if (beyond <= free) return;
     const text = (v: bigint) => coinText(this.store, e.chain, NATIVE, v);
     throw new PermanentError(
-      `The recipient's account for this token was closed, and the free coin (${text(free)}) is not enough for this transfer to open it again (${text(beyond)}); nothing was sent`,
+      `The recipient has no account for this token, and the free coin (${text(free)}) is not enough for this transfer to open one (${text(beyond)}); nothing was sent`,
     );
   }
 

@@ -669,6 +669,33 @@ describe("closing a strategy with convert_send", () => {
     expect((await close(a.id, { pot: { action: "convert_send", asset: mETH, to: { kind: "self" } }, confirm: CLOSE_CONFIRMATION })).status).toBe(409);
   });
 
+  it("what of the pot already is the target is sent like any withdrawal: its fee is set apart, or nothing is closed", async () => {
+    const w = await setupWallet();
+    const home = await setupWallet("Home");
+    const s = await strategy(w.id, "S", weekly);
+    const credit = (asset: string, amount: bigint) =>
+      app.store.addCredit({ strategyId: s.id, walletId: w.id, depositId: null, asset, amount: amount.toString() });
+    app.chains.mock.injectDeposit(w.address, mUSD, usd(100));
+    credit(mUSD, usd(100));
+    credit(NATIVE, await balance(w.address, NATIVE)); // all of the coin is the pot's: none is free for a fee
+    const pot = { pot: { action: "convert_send", asset: mUSD, to: { kind: "wallet", walletId: home.id } }, confirm: CLOSE_CONFIRMATION };
+    expect(await close(s.id, pot)).toMatchObject({ status: 409, body: { error: "fee_not_free" } });
+    expect(app.store.getStrategy(s.id)!.lifecycle).not.toBe("archived");
+    expect(app.store.openCredits(s.id)).toHaveLength(2);
+
+    app.chains.mock.injectDeposit(w.address, NATIVE, E18);
+    const res = await close(s.id, pot);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const legs = res.body.conversion!.executionIds.map((id) => app.store.getExecution(id)!);
+    expect(legs.map((e) => [e.kind, e.assetIn]).sort()).toEqual([
+      ["manual_buy", NATIVE],
+      ["withdraw", mUSD],
+    ]);
+    const sent = legs.find((e) => e.kind === "withdraw")!;
+    expect(sent.amountIn).toBe(usd(100).toString());
+    expect(BigInt(sent.params.feeReserve as string)).toBeGreaterThan(0n);
+  });
+
   it("is the owner's alone, and refuses a new address, a burn address and a bad asset before anything is closed", async () => {
     const w = await setupWallet();
     const s = await strategy(w.id, "S", weekly);

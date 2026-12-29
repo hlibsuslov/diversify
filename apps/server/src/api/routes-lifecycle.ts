@@ -12,7 +12,7 @@ import {
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import type { StrategyRow } from "../db/store.ts";
+import type { ExecutionRow, StrategyRow } from "../db/store.ts";
 import { CloseError, archiveStrategy, assertLaneClose, closePreview, closeStrategy, isClosed } from "../engine/lifecycle.ts";
 import { askedNow, assertAsAsked, keyBuyer } from "./funding.ts";
 import { assertKeyReach } from "./key-reach.ts";
@@ -100,7 +100,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
         if (normalizeAsset(s.chain, w.address) === to) throw new HttpError(400, "same_wallet", "That is the strategy's own wallet: keep the funds instead");
       }
       // Converting the pot: the asset and the recipient are checked before anything is closed, like a send's address.
-      let conversion: { recipient: ResolvedRecipient; target: string } | null = null;
+      let conversion: Conversion | null = null;
       if (pot.action === "convert_send") {
         requireOwner(req, "converting a closed strategy's money and sending it off its wallet");
         const w = app.store.getWallet(s.walletId)!;
@@ -132,7 +132,7 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
       // Closing and sending the pot off the wallet happen in the wallet's turn, like any withdrawal (ADR 0006): the transfers' network
       // fees must come out of the coin that is free before anything closes, never out of other strategies' money.
       const closeAndSend = async () => {
-        const fees = to ? await requireCloseFees(app, s, to) : null;
+        const fees = to || conversion ? await requireCloseFees(app, s, to ?? conversion!) : null;
         if (to || conversion) assertAsAsked(app, asked, s.chain, to ?? conversion!.recipient.address);
         const result = (() => {
           try {
@@ -166,39 +166,10 @@ export function registerLifecycleRoutes(r: ZodApi, app: App, view: (id: string) 
           withdrawals = { groupId, executionIds: ids };
           if (ids.length) void app.executor.tick();
         }
-        return { result, withdrawals };
+        const converted = conversion ? convertPot(app, s, conversion, result.released, fees!, asked.mode) : null;
+        return { result, withdrawals, converted };
       };
-      const { result, withdrawals } = to ? await walletTurn(s.walletId, closeAndSend) : await closeAndSend();
-      let converted: { groupId: string; executionIds: string[] } | null = null;
-      if (conversion) {
-        const w = app.store.getWallet(s.walletId)!;
-        const groupId = `close:${s.id}`;
-        // Exactly what the close released from this strategy's pot (refunds of the unsigned buys it cancelled included), per asset: the
-        // inputs are these and nothing else of the wallet, which other strategies on a shared wallet may own. A pot asset that already
-        // is the target is sent as it is; one that is to stay on this wallet stays.
-        const legs = [...result.released]
-          .filter(([asset, amount]) => amount > 0n && !(asset === conversion.target && conversion.recipient.same))
-          .map(([asset, amount]) => ({ asset, amount, action: asset === conversion.target ? ("send" as const) : ("convert" as const), minOut: null }));
-        if (legs.length) {
-          const queued = queueConvert(
-            app.store,
-            app.bus,
-            w,
-            {
-              groupId,
-              target: conversion.target,
-              to: conversion.recipient.same ? null : conversion.recipient.address,
-              legs,
-              slippageBps: 100,
-              maxImpactBps: 500,
-              maxFeePct: 2,
-            },
-            asked.mode,
-          );
-          converted = { groupId, executionIds: queued.executions.map((e) => e.id) };
-          void app.executor.tick();
-        }
-      }
+      const { result, withdrawals, converted } = to || conversion ? await walletTurn(s.walletId, closeAndSend) : await closeAndSend();
       if (finalBuys) void app.executor.tick();
       const where =
         pot.action === "transfer"
@@ -250,11 +221,54 @@ async function lastBatch(app: App, req: FastifyRequest, s: StrategyRow): Promise
   return ids.length;
 }
 
+/** The pot turned into `target` for `recipient`. */
+interface Conversion {
+  recipient: ResolvedRecipient;
+  target: string;
+}
+
+/**
+ * Queues the conversion of exactly what the close released from this strategy's pot (refunds of the unsigned buys it cancelled included),
+ * per asset: nothing else of the wallet, which other strategies on a shared wallet may own. A pot asset that already is the target is sent
+ * as it is; one that is to stay on this wallet stays.
+ */
+function convertPot(
+  app: App,
+  s: StrategyRow,
+  { target, recipient }: Conversion,
+  released: ReadonlyMap<string, bigint>,
+  fees: ReadonlyMap<string, bigint>,
+  mode: ExecutionRow["mode"],
+): { groupId: string; executionIds: string[] } | null {
+  const legs = [...released]
+    .filter(([asset, amount]) => amount > 0n && !(asset === target && recipient.same))
+    .map(([asset, amount]) => ({
+      asset,
+      amount,
+      action: asset === target ? ("send" as const) : ("convert" as const),
+      minOut: null,
+      feeReserve: fees.get(asset) ?? null,
+    }));
+  if (!legs.length) return null;
+  const groupId = `close:${s.id}`;
+  const to = recipient.same ? null : recipient.address;
+  const queued = queueConvert(
+    app.store,
+    app.bus,
+    app.store.getWallet(s.walletId)!,
+    { groupId, target, to, legs, slippageBps: 100, maxImpactBps: 500, maxFeePct: 2 },
+    mode,
+  );
+  void app.executor.tick();
+  return { groupId, executionIds: queued.executions.map((e) => e.id) };
+}
+
 /**
  * A close that sends the pot off the wallet queues one withdrawal per asset of the pot: their network fees are paid in the chain's
  * coin, out of what is free now (the pot's own coin is sent in full). 409 `fee_not_free` before anything is closed otherwise.
+ * Of a conversion only what already is its target is a withdrawal.
  */
-async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<Map<string, bigint>> {
+async function requireCloseFees(app: App, s: StrategyRow, goes: string | Conversion): Promise<Map<string, bigint>> {
   const w = app.store.getWallet(s.walletId)!;
   const assets = new Set(
     (
@@ -266,7 +280,10 @@ async function requireCloseFees(app: App, s: StrategyRow, to: string): Promise<M
     ).map((r) => r.asset),
   );
   const fees = new Map<string, bigint>();
-  for (const asset of assets) fees.set(asset, await transferFeeReserve(app, w, asset, to));
+  for (const asset of assets) {
+    if (typeof goes === "string") fees.set(asset, await transferFeeReserve(app, w, asset, goes));
+    else if (asset === goes.target && !goes.recipient.same) fees.set(asset, await transferFeeReserve(app, w, asset, goes.recipient.address));
+  }
   const need = [...fees.values()].reduce((sum, f) => sum + f, 0n);
   const coin = (await walletResiduals(app, w)).assets.find((a) => a.asset === NATIVE);
   const free = coin && BigInt(coin.free) > 0n ? BigInt(coin.free) : 0n;

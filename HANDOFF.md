@@ -5,6 +5,8 @@
 - Fixed, failing tests first: on EVM a single withdrawal, a key's send, a closed strategy's money and an approved transfer were signed when gas had become too expensive
   for the wallet. The node refused them, and the wallet stood still until coin arrived. They use the check of a send of several now (`nonceTurn`): they fail by name,
   nothing is signed, and they can be retried. A contract wallet names its operator.
+- Closing a strategy with a conversion: what already is the target goes out as a withdrawal, now with its fee set apart. If that coin isn't free, nothing is closed
+  (`fee_not_free`), as when the pot is sent as it is. A transfer to somebody without an account for the token says just that, not that the account was closed.
 - Open, seen in a simulation: a purchase, its approval and a forward on EVM have the same gap. The answer there is another one: a purchase gives its money back to the
   pot, a forward has to wait for coin.
 
