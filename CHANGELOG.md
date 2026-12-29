@@ -12,6 +12,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 ### Fixed
 
 - Sending all of a wallet's SOL goes out: it was refused by the engine's own check before it was signed.
+- Sending several assets no longer waits for the wallet to be read again after each one: on a busy Solana node that took most of the time.
 
 ## [0.4.0] - 2026-12-29
 

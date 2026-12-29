@@ -105,16 +105,21 @@ export function useWithdraw() {
       /** Take money credited to strategies (ADR 0006): the owner's master password. */
       spendCommitted?: { password: string };
     }) => api.post<Execution>("/withdraw", { ...v, confirm: true }),
-    onSuccess: (_d, v) => Promise.all([qc.invalidateQueries({ queryKey: qk.balances(v.walletId) }), qc.invalidateQueries({ queryKey: qk.executionsAll })]),
+    // Not awaited: on a busy node reading the wallet takes longer than the transfer, and the next asset would wait for it.
+    onSuccess: (_d, v) => {
+      void qc.invalidateQueries({ queryKey: qk.balances(v.walletId) });
+      void qc.invalidateQueries({ queryKey: qk.executionsAll });
+    },
   });
 }
 
 /** Network fee and the most that can be sent, per asset, as the engine will reserve them (see GET /api/wallets/:id/withdraw-estimate). */
-export function useWithdrawEstimates(walletId: string, assets: string[], to: string | undefined) {
+export function useWithdrawEstimates(walletId: string, assets: string[], to: string | undefined, enabled = true) {
   return useQueries({
     queries: assets.map((asset) => ({
       queryKey: [...qk.balances(walletId), "estimate", asset, to ?? ""],
       queryFn: () => api.get<WithdrawEstimate>(`/wallets/${walletId}/withdraw-estimate`, { asset, to }),
+      enabled,
       staleTime: 30_000,
       // Picking a destination asks again (a contract recipient costs more gas); the last answer for the same asset stands in meanwhile.
       placeholderData: (previous: WithdrawEstimate | undefined) => (previous?.asset === asset ? previous : undefined),

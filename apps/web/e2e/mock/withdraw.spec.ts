@@ -244,6 +244,33 @@ test("withdraw: several tokens, each with its own amount, with Select all and De
   });
 });
 
+test("withdraw: several assets are queued without waiting for the wallet to be read again", async ({ page }) => {
+  const dialog = await openSend(page);
+  await mode(dialog, "All").click();
+  await next(dialog).click();
+  await dialog.getByRole("radio", { name: /^Spare address/ }).click();
+  await review(dialog).click();
+  await expect(holdButton(dialog)).toBeEnabled();
+  // From the first transfer on the node is slow: a balance read never ends, and every read is written down.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    const seen: string[] = [];
+    Object.assign(window, { seenAfterSend: seen });
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const posts = seen.filter((s) => s.startsWith("POST")).length;
+      if (init?.method === "POST" || posts > 0) seen.push(`${init?.method ?? "GET"} ${url}`);
+      return posts > 0 && url.includes("/balances") ? new Promise<Response>(() => {}) : send(input, init);
+    };
+  });
+  await holdToSend(page, dialog);
+  await expect(progressRows(dialog)).toHaveCount(2);
+  await expect(progressRows(dialog).filter({ hasText: t("wallets.transfer.phase.confirmed") })).toHaveCount(2);
+  const seen = await page.evaluate(() => (window as unknown as { seenAfterSend: string[] }).seenAfterSend);
+  expect(seen.filter((s) => s.startsWith("POST") && s.includes("/withdraw"))).toHaveLength(2);
+  expect(seen.filter((s) => /withdraw-estimate|residuals/.test(s))).toEqual([]);
+});
+
 test("withdraw: in live mode the confirmation says once, calmly, that it moves real funds", async ({ page }) => {
   const dialog = await openSend(page, "/wallets?mock=live");
   await dialog.getByRole("radio", { name: /^ETH/ }).click();

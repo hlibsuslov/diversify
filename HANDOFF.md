@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 12:09 — Sending several assets: the panel no longer waits (Claude, fix/send-wait)
+
+- v0.4.0 is out, signed, and runs on `pi` (installed by the new script, the vault was unlocked after it). `main` and `v*` tags are protected, squash only. Merged branches are gone.
+- The owner's send of 9 assets on Solana took 192 s; the network needed 2 to 6 s for each. The panel awaited a refetch of balances and one estimate per asset after every post, on nodes that limit those reads. Now the posts follow each other and nothing is estimated while sending.
+- Next: `feat/send-many-backend` (one request for the group, shared Solana transactions, consecutive nonces, ADR 0035), `feat/send-many-ui` (mock: `?mock=live,send-many`), `feat/panel-refinements` (the owner's three interface commits).
+- Open: the same send on real nodes after a release; rollback script never run.
+
 ## 2026-12-29 02:50 — v0.4.0 prepared, the server installs releases (Claude, chore/release-0.4.0)
 
 - `pi` runs main 155b0b9e. Its watcher no longer deploys a merge to `main`: it installs GitHub's Latest release, by digest, after checking the signature. The scripts are `/data/build/diversify-{watch,deploy,rollback}.sh`; the former two are beside them as `*.main-deploy`.
