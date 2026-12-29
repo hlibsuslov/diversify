@@ -55,8 +55,8 @@ import { unrecordedRests } from "./undelivered.ts";
 import { coinClaimedByOthers, walletClaims } from "./wallet-claims.ts";
 import { owedBy, waitsForReserve } from "./coin-owed.ts";
 import { isClosed, releaseClosedPot } from "./lifecycle.ts";
-import { feesLeft, feeReserveOfRow } from "./send-group.ts";
-import { committedOf } from "./withdrawals.ts";
+import { feesLeft } from "./send-group.ts";
+import { committedOf, feeReserveOfRow } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
 import { closableNow, supportsClosingAccounts } from "./token-accounts.ts";
@@ -75,6 +75,17 @@ import { cancelRevokedSend, sendKeyEnded, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
 import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
 import { isOwnersSend, nextSteps, type SharedWork, type WalletStep } from "./wallet-work.ts";
+
+/**
+ * What each transfer of a shared transaction paid of its fee: the rent of the account opened for it, and an even part of the rest; the first of
+ * the plan (`places`: where each stands in it) carries the remainder. They sum to the fee.
+ */
+function feeParts(status: { fee: bigint | null; rents?: readonly bigint[] }, places: readonly number[], of: number): bigint[] {
+  const { fee, rents = [] } = status;
+  const rent = rents.reduce((a, b) => a + b, 0n);
+  const [own, even] = rent <= (fee ?? 0n) ? [rents, (fee ?? 0n) - rent] : [[], fee ?? 0n];
+  return places.map((place, i) => (own[i] ?? 0n) + even / BigInt(of) + (place === 0 ? even % BigInt(of) : 0n));
+}
 
 /** The chain's coin on the wallet doesn't pay for sending it. */
 function underFee(chain: ChainKey, balance: bigint, reserve: bigint): PermanentError {
@@ -2761,22 +2772,22 @@ export class Executor {
     if (!first?.toAddress || !record?.sweep) throw new PermanentError("In-flight execution without a pending transaction");
     const driver = this.chains.get(first.chain);
     const wallet = this.store.getWallet(first.walletId)!; // a wallet with open executions can't be deleted
-    const shares = BigInt(record.sweep.length);
     const settle = (
       change: Partial<TxRecord> | ((e: ExecutionRow, i: number) => Partial<TxRecord>),
       patch: (e: ExecutionRow, i: number) => Partial<ExecutionPatch>,
       alone = false,
     ) => {
-      const next = this.store.transaction(() =>
-        rows.map((e, i) => {
+      const next = this.store.transaction(() => {
+        const written = rows.map((e, i) => {
           const txs = e.txs.map((t) => (isOpen(t, record.signed.hash) ? { ...t, ...(typeof change === "function" ? change(e, i) : change) } : t));
-          const own = patch(e, i);
-          const row = this.store.updateExecution(e.id, { txs, ...own });
+          const row = this.store.updateExecution(e.id, { txs, ...patch(e, i) });
           if (alone) this.setParams(row, { runAlone: true });
-          if (own.status === "confirmed" || own.status === "failed") this.settle(row, "the shared transfer sent nothing");
           return row;
-        }),
-      );
+        });
+        // Once all of them are written: what goes back of one's fee depends on what the others paid (settlement.ts).
+        written.filter((row) => !ACTIVE.includes(row.status)).forEach((row) => this.settle(row, "the shared transfer sent nothing"));
+        return written;
+      });
       for (const row of next) this.bus.publish({ type: "execution", execution: publicExecution(row) });
       return next;
     };
@@ -2828,19 +2839,17 @@ export class Executor {
     }
 
     if (status.height !== undefined && status.height > (this.landedAt.get(first.walletId) ?? 0n)) this.landedAt.set(first.walletId, status.height);
-    // One fee for all of them: each carries its part, the first the remainder. By the plan's order, whichever rows are read now.
-    const part = (e: ExecutionRow) => {
-      const fee = status.fee ?? 0n;
-      return fee / shares + (record.sweep?.[0] === e.id ? fee % shares : 0n);
-    };
-    const feeNative = (e: ExecutionRow) => (BigInt(e.feeNative ?? "0") + part(e)).toString();
+    const { sweep } = record;
+    const places = rows.map((e) => sweep.indexOf(e.id));
+    const parts = feeParts(status, places, sweep.length);
+    const feeNative = (e: ExecutionRow, i: number) => (BigInt(e.feeNative ?? "0") + parts[i]!).toString();
     if (status.state === "failed") {
       // Nothing moved. Which token it was is not known for certain: each goes alone, and what fails alone ends as before.
       const error = `On-chain failure (transfer): ${status.error}`;
       settle(
-        (e) => ({ state: "failed", fee: part(e).toString() }),
-        (e) => ({
-          feeNative: feeNative(e),
+        (_e, i) => ({ state: "failed", fee: parts[i]!.toString() }),
+        (e, i) => ({
+          feeNative: feeNative(e, i),
           error,
           ...(e.attempts >= MAX_ATTEMPTS ? { status: "failed" as const } : { status: "pending" as const, nextAttemptAt: 0 }),
         }),
@@ -2854,10 +2863,10 @@ export class Executor {
     }
     const outs = [status.amountOut, ...(status.alsoOut ?? [])];
     const done = settle(
-      (e, i) => ({ state: "confirmed", fee: part(e).toString(), amountOut: outs[i]?.toString() ?? null }),
+      (_e, i) => ({ state: "confirmed", fee: parts[i]!.toString(), amountOut: outs[i]?.toString() ?? null }),
       (e, i) => ({
         status: "confirmed",
-        feeNative: feeNative(e),
+        feeNative: feeNative(e, i),
         actualOut: (outs[i] ?? BigInt(e.amountIn)).toString(),
         error: null,
       }),

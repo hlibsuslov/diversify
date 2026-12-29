@@ -755,7 +755,16 @@ export interface BroadcastResult {
 
 export type TxStatus =
   | { state: "pending" }
-  | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null /** As `watch.also`, in its order. */; alsoOut?: (bigint | null)[] }
+  | {
+      state: "confirmed";
+      fee: bigint;
+      height: bigint;
+      amountOut: bigint | null;
+      /** As `watch.also`, in its order. */
+      alsoOut?: (bigint | null)[];
+      /** With `watch.also`: the part of `fee` that was rent of an account opened for `watch.asset`, then for each of `also`. */
+      rents?: bigint[];
+    }
   | {
       state: "failed";
       fee: bigint | null;

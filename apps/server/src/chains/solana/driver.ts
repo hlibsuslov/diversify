@@ -85,6 +85,7 @@ import {
   exactSpendError,
   extractDeposits,
   lamportDelta,
+  openedRent,
   receivedAmount,
   receivedAsset,
   type BalanceMeta,
@@ -430,6 +431,15 @@ const samePinned = (q: SwapQuote, req: SwapQuoteRequest): boolean =>
   (q.payload as { slippageBps?: unknown } | null)?.slippageBps === req.slippageBps &&
   !q.venues?.some((v) => req.excludeVenues?.includes(v)) &&
   Date.now() - q.quotedAt <= PINNED_REUSE_MS;
+
+/** A transaction that several transfers share: what each delivered, and the rent of the account it opened. */
+function sharedOutcome(meta: BalanceMeta, watch?: { owner: string; asset: string; also?: readonly string[] }): { alsoOut?: bigint[]; rents?: bigint[] } {
+  if (!watch?.also) return {};
+  return {
+    alsoOut: watch.also.map((asset) => receivedAmount(meta, watch.owner, asset, null, 0n)),
+    rents: [watch.asset, ...watch.also].map((asset) => openedRent(meta, watch.owner, asset)),
+  };
+}
 
 export class SolanaDriver implements ChainDriver {
   readonly chain: ChainKey;
@@ -2149,9 +2159,7 @@ export class SolanaDriver implements ChainDriver {
         }
       }
     }
-    const { meta } = tx;
-    const also = watch?.also?.map((asset) => receivedAmount(meta, watch.owner, asset, null, 0n));
-    return { state: "confirmed", fee, height: status.slot, amountOut, ...(also ? { alsoOut: also } : {}) };
+    return { state: "confirmed", fee, height: status.slot, amountOut, ...sharedOutcome(tx.meta, watch) };
   }
 
   private lastHeight: { height: bigint; at: number } | null = null;

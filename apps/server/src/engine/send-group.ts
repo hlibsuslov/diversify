@@ -11,7 +11,7 @@ import {
 } from "@diversify/shared";
 import { type ExecutionRow, publicExecution, type Store } from "../db/store.ts";
 import { movesMoney, spendState } from "./settlement.ts";
-import { withdrawalRetryRefusal } from "./withdrawals.ts";
+import { feeReserveOfRow, withdrawalRetryRefusal } from "./withdrawals.ts";
 
 /** What the group was asked for, stored with its first withdrawal: a repeated request is told from another one, and the refused are named. */
 export interface AskedGroup {
@@ -36,9 +36,6 @@ export function groupRows(store: Store, groupId: string): ExecutionRow[] {
     .all(groupId) as { id: string }[];
   return rows.flatMap(({ id }) => store.getExecution(id) ?? []);
 }
-
-/** What was set apart for a withdrawal's network fee and rent when it was queued. */
-export const feeReserveOfRow = (e: ExecutionRow): bigint => (typeof e.params.feeReserve === "string" ? BigInt(e.params.feeReserve) : 0n);
 
 /** What the other assets of its send left of that, once they are over: negative when a failed transaction cost more. */
 export function feesLeft(store: Store, e: ExecutionRow): bigint {

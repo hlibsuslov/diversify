@@ -54,6 +54,8 @@ interface FakeNode {
   /** EVM: how many times the usual price gas costs now, and the transactions refused because the wallet can't pay for all that wait. */
   gasTimes: bigint;
   unpaid: number;
+  /** Solana: tokens the recipient has an account of; a transfer of any other opens one and pays its rent. */
+  opened: Set<string>;
   /** Once the wallet is known. */
   ready?(): Promise<void>;
   answer(method: string, params: unknown[]): unknown;
@@ -262,6 +264,7 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
     sent: [],
     gasTimes: 1n,
     unpaid: 0,
+    opened: new Set(),
     answer: (method, params) => {
       settle();
       const f = answers[method];
@@ -280,8 +283,10 @@ function solanaNode(o: WorldOptions): FakeNode {
   const tokens = Array.from({ length: o.tokens }, (_, i) => addr(100 + i));
   const started = Date.now();
   const slot = () => 1_000 + Math.floor((Date.now() - started) / 400);
-  const landing = new Map<string, { at: number; paid: { before: bigint; after: bigint } | null; tx: SentTx; fee: bigint; rent: bigint; slot: number }>();
-  /** Tokens the recipient has an account of. */
+  const landing = new Map<
+    string,
+    { at: number; paid: { before: bigint; after: bigint } | null; tx: SentTx; fee: bigint; rent: bigint; slot: number; had: Map<string, bigint> }
+  >();
   const opened = new Set<string>();
   const rentOf = (moves: SentTx["moves"]) => moves.reduce((n, m) => n + (m.asset !== NATIVE && !opened.has(m.asset) ? RENT : 0n), 0n);
   /** Whether the wallet would be left with less coin than an account must hold: the network refuses such a transaction. */
@@ -294,6 +299,7 @@ function solanaNode(o: WorldOptions): FakeNode {
       l.tx.landedAt = l.at;
       l.tx.failed ||= short(node, l.tx.moves) || belowRent(l.tx.moves, l.fee + rentOf(l.tx.moves));
       if (!l.tx.failed) l.rent = rentOf(l.tx.moves);
+      l.had = new Map(l.tx.moves.flatMap((m) => (opened.has(m.asset) ? [[m.asset, node.received.get(m.asset) ?? 0n]] : [])));
       const before = node.held.get(NATIVE)!;
       pay(node, l.tx, l.fee + l.rent);
       if (!l.tx.failed) for (const m of l.tx.moves) opened.add(m.asset);
@@ -340,7 +346,7 @@ function solanaNode(o: WorldOptions): FakeNode {
     if (!known) node.sent.push(tx);
     if (fate === "dropped") return hash;
     tx.failed = fate === "reverted";
-    landing.set(hash, { at: Date.now() + lands(n), paid: null, tx, fee, rent: 0n, slot: 0 });
+    landing.set(hash, { at: Date.now() + lands(n), paid: null, tx, fee, rent: 0n, slot: 0, had: new Map() });
     if (fate === "lost") throw new RpcError("the answer was lost");
     return hash;
   };
@@ -406,10 +412,10 @@ function solanaNode(o: WorldOptions): FakeNode {
         meta: {
           err: l.tx.failed ? { InstructionError: [2, { Custom: 1 }] } : null,
           fee: Number(l.fee),
-          preBalances: keys.map((_, i) => (i === 0 ? Number(l.paid!.before) : 0)),
-          postBalances: keys.map((_, i) => (i === 0 ? Number(l.paid!.after) : i === 1 ? got : 0)),
-          preTokenBalances: [],
-          postTokenBalances: tokensMoved.map((m, i) => tokenEntry(2 + i, m.asset, node.recipient, m.amount)),
+          preBalances: [Number(l.paid.before), 0, ...tokensMoved.map((m) => (l.had.has(m.asset) ? Number(RENT) : 0))],
+          postBalances: [Number(l.paid.after), got, ...tokensMoved.map(() => Number(RENT))],
+          preTokenBalances: tokensMoved.flatMap((m, i) => (l.had.has(m.asset) ? [tokenEntry(2 + i, m.asset, node.recipient, l.had.get(m.asset)!)] : [])),
+          postTokenBalances: tokensMoved.map((m, i) => tokenEntry(2 + i, m.asset, node.recipient, (l.had.get(m.asset) ?? 0n) + m.amount)),
           innerInstructions: [],
           logMessages: [],
         },
@@ -442,6 +448,7 @@ function solanaNode(o: WorldOptions): FakeNode {
     sent: [],
     gasTimes: 1n,
     unpaid: 0,
+    opened,
     answer: (method, params) => {
       settle();
       const f = answers[method];
@@ -480,20 +487,23 @@ export interface SendWorld {
 }
 
 export async function sendWorld(o: WorldOptions): Promise<SendWorld> {
-  // WebCrypto (addresses, keys, signatures) answers outside the simulated clock: time stands still while a call of it is out.
+  // WebCrypto (addresses, keys, signatures) and the vault's password answer outside the simulated clock: time stands still while a call is out.
   let outside = 0;
-  const subtle = crypto.subtle as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-  for (const name of ["digest", "sign", "verify", "importKey", "exportKey", "generateKey"]) {
-    const real = subtle[name]!.bind(crypto.subtle); // every name above is a method of SubtleCrypto
-    vi.spyOn(subtle, name).mockImplementation(async (...args) => {
-      outside++;
-      try {
-        return await real(...args);
-      } finally {
-        outside--;
-      }
-    });
-  }
+  const standStill = (target: object, names: string[]) => {
+    const calls = target as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    for (const name of names) {
+      const real = calls[name]!.bind(target); // every name passed is a method of the target
+      vi.spyOn(calls, name).mockImplementation(async (...args) => {
+        outside++;
+        try {
+          return await real(...args);
+        } finally {
+          outside--;
+        }
+      });
+    }
+  };
+  standStill(crypto.subtle, ["digest", "sign", "verify", "importKey", "exportKey", "generateKey"]);
   const dir = mkdtempSync(join(tmpdir(), "diversify-send-"));
   const turn = setImmediate;
   const node = o.chain === "solana" ? solanaNode(o) : evmNode(o, o.chain);
@@ -536,6 +546,7 @@ export async function sendWorld(o: WorldOptions): Promise<SendWorld> {
       ...node.env,
     }),
   );
+  standStill(app.vault, ["unlock", "verifyPassword"]);
   const server = await buildServer(app);
   const inject: SendWorld["inject"] = async <T>(method: "GET" | "POST", url: string, payload?: object) => {
     const res = await server.inject({ method, url, ...(payload ? { payload } : {}) });

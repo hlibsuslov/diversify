@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent } from "@diversify/shared";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
-import { queueWithdrawal } from "../src/engine/withdrawals.ts";
+import { groupRows, sendGroupView } from "../src/engine/send-group.ts";
+import { queueWithdrawal, withdrawFeeRefundKey } from "../src/engine/withdrawals.ts";
 import { GROUP, HELD, sendWorld, type SendWorld, type WorldOptions } from "./send-world.ts";
 
 /** A send of several assets when something goes wrong (ADR 0035): the whole engine with the real drivers against a chain that keeps balances. */
@@ -28,6 +29,20 @@ const ask = async <T>(method: "GET" | "POST", url: string, body?: object) => {
 };
 const estimate = async (items = [...w.node.tokens, NATIVE].map((asset) => ({ asset, amount: "max" }))) =>
   (await ask<SendGroupEstimate>("POST", "/api/withdraw/group/estimate", { walletId: w.wallet.id, to: w.node.recipient, items })).body;
+/** So much of the wallet's coin is credited to a strategy. */
+const strategyCoin = async (amount: bigint) => {
+  const { chain, id } = w.wallet;
+  const { body: basket } = await ask<{ id: string }>("POST", "/api/baskets", { name: "B", chain, items: [{ token: w.node.tokens[0], weightBps: 10_000 }] });
+  const { body: strategy } = await ask<{ id: string }>("POST", "/api/strategies", {
+    name: "S",
+    enabled: false,
+    walletId: id,
+    percentBps: 10_000,
+    triggerAssets: [NATIVE],
+    allocation: { mode: "basket", basketId: basket.id },
+  });
+  w.app.store.addCredit({ strategyId: strategy.id, walletId: id, depositId: null, asset: NATIVE, amount: amount.toString() });
+};
 /** Everything that could go arrived, each asset in one transaction, nowhere but at the recipient. */
 const allArrived = (g: SendGroup) => {
   expect(g.items.map((i) => i.error).filter(Boolean)).toEqual([]);
@@ -216,17 +231,7 @@ describe("on an EVM chain, gas costs three times as much by the time the vault i
   it("strategies' coin on the wallet pays none of it", async () => {
     await world({ chain: "bsc", tokens: 5 });
     const kept = 10n ** 18n / 2n;
-    const [token] = w.node.tokens;
-    const { body: basket } = await ask<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "bsc", items: [{ token, weightBps: 10_000 }] });
-    const { body: strategy } = await ask<{ id: string }>("POST", "/api/strategies", {
-      name: "S",
-      enabled: false,
-      walletId: w.wallet.id,
-      percentBps: 10_000,
-      triggerAssets: [NATIVE],
-      allocation: { mode: "basket", basketId: basket.id },
-    });
-    w.app.store.addCredit({ strategyId: strategy.id, walletId: w.wallet.id, depositId: null, asset: NATIVE, amount: kept.toString() });
+    await strategyCoin(kept);
     const g = await lockedSend(() => w.send());
     allArrived(g);
     allSettled();
@@ -349,6 +354,52 @@ describe("on Solana", () => {
     const g = await w.finish();
     expect(g.counts).toMatchObject({ confirmed: 3, refused: 3 });
   });
+});
+
+describe("the fee of a shared transaction, paid with strategies' coin", () => {
+  const RENT = 2_039_280n;
+  const mixes = Array.from({ length: 8 }, (_, bits) => [0, 1, 2].filter((i) => bits & (1 << i)));
+
+  it("each asset pays the rent of the account it opened, and no more goes back than was left, whatever was there when it was queued", async () => {
+    await world({ chain: "solana", tokens: 3 });
+    await strategyCoin(10n ** 9n);
+    vi.spyOn(w.app.vault, "verifyPassword").mockResolvedValue(undefined); // slow by design, and 64 times
+    const { opened, tokens, held } = w.node;
+    const holds = (some: number[]) => {
+      opened.clear();
+      for (const i of some) opened.add(tokens[i]!);
+    };
+    for (const [n, [then, now]] of mixes.flatMap((x) => mixes.map((y) => [x, y] as const)).entries()) {
+      const context = `held when queued: ${JSON.stringify(then)}, when sent: ${JSON.stringify(now)}`;
+      const groupId = `mix-${n}-1234`;
+      const before = held.get(NATIVE)!;
+      holds(then);
+      const { status } = await w.send({
+        groupId,
+        items: tokens.map((asset) => ({ asset, amount: String(1_000 + n) })), // else the same bytes again: the fake has one blockhash
+        spendCommitted: { password: "correct horse battery staple" },
+      });
+      expect(status, context).toBe(200);
+      expect(w.node.sent, context).toHaveLength(n);
+      holds(now);
+      await w.runUntil(() => sendGroupView(w.app.store, groupId)!.state !== "sending");
+      expect(w.node.sent, context).toHaveLength(n + 1);
+
+      const paid = before - held.get(NATIVE)!;
+      const rows = groupRows(w.app.store, groupId);
+      expect(
+        rows.map((e) => e.status),
+        context,
+      ).toEqual(Array(3).fill("confirmed"));
+      const network = paid - RENT * BigInt(3 - now.length);
+      const own = rows.map((e, i) => BigInt(e.feeNative!) - (now.includes(i) ? 0n : RENT));
+      expect(own, context).toEqual([network / 3n + (network % 3n), network / 3n, network / 3n]);
+      const reserved = rows.reduce((sum, e) => sum + BigInt(e.params.feeReserve as string), 0n);
+      const back = rows.map((e) => w.app.store.db.prepare("SELECT amount FROM credits WHERE source_execution_id = ?").get(withdrawFeeRefundKey(e.id)));
+      const returned = (back as ({ amount: string } | undefined)[]).reduce((sum, c) => sum + BigInt(c?.amount ?? "0"), 0n);
+      expect(returned, context).toBe(reserved > paid ? reserved - paid : 0n);
+    }
+  }, 60_000);
 });
 
 describe("the live stream", () => {

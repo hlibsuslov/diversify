@@ -75,6 +75,9 @@ export function feeTakeOf(e: { params: Record<string, unknown> }): FeeTake | nul
   return f && typeof f.short === "string" && typeof f.reserve === "string" ? f : null;
 }
 
+/** What was set apart for a withdrawal's network fee and rent when it was queued. */
+export const feeReserveOfRow = (e: Pick<ExecutionRow, "params">): bigint => (typeof e.params.feeReserve === "string" ? BigInt(e.params.feeReserve) : 0n);
+
 export class CommittedShortError extends Error {}
 
 /** How long after it was asked for a withdrawal may be tried again. */

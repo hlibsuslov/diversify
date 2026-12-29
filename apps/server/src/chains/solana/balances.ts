@@ -57,6 +57,18 @@ export function lamportDelta(meta: BalanceMeta, index: number): bigint | null {
   return pre === undefined || post === undefined ? null : BigInt(post) - BigInt(pre);
 }
 
+/** The rent of the accounts of `mint` that this transaction opened for `owner`, by its own balances. Wrapped SOL sent into one is not rent. */
+export function openedRent(meta: BalanceMeta, owner: string, mint: string): bigint {
+  const there = new Set((meta.preTokenBalances ?? []).map((b) => Number(b.accountIndex)));
+  let rent = 0n;
+  for (const b of meta.postTokenBalances ?? []) {
+    if (b.owner !== owner || b.mint !== mint || there.has(Number(b.accountIndex))) continue;
+    const gained = (lamportDelta(meta, Number(b.accountIndex)) ?? 0n) - (mint === WSOL_MINT ? BigInt(b.uiTokenAmount.amount) : 0n);
+    if (gained > 0n) rent += gained;
+  }
+  return rent;
+}
+
 /**
  * Incoming transfers to `wallet` in one transaction, one entry per balance that grew: native SOL
  * (logIndex -1) and each token account (logIndex = its account index). A transaction the wallet
