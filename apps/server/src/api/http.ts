@@ -15,7 +15,7 @@ import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
 import { AuthError, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { limitKey, TooManyPasswordsError } from "./password-gate.ts";
-import { clearSessionCookie, configures, HttpError, setSessionCookie } from "./request.ts";
+import { configures, HttpError } from "./request.ts";
 import { assertKeyReach } from "./key-reach.ts";
 import { panelDir } from "./client-package.ts";
 import { registerAdminRoutes } from "./routes-admin.ts";
@@ -211,7 +211,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     const path = canonicalPath(req);
     if (path === null) return reply.code(400).send({ error: "bad_request", message: "Malformed path" });
     if (!path.startsWith("/api/")) return;
-    req.principal = authenticate(app, req, reply);
+    req.principal = authenticate(app, req);
     if (req.principal?.keyId) app.auth.noteAgent(req.principal.keyId, req.headers["user-agent"]);
     if (PUBLIC.has(path)) return;
     if (!req.principal) return reply.code(401).send({ error: "unauthorized", message: "Sign in required" });
@@ -344,7 +344,7 @@ async function servePanel(server: FastifyInstance, webDir: string): Promise<void
   });
 }
 
-function authenticate(app: App, req: FastifyRequest, reply: FastifyReply): Principal | null {
+function authenticate(app: App, req: FastifyRequest): Principal | null {
   const header = req.headers.authorization;
   // The public door says so itself; it can only take rights away. Nothing but a key is a way in from there.
   const door = req.headers[DOOR_HEADER] !== undefined;

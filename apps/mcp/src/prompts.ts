@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ResourceTemplate, type McpServer } from "@modelcontextprotocol/server";
+import { type McpServer } from "@modelcontextprotocol/server";
 import { GUIDE, GUIDE_URI, designStrategyText, diagnoseFailureText, rebalanceText, reviewLanesText, reviewPortfolioText, sendAssetsText } from "./guide.ts";
 
 /** Registers the guide resource and the workflow prompts. */
