@@ -27,11 +27,13 @@ import { RetryLine } from "./states";
  */
 export function ChainComparison({
   placement,
+  compact = false,
   current,
   moving,
   action,
 }: {
   placement: Placement;
+  compact?: boolean;
   current?: TokenRef;
   moving: boolean;
   action?: (o: PlacementOption) => ReactNode;
@@ -48,6 +50,7 @@ export function ChainComparison({
   const line = (o: PlacementOption) => (
     <Line
       key={`${o.chain}:${o.address}`}
+      compact={compact}
       option={o}
       best={best}
       buyUsd={placement.buyUsd}
@@ -59,20 +62,25 @@ export function ChainComparison({
   );
   return (
     <div className="@container flex min-w-0 flex-col gap-2" data-testid="chain-comparison">
-      <ul className="flex flex-col divide-y divide-border/70">{shown.map(line)}</ul>
+      <ul className={cn("flex flex-col", !compact && "divide-y divide-border/70")}>{shown.map(line)}</ul>
       {folded.length > 0 && (
         <details className="text-xs">
           <summary className="cursor-pointer text-muted-foreground select-none">{t.plural("compare.folded", folded.length)}</summary>
-          <ul className="mt-1 flex flex-col divide-y divide-border/70">{folded.map(line)}</ul>
+          <ul className={cn("mt-1 flex flex-col", !compact && "divide-y divide-border/70")}>{folded.map(line)}</ul>
         </details>
       )}
       {liquidity.failed && <RetryLine text={t("liquidity.failedList")} onRetry={liquidity.retry} />}
-      <p className="text-xs text-muted-foreground">{legendText(placement, moving, t)}</p>
+      {!compact || placement.options.some((o) => o.costPct.total !== null) ? (
+        <p className="text-xs text-muted-foreground">{legendText(placement, moving, t)}</p>
+      ) : (
+        placement.session === "closed" && <p className="text-xs text-muted-foreground">{t("compare.marketClosed")}</p>
+      )}
     </div>
   );
 }
 
 function Line({
+  compact,
   option: o,
   best,
   buyUsd,
@@ -81,6 +89,7 @@ function Line({
   loading,
   action,
 }: {
+  compact: boolean;
   option: PlacementOption;
   best: PlacementOption | undefined;
   buyUsd: number;
@@ -93,7 +102,7 @@ function Line({
   const note = noteText(o, t);
   const state = [stateText(o, best, t, buyUsd), current ? t("compare.current") : null].filter(Boolean).join(" · ");
   return (
-    <li data-state={o.state} className="flex min-w-0 items-center gap-3 py-2 text-xs">
+    <li data-state={o.state} className={cn("flex min-w-0 items-center gap-3 text-xs", compact ? "py-1.5" : "py-2")}>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 @lg:grid @lg:grid-cols-[minmax(0,1.2fr)_3.5rem_9.5rem_minmax(0,1fr)] @lg:gap-x-2">
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           <ChainIcon chain={o.chain} size={14} />
@@ -103,7 +112,7 @@ function Line({
           </span>
         </span>
         <span className={cn("text-right text-sm tabular-nums", o.eligible === true ? "font-medium" : "text-muted-foreground")}>
-          <span aria-hidden="true" className="block">
+          <span aria-hidden="true" className={compact && o.costPct.total === null ? "hidden" : "block"}>
             {costUsdText(o.costPct.total, buyUsd)}
           </span>
           {o.costPct.total !== null && (
@@ -118,7 +127,11 @@ function Line({
         {/* A second line where the container is narrow (the chip whole, the state beside or under it); two more columns where it is wide. */}
         <span className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 @lg:contents">
           <span className="flex max-w-full min-w-0 shrink-0">
-            <LiquidityChip profile={liquidity} loading={loading} />
+            <LiquidityChip
+              profile={liquidity}
+              loading={loading}
+              className={cn(compact && !loading && "rounded-none border-0 bg-transparent px-0 shadow-none dark:bg-transparent")}
+            />
           </span>
           <span className={cn("@max-lg:min-w-28 @max-lg:flex-1 @max-lg:text-right", o.state === "best" ? "font-medium text-success" : "text-muted-foreground")}>
             {state}

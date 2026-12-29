@@ -68,7 +68,7 @@ export function useRowPlacement({ chain, token, buyUsd, deposit }: Omit<PlacedTo
  * Every chain and issuer of a row's asset, a line each, with "Use" on the ones that may take this one's place. Mounted with the
  * row's details: nothing is asked before it opens. `onDone` runs after "Use".
  */
-export function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone?: () => void }) {
+export function Comparison({ onUse, onDone, compact = false, ...placed }: PlacedToken & { onDone?: () => void; compact?: boolean }) {
   const t = useT();
   const placement = useRowPlacement(placed);
   const current = { chain: placed.chain, address: placed.token };
@@ -79,6 +79,7 @@ export function Comparison({ onUse, onDone, ...placed }: PlacedToken & { onDone?
   if (!placement.data) return <Skeleton className="h-20 w-full" />;
   return (
     <ChainComparison
+      compact={compact}
       placement={placement.data}
       current={current}
       moving={placed.deposit !== undefined}
