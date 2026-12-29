@@ -265,7 +265,7 @@ export function registerSendGroupRoutes(r: ZodApi, app: App): void {
       const c = check(app, req.body);
       const before = repeated(c, to, groupId);
       if (before) return before;
-      await confirmWithdrawal(app, req, c.w, req.body);
+      const { confirmedTo } = await confirmWithdrawal(app, req, c.w, req.body);
       const group = await inTime((signal) =>
         walletTurn(c.w.id, () => {
           signal.throwIfAborted();
@@ -277,7 +277,10 @@ export function registerSendGroupRoutes(r: ZodApi, app: App): void {
               // No wait from here to the write: the switches, the wallet paid to, the books and the time are looked at once more.
               signal.throwIfAborted();
               assertAsAsked(app, asked, c.w.chain, to);
-              return repeated(c, to, groupId) ?? queueGroup(app, req, c, planOf(c, read, asked.mode, req.body.spendCommitted !== undefined), asked.mode);
+              return (
+                repeated(c, to, groupId) ??
+                queueGroup(app, req, c, planOf(c, read, asked.mode, req.body.spendCommitted !== undefined), { mode: asked.mode, confirmedTo })
+              );
             }),
           );
         }),
@@ -305,7 +308,7 @@ function queueGroup(
   req: FastifyRequest<{ Body: SendGroupRequest }>,
   { w, asks }: Checked,
   plans: readonly PlannedSend[],
-  mode: "paper" | "live",
+  { mode, confirmedTo }: { mode: "paper" | "live"; confirmedTo: boolean },
 ): SendGroup {
   const { to, groupId } = req.body;
   const refused: AskedGroup["refused"] = plans.flatMap((p) =>
@@ -323,6 +326,8 @@ function queueGroup(
           to,
           mode,
           groupId,
+          ownersSend: true,
+          confirmedTo,
           idempotencyKey: `${groupId}:${p.asset}`,
           feeReserve: p.reserve,
           ...(p.committed > 0n ? { committed: p.committed } : {}),

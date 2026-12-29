@@ -447,7 +447,7 @@ export class Executor {
     for (const e of due) {
       if (only && !only.has(e.id)) continue;
       if (killSwitch && e.status === "pending" && this.stoppable(e)) continue;
-      if (this.coinOfSendWaits(e)) continue;
+      if (isOwnersSend(e) && this.coinOfSendWaits(e)) continue;
       const rows = byWallet.get(e.walletId);
       if (rows) rows.push(e);
       else byWallet.set(e.walletId, [e]);
@@ -512,7 +512,6 @@ export class Executor {
     if (open?.sweep) return { batchId, kind: "forward", group: open.signed.hash, send: true };
     if (e.params.runAlone === true || e.txs.some((t) => t !== open)) return null;
     const driver = this.chains.get(e.chain);
-    if (this.store.getWallet(e.walletId)?.keySource === "contract") return null;
     // Before the switches: what is out is followed together whatever they say, or a lower nonce the network forgot would hold the others for ever.
     if (open && driver.queuedTransfers) return { batchId, kind: "transfer", nonce: open.signed.validity.nonce ?? null };
     if (this.modeFor(e) === "paper" && e.chain !== "mock") return null;
@@ -522,19 +521,25 @@ export class Executor {
   }
 
   /**
-   * The chain's coin of a send of several assets goes last: the others pay their fees in it. Where nonces keep the order it follows
-   * once they are sent, else once they are over.
+   * The chain's coin goes last of the withdrawals of one group: the others pay their fees in it. Where nonces keep the order of the
+   * owner's send it follows once they are sent, else once they are over.
    */
   private coinOfSendWaits(e: ExecutionRow): boolean {
-    if (!isOwnersSend(e) || e.assetIn !== NATIVE || !PRE_SIGN.includes(e.status)) return false;
-    const before = this.chains.get(e.chain).queuedTransfers ? [...PRE_SIGN, "signed"] : ACTIVE;
+    if (e.kind !== "withdraw" || typeof e.params.groupId !== "string" || e.assetIn !== NATIVE || !PRE_SIGN.includes(e.status)) return false;
+    const before = ["held", ...(isOwnersSend(e) && this.chains.get(e.chain).queuedTransfers ? [...PRE_SIGN, "signed"] : ACTIVE)];
     const { n } = this.store.db
       .prepare(
         `SELECT COUNT(*) n FROM executions WHERE kind = 'withdraw' AND wallet_id = ? AND id != ? AND asset_in != ? AND json_extract(params, '$.groupId') = ?
          AND status IN (${before.map(() => "?").join(", ")})`,
       )
-      .get(e.walletId, e.id, NATIVE, String(e.params.groupId), ...before) as { n: number };
+      .get(e.walletId, e.id, NATIVE, e.params.groupId, ...before) as { n: number };
     return Number(n) > 0;
+  }
+
+  private putBehindTheOthers(e: ExecutionRow): void {
+    // The owner's stays due: startSteps passes it over until its turn has come.
+    const nextAttemptAt = isOwnersSend(e) ? 0 : Date.now() + 10_000;
+    this.advance(e, PRE_SIGN, { status: "pending", error: "Waiting for the other assets of this withdrawal to go first", nextAttemptAt });
   }
 
   /**
@@ -731,10 +736,7 @@ export class Executor {
       return;
     }
     if (this.superseded(e) || this.keyRevoked(e)) return;
-    if (this.coinOfSendWaits(e)) {
-      this.advance(e, PRE_SIGN, { status: "pending", error: "Waiting for the other assets of this withdrawal to go first", nextAttemptAt: 0 });
-      return;
-    }
+    if (this.coinOfSendWaits(e)) return this.putBehindTheOthers(e);
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
     // Written by an older version after one low balance read: a refused buy gives all of its money back now (clampToBalance).
@@ -1652,6 +1654,7 @@ export class Executor {
    */
   private recipientAllowed(e: ExecutionRow): boolean {
     if (!e.toAddress) return false;
+    if (e.kind === "withdraw" && e.params.confirmedTo === e.toAddress) return true;
     const asked = e.kind === "withdraw" || e.kind === "manual_buy" || (e.kind === "forward" && this.store.buyBehind(e)?.kind === "manual_buy");
     return asked ? isAllowedTransferDestination(this.store, e.chain, e.toAddress) : inAddressBook(this.store, e.chain, e.toAddress);
   }

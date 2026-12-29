@@ -15,8 +15,9 @@ signed, and none depends on what another brings.
 
 ## Decision
 
-1. **The exception.** Withdrawals that the owner queued under one group id, from one wallet, may be in flight together. Nothing else gains a place: buys,
-   conversions, bridges, top-ups, forwards and withdrawals without that group wait until the send is over, and the send waits for what is already in flight.
+1. **The exception.** Withdrawals that the owner's own session queued under one group id, from one wallet, may be in flight together. They are marked when they
+   are queued. Nothing else gains a place: buys, conversions, bridges, top-ups, forwards and every other withdrawal (a key's, a closing strategy's, an approved
+   transfer request's, group or not) wait until the send is over, and the send waits for what is already in flight.
 2. **Solana.** Up to 6 tokens a transaction, built, checked and settled as a sweep of ADR 0015; up to 4 such transactions in flight.
 3. **EVM.** One transaction an asset on consecutive nonces, up to 16 in flight, the places geth guarantees an account (`legacypool.go`, read 2026-12-29).
    Four are prepared at a time. **A nonce is taken only when the transaction before it is stored and marked as sent**, so a stop can't leave a hole below a

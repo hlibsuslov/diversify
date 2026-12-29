@@ -27,7 +27,7 @@ const send = (asset: string, over: Parameters<typeof row>[0] & { nonce?: number;
     kind: "withdraw",
     assetIn: asset,
     ...over,
-    params: { groupId: "g", sent: over.sent ?? false, group: over.group ?? null, nonce: over.nonce ?? null, shares: over.shares ?? false },
+    params: { ownersSend: true, sent: over.sent ?? false, group: over.group ?? null, nonce: over.nonce ?? null, shares: over.shares ?? false },
   });
 const sharedSend = (e: ExecutionRow): SharedWork =>
   e.params.shares

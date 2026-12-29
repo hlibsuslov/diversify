@@ -61,8 +61,8 @@ interface Next {
 
 const IN_FLIGHT = ["signed", "submitted"];
 
-/** Assets the owner sent together from one wallet. */
-export const isOwnersSend = (e: ExecutionRow): boolean => e.kind === "withdraw" && typeof e.params.groupId === "string";
+/** Assets the owner sent together from one wallet (queueWithdrawal marks them): not what a key, a closing strategy or a request sends. */
+export const isOwnersSend = (e: ExecutionRow): boolean => e.kind === "withdraw" && e.params.ownersSend === true;
 
 export function nextSteps(v: WalletView): WalletStep[] {
   const steps: WalletStep[] = [];

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent } from "@diversify/shared";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { groupRows, sendGroupView } from "../src/engine/send-group.ts";
+import { isOwnersSend } from "../src/engine/wallet-work.ts";
 import { queueWithdrawal, withdrawFeeRefundKey } from "../src/engine/withdrawals.ts";
 import { GROUP, HELD, sendWorld, type SendWorld, type WorldOptions } from "./send-world.ts";
 
@@ -318,6 +319,111 @@ describe("what stops a send in the middle", () => {
     await sixteenOut();
     w.app.store.updateSettings({ killSwitch: true });
     allArrived(await w.finish());
+  });
+});
+
+describe.each(["bsc", "solana"] as const)("who may use the wallet for several transfers at once, on %s", (chain) => {
+  const G = "one-group-1234";
+  const rows = () => groupRows(w.app.store, G);
+  const over = () => rows().every((e) => ["confirmed", "failed", "skipped", "cancelled"].includes(e.status));
+  /** Until all of them are over; how many of them were out at the same time. */
+  const mostOut = async () => {
+    let most = 0;
+    await w.runUntil(() => {
+      most = Math.max(most, rows().filter((e) => ["signed", "submitted"].includes(e.status)).length);
+      return over();
+    });
+    return most;
+  };
+
+  it("withdrawals an agent's key, a closed strategy or an approved request queued under one group go one by one, the coin last", async () => {
+    await world({ chain, tokens: 4 });
+    const from = w.app.store.getWallet(w.wallet.id)!;
+    const queue = (asset: string, amount: bigint) =>
+      queueWithdrawal(w.app.store, w.app.bus, from, {
+        asset,
+        amount: amount.toString(),
+        to: w.node.recipient,
+        mode: "live",
+        groupId: G,
+        idempotencyKey: `${G}:${asset}`,
+      });
+    const coins = w.node.held.get(NATIVE)! / 2n;
+    queue(NATIVE, coins);
+    for (const token of w.node.tokens) queue(token, HELD);
+    w.app.executor.wake();
+    expect(await mostOut()).toBe(1);
+    expect(rows().map((e) => e.status)).toEqual(Array(5).fill("confirmed"));
+    expect(w.node.sent.map((t) => t.moves.map((m) => m.asset))).toEqual([...w.node.tokens.map((t) => [t]), [NATIVE]]);
+  });
+
+  it("the owner's own, asked for one by one under one group as the panel does, go together", async () => {
+    await world({ chain, tokens: 4 });
+    const asks = Promise.all(
+      w.node.tokens.map((asset) =>
+        w.inject("POST", "/api/withdraw", {
+          walletId: w.wallet.id,
+          asset,
+          amount: HELD.toString(),
+          to: w.node.recipient,
+          confirm: true,
+          groupId: G,
+          idempotencyKey: `${G}:${asset}`,
+        }),
+      ),
+    );
+    await w.runUntil(() => rows().length === 4);
+    expect(await mostOut()).toBeGreaterThan(1);
+    expect((await asks).map((a) => a.status)).toEqual([200, 200, 200, 200]);
+    for (const token of w.node.tokens) expect(w.node.received.get(token)).toBe(HELD);
+  });
+});
+
+it("the owner's sends from a contract wallet go one by one: its operator signs them, on nonces that other work shares", async () => {
+  await world({ chain: "bsc", tokens: 1 });
+  const from = w.app.store.getWallet(w.wallet.id)!;
+  const asked = { asset: w.node.tokens[0]!, amount: "1", to: w.node.recipient, mode: "live", groupId: "one-group-1234", ownersSend: true } as const;
+  const marked = (id: string) => isOwnersSend(w.app.store.getExecution(id)!);
+  expect(marked(queueWithdrawal(w.app.store, w.app.bus, from, asked).id)).toBe(true);
+  expect(marked(queueWithdrawal(w.app.store, w.app.bus, { ...from, keySource: "contract" }, asked).id)).toBe(false);
+});
+
+describe("an address the owner typed and confirmed with the master password", () => {
+  const PASSWORD = "correct horse battery staple";
+  const forgotten = () => w.app.store.setKv(BOOK_KEY, []);
+
+  it("is where that send goes, saved or not: a group", async () => {
+    await world({ chain: "bsc", tokens: 3 });
+    forgotten();
+    expect((await w.send()).status).toBe(400);
+    expect((await w.send({ confirmNewAddress: { password: "wrong" } })).status).toBe(403);
+    expect((await w.send({ confirmNewAddress: { password: PASSWORD } })).status).toBe(200);
+    allArrived(await w.finish());
+    expect(w.app.store.getKv(BOOK_KEY)).toEqual([]);
+  });
+
+  it("is where that send goes, saved or not: a single withdrawal; the next one is asked again", async () => {
+    await world({ chain: "bsc", tokens: 2 });
+    forgotten();
+    const [asset, other] = w.node.tokens;
+    const body = { walletId: w.wallet.id, asset, amount: HELD.toString(), to: w.node.recipient, confirm: true };
+    const { status, body: queued } = await ask<{ id: string }>("POST", "/api/withdraw", { ...body, confirmNewAddress: { password: PASSWORD } });
+    expect(status).toBe(200);
+    const now = () => w.app.store.getExecution(queued.id)!;
+    await w.runUntil(() => ["confirmed", "failed"].includes(now().status));
+    expect(now()).toMatchObject({ status: "confirmed", error: null });
+    expect((await ask("POST", "/api/withdraw", { ...body, asset: other })).body).toMatchObject({ error: "not_in_address_book" });
+  });
+
+  it("one that was saved and then taken out of the address book gets nothing more", async () => {
+    await world({ chain: "bsc", tokens: 3 });
+    forgotten();
+    await ask("POST", "/api/vault/lock");
+    expect((await w.send({ confirmNewAddress: { password: PASSWORD, saveAs: "Cold" } })).status).toBe(200);
+    forgotten();
+    await ask("POST", "/api/vault/unlock", { password: PASSWORD });
+    expect(await w.finish()).toMatchObject({ state: "failed", counts: { failed: 4 } });
+    expect(w.node.sent).toEqual([]);
   });
 });
 

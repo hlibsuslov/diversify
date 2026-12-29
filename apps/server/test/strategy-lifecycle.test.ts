@@ -9,6 +9,7 @@ import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { reconcileStrategy } from "../src/engine/reconcile.ts";
+import { isOwnersSend } from "../src/engine/wallet-work.ts";
 
 // Closing a strategy: unsigned buys cancelled, the pot released or transferred on the same wallet, buys already sent left to
 // settle, then archived. Nothing sold, nothing sent anywhere, no history deleted, and the books balance throughout.
@@ -256,6 +257,7 @@ describe("primary wallet, settlement on close, residuals", () => {
     expect(withdrawals.executionIds).toHaveLength(1);
     const wd = app.store.getExecution(withdrawals.executionIds[0]!)!;
     expect(wd).toMatchObject({ kind: "withdraw", assetIn: mUSD, amountIn: usd(5).toString(), toAddress: home.address });
+    expect(isOwnersSend(wd)).toBe(false); // it goes by itself, as every withdrawal but the owner's own sends (ADR 0035)
     expect(pot(b.id)).toBe(usd(5)); // B's money stays B's
     // The same close again can't send twice (already closed), and the withdrawal reports as one operation.
     expect((await close(a.id, { pot: { action: "return_primary" }, confirm: CLOSE_CONFIRMATION })).status).toBe(409);

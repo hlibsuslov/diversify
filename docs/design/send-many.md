@@ -70,7 +70,7 @@ The owner's session only (no API key), like `/api/withdraw`, which keeps working
 
 The same `groupId` again (a second click, a lost answer) returns the group and sends nothing new; with other contents it is 409 `group_differs`. If
 every asset is refused nothing is created: 409 with the first refusal's code. A wrong password is 403 `bad_password`, an address without
-`confirmNewAddress` 400 `not_in_address_book`.
+`confirmNewAddress` 400 `not_in_address_book`. Confirmed without `saveAs`, an address is good for this send alone, here and in `/api/withdraw`.
 
 Estimate (`refusal` or null per item; the same codes come back in the group):
 

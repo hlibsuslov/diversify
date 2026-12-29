@@ -19,13 +19,14 @@ export function assertRecipient(driver: ChainDriver, w: WalletRow, to: string): 
 /**
  * What the owner has to confirm with the master password before anything is read or queued: a recipient that is neither in the address book
  * nor one of the wallets, and taking money credited to strategies or owed to lanes (ADR 0006). One password given for both is checked once.
+ * `confirmedTo`: the recipient was confirmed and not saved, so what is queued now has to remember it (queueWithdrawal).
  */
 export async function confirmWithdrawal(
   app: App,
   req: FastifyRequest,
   w: WalletRow,
   body: { to: string; confirmNewAddress?: { password: string; saveAs?: string | undefined } | undefined; spendCommitted?: { password: string } | undefined },
-): Promise<void> {
+): Promise<{ confirmedTo: boolean }> {
   const { to, spendCommitted } = body;
   const isNew = !isAllowedTransferDestination(app.store, w.chain, to);
   const confirm = isNew ? body.confirmNewAddress : undefined;
@@ -57,9 +58,10 @@ export async function confirmWithdrawal(
     }
     app.bus.log("warn", "withdraw", `Withdrawal to a new address confirmed by the owner: ${to}`, { walletId: w.id });
   }
-  if (!spendCommitted) return;
+  const confirmed = { confirmedTo: confirm !== undefined && !confirm.saveAs };
+  if (!spendCommitted) return confirmed;
   requireOwner(req, "withdrawing money credited to strategies");
-  if (confirm?.password === spendCommitted.password) return;
+  if (confirm?.password === spendCommitted.password) return confirmed;
   // What the vault says stays in the log: the caller learns only that the password was not accepted.
   await app.passwords.check(
     req,
@@ -72,4 +74,5 @@ export async function confirmWithdrawal(
       return new HttpError(403, "bad_password", "Wrong master password");
     },
   );
+  return confirmed;
 }

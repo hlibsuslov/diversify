@@ -135,6 +135,10 @@ export function queueWithdrawal(
     to: string;
     idempotencyKey?: string;
     groupId?: string;
+    /** With `groupId`: the owner's own session asked for it, so the group may share the wallet (ADR 0035). Nobody else's withdrawals do. */
+    ownersSend?: boolean;
+    /** The owner confirmed `to` with the master password for this withdrawal and didn't save it: it goes there without the address book. */
+    confirmedTo?: boolean;
     note?: string;
     mode: Execution["mode"];
     committed?: bigint;
@@ -173,6 +177,7 @@ export function queueWithdrawal(
       params: {
         ...(t.idempotencyKey ? { idempotencyKey: t.idempotencyKey } : {}),
         ...(t.groupId ? { groupId: t.groupId } : {}),
+        ...ownersWord(w, t),
         ...(t.note ? { note: t.note } : {}),
         // The mode it was confirmed in: one confirmed on paper never goes out live, whatever the mode is when its turn comes.
         runMode: t.mode,
@@ -209,6 +214,15 @@ export function queueWithdrawal(
   if (!created.repeated)
     bus.log("info", "withdraw", `Withdrawal queued from ${w.label} to ${t.to}`, { executionId: created.id, ...(t.groupId ? { groupId: t.groupId } : {}) });
   return created;
+}
+
+/** What the owner's own request adds to a withdrawal. */
+function ownersWord(w: WalletRow, t: { to: string; groupId?: string; ownersSend?: boolean; confirmedTo?: boolean }): Record<string, unknown> {
+  return {
+    // Not on a contract wallet: its operator signs, on nonces that other work shares.
+    ...(t.ownersSend && t.groupId && w.keySource !== "contract" ? { ownersSend: true } : {}),
+    ...(t.confirmedTo ? { confirmedTo: t.to } : {}),
+  };
 }
 
 interface Picked {

@@ -399,7 +399,7 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
     const asked = askedNow(app);
     const w = wallet(req.body.walletId);
     assertRecipient(driver(w.chain), w, req.body.to);
-    await confirmWithdrawal(app, req, w, req.body);
+    const { confirmedTo } = await confirmWithdrawal(app, req, w, req.body);
     const spendCommitted = req.body.spendCommitted;
     const a = asset(w.chain, req.body.asset);
     const amount = BigInt(req.body.amount);
@@ -455,7 +455,8 @@ export function registerTradingRoutes(r: ZodApi, app: App): void {
           mode: asked.mode,
           feeReserve: room.feeReserve,
           ...(req.body.idempotencyKey ? { idempotencyKey: req.body.idempotencyKey } : {}),
-          ...(req.body.groupId ? { groupId: req.body.groupId } : {}),
+          ...(req.body.groupId ? { groupId: req.body.groupId, ownersSend: isOwner(req) } : {}),
+          confirmedTo,
           ...(committed > 0n ? { committed } : {}),
           ...(committedFee > 0n ? { committedFee } : {}),
           // What strategies' coin paid toward the fee reserve, refunded down to the fee paid once it is mined (settlement.ts). The coin
