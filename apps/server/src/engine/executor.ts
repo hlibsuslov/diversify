@@ -892,13 +892,14 @@ export class Executor {
   }
 
   /**
-   * What a person confirmed live, and strategies' money taken by a withdrawal (ADR 0006), goes for real or not at all: filled on paper
-   * after live was switched off, it would count as done while the wallet still holds the money. The engine's own close is skipped instead.
+   * What a person confirmed live (a one-time run's buys and the purchase after a bridge too), and strategies' money taken by a withdrawal
+   * (ADR 0006), goes for real or not at all: filled on paper after live was switched off, it would count as done while the wallet still
+   * holds the money. The engine's own close is skipped instead.
    */
   private onlyForReal(e: ExecutionRow): boolean {
     if (this.simulatedFunds(e)) return false;
     if (committedOf(e) || committedFeeOf(e)) return true;
-    return e.params.runMode === "live" && (e.kind === "withdraw" || e.kind === "manual_buy" || (isClose(e) && !isAutoClose(e)));
+    return e.params.runMode === "live" && !isAutoClose(e);
   }
 
   /**

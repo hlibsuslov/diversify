@@ -937,9 +937,11 @@ export class BridgeEngine {
     }
   }
 
-  /** The purchase on the destination: a normal manual buy, so every guard of the executor applies. Created and linked in one transaction. */
+  /**
+   * The purchase on the destination: a normal manual buy, so every guard of the executor applies. Created and linked in one transaction.
+   * Always live, whatever the switch says now: the money moved for real, so with live off it fails and the owner is asked (REQUOTE_REQUIRED).
+   */
   private startBuy(op: BridgeOpRow, buy: NonNullable<BridgePlan["buy"]>, from: readonly BridgeState[]): BridgeOpRow {
-    const mode = this.store.getSettings().tradingMode;
     const next = this.store.transaction(() => {
       const existing = this.store.db
         .prepare(
@@ -950,7 +952,7 @@ export class BridgeEngine {
         existing?.id ??
         this.store.insertExecution({
           kind: "manual_buy",
-          mode,
+          mode: "live",
           status: "pending",
           chain: op.destChain,
           walletId: op.destWalletId,
@@ -961,7 +963,7 @@ export class BridgeEngine {
           assetOut: buy.token,
           amountIn: op.receivedAmount ?? op.plan.minReceive,
           toAddress: null,
-          params: { slippageBps: buy.slippageBps, maxPriceImpactBps: buy.maxPriceImpactBps, bridgeOpId: op.id, runMode: mode },
+          params: { slippageBps: buy.slippageBps, maxPriceImpactBps: buy.maxPriceImpactBps, bridgeOpId: op.id, runMode: "live" },
         })?.id;
       if (!executionId) throw new Error("The purchase could not be queued");
       const moved = transitionBridgeOp(
