@@ -470,6 +470,8 @@ export class SolanaDriver implements ChainDriver {
     });
     this.rpc = createSolanaRpcFromTransport(this.rpcPool.transport);
     this.commitment = options.commitment;
+      onLimited: (node, refused) =>
+        options.onVenue?.("warn", "rpc.limited", `${node} refuses requests over its limit: reads and transfers wait or go to another node`, { node, refused }),
     this.priorityFeeMaxLamports = priorityFee;
     this.jupiter = new JupiterClient({ baseUrl: options.jupiterBaseUrl, apiKey: options.jupiterApiKey, minIntervalMs: options.jupiterMinIntervalMs });
     this.orderVenue = new OrderVenue({
@@ -2699,6 +2701,7 @@ interface Endpoint {
   scannedAt: number;
   othersSpent: { used: number; at: number; over: boolean };
   /** Sends waiting for their room. */
+const LIMITED_SAID_MS = 10 * 60_000;
   sendsWaiting: number;
   /** When it last rate limited (0: never): see LIMITED_BACKGROUND_GAP_MS. */
   limitedAt: number;
@@ -2797,6 +2800,9 @@ export class RpcPool {
   /**
    * Waits for the endpoint's turn: requests to one endpoint start at least minIntervalMs apart. Background requests (priority 2-3)
    * first let urgent ones waiting for the same endpoint go, for at most BACKGROUND_YIELD_MS.
+  /** Urgent requests it refused that the log has not told of, and when the log last did. */
+  limitedUnsaid: number;
+  limitedSaidAt: number | null;
    */
   private async pace(endpoint: Endpoint, priority: RpcPriority, backgroundPaceMs = this.backgroundPaceMs): Promise<void> {
     if (priority >= 2 && endpoint.urgentWaiting > 0) {
@@ -2834,6 +2840,7 @@ export class RpcPool {
    */
   limitedRecently(priority: RpcPriority = 1, now = Date.now()): boolean {
     const limited = (i: number) => {
+  private onLimited: ((label: string, refused: number) => void) | undefined;
       const e = this.endpoints[i]!;
       return e.cooldownUntil > now || now - e.limitedAt < LIMITED_MEMORY_MS;
     };
@@ -2852,6 +2859,8 @@ export class RpcPool {
 
   /** Background requests to one endpoint start `gapMs` apart (the urgent ones are not in this queue). */
   private async spaceBackground(endpoint: Endpoint, gapMs: number): Promise<void> {
+      /** Told at most every LIMITED_SAID_MS per endpoint: how many urgent requests (priority 0-1) it refused since the last time. */
+      onLimited?: (label: string, refused: number) => void;
     const now = Date.now();
     // As in pace(): a slot further ahead than the queue can explain means the clock went back.
     if (endpoint.nextBackgroundAt - now > (endpoint.backgroundWaiting + 1) * gapMs) endpoint.nextBackgroundAt = now;
@@ -2863,6 +2872,7 @@ export class RpcPool {
       await new Promise((resolve) => setTimeout(resolve, wait));
     } finally {
       endpoint.backgroundWaiting--;
+    this.onLimited = opts.onLimited;
     }
   }
 
@@ -2881,6 +2891,8 @@ export class RpcPool {
     );
     return [...closed, ...open];
   }
+      limitedUnsaid: 0,
+      limitedSaidAt: null,
 
   private record(endpoint: Endpoint, method: string, outcome: CapabilityOutcome): void {
     endpoint.outcomes.set(capabilityOf(method), { outcome, at: Date.now() });
@@ -2979,6 +2991,13 @@ export class RpcPool {
   private takeBackgroundRoom(endpoint: Endpoint): boolean {
     if (inScan()) {
       giveBack(endpoint.scansSpent, OWN_SCANS.perHour);
+    // Background scans run into the public nodes' limits all day: only what somebody waits for is worth a line.
+    if (outcome !== "rate_limited" || currentRpcPriority() > 1) return;
+    endpoint.limitedUnsaid++;
+    if (endpoint.limitedSaidAt !== null && Math.abs(Date.now() - endpoint.limitedSaidAt) < LIMITED_SAID_MS) return;
+    this.onLimited?.(endpoint.label, endpoint.limitedUnsaid);
+    endpoint.limitedUnsaid = 0;
+    endpoint.limitedSaidAt = Date.now();
       endpoint.scansSpent.used++;
       endpoint.scannedAt = Date.now();
       return true;
