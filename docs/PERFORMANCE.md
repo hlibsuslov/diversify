@@ -230,12 +230,13 @@ Solana's per-token-account calls are what they dislike most.
 6. Boot is now dominated by loading viem (0.27 s), fastify, zod and `@solana/kit`; lazy-loading a chain family that is not
    enabled would save up to ~0.1 s.
 7. **`GET /api/portfolio` and `/api/analytics`** compute from every confirmed buy each time (214 and 367-510 ms on 2026-12-26, on the engine's event
-   loop), and Home asks for the portfolio once and for analytics three times (30 days, 90 days, all time). The next step is one answer with the
-   three ranges, or keeping each strategy's sums as buys confirm, which has to stay equal to the books.
+   loop). Since 2026-12-29 Home asks for the portfolio once and for its other figures from `/api/analytics/daily` (21 ms for 21,556 buys, 186 ms for
+   193,296), and a read slower than half a second is noted in the log (`api.slow`). Next, if the log asks for it: keep the purchases in memory
+   between reads ([design/data-speed.md](design/data-speed.md), step 6).
 8. **Both languages are in the panel's first script** (56 and 73 KB of its 419 KB gzip). Loading one makes switching the language asynchronous;
    the opening animation covers more than the time it would save.
 9. **A read slower than a second lands only when the news stops.** During a batch each round of the panel cancels a running read and starts it
    again (`features/live/refresh.ts`; before 2026-12-25 each piece of news did). Balances of an EVM wallet with a wide basket are read three
    assets at a time and can take longer. The fix is to let a running read end and ask once more after it.
 10. **Wallets asks for each wallet's first deposit and first trade** only to know whether it was ever used, two requests a wallet. A flag in
-   `GET /api/wallets` would replace them. Home asks for 500 deposits to count and add them up.
+   `GET /api/wallets` would replace them.

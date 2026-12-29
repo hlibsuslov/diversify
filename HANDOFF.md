@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 01:10 — Data path, steps 1 to 5, the day of a buy, the opening picture (implementation, feat/data-speed)
+
+- Built from `docs/design/data-speed.md`, a commit per step; its Result section has the numbers. Home's total equals the portfolio's live purchases on the seeded year and at ten times.
+- Migration 35: `executions.confirmed_at`, and `executions_bought` goes by it. A new reader of buys by day uses `BOUGHT_AT` (`db/store.ts`), never `created_at`.
+- Both owner questions are answered and in the plan. Open: steps 6 and 7. After a week on the Pi, read `api.slow` in the log to decide on step 6.
+- Not merged: a merge restarts the live server and locks the vault, so the owner decides.
+
 ## 2026-12-29 00:33 — Data path audit and plan (feat/data-speed)
 
 - `docs/design/data-speed.md`: measured baseline, findings, 5 independent steps for now and 3 for later. Scripts: `scripts/data-speed`. No product code changed; not pushed.

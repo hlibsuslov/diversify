@@ -66,7 +66,10 @@ const addToken = (chain, address, symbol, decimals, priceUsd) =>
     symbol,
     `${symbol} token`,
     decimals,
-    JSON.stringify({ priceUsd, liquidityUsd: 2e6, volume24hUsd: 5e5, updatedAt: iso(now) }),
+    JSON.stringify({
+      ...{ priceUsd, liquidityUsd: 2e6, volume24hUsd: 5e5, updatedAt: iso(now) },
+      ...{ fdvUsd: null, marketCapUsd: null, priceChange24hPct: null, pairCreatedAt: null, topPairUrl: null },
+    }),
     2e6,
     5e5,
     priceUsd,

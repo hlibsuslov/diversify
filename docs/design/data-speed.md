@@ -1,6 +1,7 @@
 # Data path: from the database to Home (audit and plan)
 
-Status: proposal, 2026-12-29, measured on main `0872de40`. Nothing here is built. Earlier work and what was rejected then: `docs/PERFORMANCE.md`.
+Status: steps 1 to 5 and 8 and the opening picture are built (2026-12-29, one PR); 6 and 7 wait for a number that asks for them. The baseline and the
+findings describe main `0872de40`, before the change. Earlier work and what was rejected then: `docs/PERFORMANCE.md`.
 
 In short: storage, indexes and the portfolio's model are sound. Home is the weak part. It asks the two heaviest reads of the server for figures that a
 24 ms query gives, one of them can wait 7 s for prices it does not use, and its headline adds test buys and sales to real purchases.
@@ -23,6 +24,33 @@ node scripts/data-speed/home.mjs [--cpu=4 --net=4]              # Home in a brow
 
 **On the Pi.** Not measured: its database is readable by root only, and no benchmark was run on it. A Raspberry Pi 5 core should be about 3 to 4 times slower than
 this PC's (an estimate), so multiply server times by that. Row counts, sizes and query plans carry over unchanged. Step 4 brings real numbers.
+
+## Result
+
+Same PC, same databases, `measure.mjs` and `home.mjs`. Before: main `0872de40`. After: everything built here.
+
+| | One year, before | After | Ten times, before | After |
+|---|---|---|---|---|
+| Home's figures, server | 309 ms, 362 KB (analytics and deposits) | **21 ms**, 42 KB (`/api/analytics/daily`) | 3,297 ms | **186 ms** |
+| `/api/analytics?range=all`, prices older than 5 min | 7,360 ms, 54 price requests | **270 ms**, none | not measured | |
+| `/api/overview` | 3.5 ms | 0.6 ms | 34 ms | 0.9 ms |
+| `/api/portfolio` | 93 ms | 88 ms | 1,438 ms | 1,051 ms (the same code: noise of the PC) |
+| Home's total against the portfolio's live purchases | $139,718.49 / $128,457.62 | **$128,457.62 / $128,457.62** | | $1,319,140.77 both |
+| The same after a $1,000 sale by hand | $1,000 more | unchanged | | |
+
+| Home, ms | Every block filled, before | After | Opening picture leaves, before | After | Layout shift, before | After |
+|---|---|---|---|---|---|---|
+| Cold | 1,155 | 677 | 2,013 | 2,084 | 0.09 | 0.05 |
+| Warm | 1,072 | 544 | 2,024 | 2,019 | 0.09 | 0.04 |
+| Cold, prices older than 5 min | 7,872 | 949 | 2,005 | 2,025 | 0.09 | 0.05 |
+| Cold, 4x slower processor, 4 Mbit/s | 5,230 | 4,756 | 2,025, page empty | 5,006, page filled | 0.07 | 0.05 |
+| Warm, the same | 2,342 | 1,945 | 2,024 | 2,117 | 0.52 | **0.37** |
+
+The last figure is above the 0.1 that step 5 expected. What is left of it: the overview itself comes after the first blocks, and only it says that a line or
+its place is needed. It happens under the opening picture, which now stays until the data are there.
+
+Migration 35 (step 8): 0.7 s on the year, 6.4 s at ten times, nearly all of it the copy of the file made before every update; the statements alone take 0.12
+and 1.2 s. The file does not grow. Reads by the new day are as fast as by the old one, with old rows and with a time in every row.
 
 ## Baseline
 
@@ -112,9 +140,9 @@ then turned into dollars; WAL and pragmas; the covering index `executions_bought
 
 ## Plan
 
-Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them touches a money path or needs a dependency.
+All in one PR, a commit per step, because each merge restarts the live server. None of them touches a money path or needs a dependency.
 
-### Step 1. Analytics stops waiting for prices (now)
+### Step 1. Analytics stops waiting for prices (built)
 
 - **Change**: in `breakdown` delete `await app.prices.priceUsd(chain, token).catch(() => null);` and the comment above it. `storedPrice` below already gives the value,
   as in `/api/portfolio`. With no `await` left inside, `holdings` becomes a plain `map` and `breakdown` and its caller lose `Promise.all`. Correct the comment
@@ -124,9 +152,10 @@ Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them tou
   `outgoing` line.
 - **Tests**: in `portfolio.test.ts`, age a held token's `market.updatedAt` by 10 min, make `fetch` throw and count: analytics answers with the stored value and 0 requests.
   Run `prices/tslab.test.ts`, `basket-edits.test.ts` and `lanes/lane-surfaces.test.ts`: they read analytics.
+- **As built**: `tslab.test.ts` relied on analytics asking for prices; it now asks for them itself, as its neighbours do.
 - **Risk**: low. Tokens in baskets are renewed by the market service as held ones are. One in neither list shows its last price, marked `last` after a day.
 
-### Step 2. One small answer for Home's figures (now; fixes the wrong numbers)
+### Step 2. One small answer for Home's figures (built; fixes the wrong numbers)
 
 - **Change, contract** (`packages/shared/src/api.ts`, additive): `AnalyticsDaily = { mode: "live" | "paper", days: [{ day, buys, volumeUsd, feesUsd, failed, deposits, depositsUsd }] }`.
 - **Change, server** (`routes-analytics.ts`): `GET /api/analytics/daily`, beside `/api/analytics`. It covers all time; the panel cuts the periods, as now.
@@ -163,9 +192,13 @@ Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them tou
 - **Tests**: `portfolio.test.ts`: live and paper on one day give only live; only paper gives `mode: "paper"`; a sale by hand adds a fee but no buy; a conversion the same; the
   days' sum equals the portfolio's `boughtUsd`. Deposits: simulated, ignored and `lane:` ones are out, and 501 are all counted. `home-stats.test.ts`: sums by period.
 - **Risk**: the owner sees a smaller total where there were paper buys or sales. That is the fix; name it in the PR.
-- **One difference stays**: money a strategy keeps in stablecoins is in the portfolio as cash but is not a purchase here.
+- **Two differences stay**: money a strategy keeps in stablecoins is in the portfolio as cash but is not a purchase here; and a buy without a recorded cost,
+  which the portfolio takes at the price of its day, counts here as a buy of $0.
+- **As built, unlike the text above**: the sale rule is `SOLD_BY_HAND` in `db/store.ts`, and a sale that failed is not a failed buy either. A deposit refreshes only
+  the daily answer: it changes nothing in the rest of analytics. `periodDeposits` stayed as a short sum over the days. `FeeSpend` needs no cut, it goes by month.
+  The text `home.stats.notLoaded` went too. When the answer fails, the deposits figure shows a dash with the others.
 
-### Step 3. The overview reads one day, not all failures (now; two lines)
+### Step 3. The overview reads one day, not all failures (built)
 
 - **Change**: in `/api/overview` (`routes-admin.ts:239`) `failed24h` reads `FROM executions INDEXED BY executions_created WHERE status = 'failed' AND created_at >= ?`.
   Add `AND mode = ?` with `s.tradingMode` to `volume24hUsd` and `fees24hUsd`: they are printed beside that mode.
@@ -174,7 +207,7 @@ Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them tou
 - **Tests**: the query's plan in `db-performance.test.ts`, beside the others; paper and live fees on one day in the overview.
 - **Risk**: low. The index is a migration's own, so `INDEXED BY` can't miss it.
 
-### Step 4. Slow reads are written down (now)
+### Step 4. Slow reads are written down (built: `noteSlowReads`, event `api.slow`)
 
 - **Problem**: nobody knows what these reads take on the Pi, and the next decision rests on it.
 - **Change**: a second `onResponse` hook in `api/http.ts`: a `GET` under `/api/` that took over 500 ms (`reply.elapsedTime`) is logged with `bus.logThrottled`, key
@@ -183,14 +216,32 @@ Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them tou
 - **Tests**: a slow route logs once for two calls; a fast one and the stream log nothing.
 - **Risk**: low. The time includes waiting for the event loop, which is what the owner feels.
 
-### Step 5. The failed-buys line stops pushing Home down (now)
+### Step 5. The failed-buys line stops pushing Home down (built)
 
 - **Change** (`attention-notice.tsx`): while `failed.isPending`, `failed24h > 0` and nothing was marked seen in the last day (`Date.now() - seenAt > 86_400_000`), render a
   `Skeleton` as high as the one-line notice instead of `null`.
 - **Migration, contract**: none. **Expected**: the 74 px shift goes. Proof: `home.mjs --cpu=4 --net=4`, layout shift under 0.1; look at 1440 and 360 px.
 - **Tests**: a component test for pending, seen today and no failures.
+- **As built**: the place is as high as the line is, 52 px, and 128 px on a phone, where the buttons are under the text.
 - **Risk**: when all failures turn out to be seen, the space closes again. The one-day condition makes that rare.
 - One of the four slowed traces also had a 0.47 shift from the setup list coming late (44 px). An owner who finished setup has no list; measure again before touching it.
+
+### Step 8. A buy counts on the day it went through (built)
+
+- **Decided 2026-12-29**: the owner left the choice to the engineers. The day it went through: that is when the money was spent and the asset was held.
+- **Change**: migration 35 adds `executions.confirmed_at`, written once by `Store.patchExecution` when the status becomes `confirmed`. Rows from before stay empty and count
+  on the day they were planned, so no total by day that was shown before moves. `BOUGHT_AT` (`db/store.ts`) is the one rule, and `executions_bought` goes by it.
+- **Who reads it**: Home's days, analytics (days, ranges, strategies), the portfolio's history and the order of its replay, the first day prices are asked for, the bars of the bot's
+  picture. The bot's daily summary already went by the time a buy ended. Failed buys keep the planned day; so do the daily limits, which are a rule about spending.
+- The time is when the server saw the confirmation: after an outage it is later than the block's.
+- **Not by this day**: the overview's figures of the last 24 hours and the order of Activity, which goes by when an operation began.
+
+### The opening picture waits for the data (built)
+
+- **Decided 2026-12-29** by the owner: it stays, and the data are to be ready when it leaves.
+- Two seconds at least, about six at most (`lib/opening.ts`). In between it waits while a query on screen has no first answer yet or a page's file is on its way. It leaves at the first
+  request that fails, and the sign-in screen has nothing to wait for. With reduced motion it is a still picture, as before, and goes without a fade.
+- A page that reads the chains' nodes (Wallets) may keep it up to the limit.
 
 ### Only when a number asks for it
 
@@ -200,8 +251,6 @@ Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them tou
   migration on top.
 - **7. Empty dollar fees.** Count first: `SELECT COUNT(*) FROM executions WHERE fee_usd IS NULL AND CAST(fee_native AS REAL) > 0`. If it is more than a handful, fill them from
   the coin's close of that day in `price_days`, marked as estimated.
-- **8. The time a buy went through** (question 1 below). Migration 35: `ALTER TABLE executions ADD COLUMN confirmed_at TEXT` (no rewrite of the table), set in
-  `Store.patchExecution` when the status becomes `confirmed`. Old rows stay empty, and a reader falls back to `created_at`. Tests that expect version 34 change.
 
 ### Not worth doing
 
@@ -210,8 +259,3 @@ Each step is its own PR and stands alone. Order: 1, 2, 3, 4, 5. None of them tou
 - **One request for the 14 tokens**: under 1 ms each on the server; they waited behind analytics, which step 2 removes.
 - **One language in the first script**: about 60 of 458 KB, and the opening picture hides it (`docs/PERFORMANCE.md`, item 8).
 - **ETag, response cache, larger page cache, ANALYZE**: rejected before with measurements; nothing here speaks against that.
-
-## Questions for the owner
-
-1. Should a buy count on the day it was planned (now) or the day it went through? If the second may ever matter, do step 8 soon: the time is not kept today.
-2. May the opening picture leave as soon as Home is ready? Now it stays 2 s, which hides about 1 s of finished page on a fast computer.
