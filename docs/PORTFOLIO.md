@@ -30,7 +30,10 @@ the period did to each asset, strategy, kind or chain. Their gains add up to the
 ## Definitions
 
 - **Bought**: confirmed `auto_buy` and `manual_buy` executions. Not counted: coins bought for fees, and a conversion made only to fund
-  another buy. The day is the UTC day the buy was created.
+  another buy.
+- **The day of a buy** is the UTC day it went through: when the server saw its transaction confirmed (`executions.confirmed_at`). The history, the
+  average cost at a sale, Home and the analytics all go by it (`BOUGHT_AT` in `db/store.ts`). A buy confirmed before schema 35 has no such time and
+  counts on the day it was planned. So does a buy that failed. The daily limits keep a rule of their own: the day a buy was planned for.
 - **Put in** = cost of what is still held − what sales earned. So worth − put in = profit, for every row and every day.
 - **Cost** is the average cost. A sale takes its share of it, and the difference to what came back is the realized profit.
 - **Sale**: a conversion by hand out of an asset this wallet had bought. Into a stablecoin it is money taken out, worth

@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import type { ChainRegistry } from "../chains/registry.ts";
 import type { Config } from "../config.ts";
 import { getBridgeOp, moveRetry, type BridgeOpRow } from "../db/bridge-store.ts";
-import { NOT_CONVERSION, type ExecutionRow, type Store, type StrategyRow } from "../db/store.ts";
+import { BOUGHT_AT, CONFIRMED_BUYS, NOT_CONVERSION, type ExecutionRow, type Store, type StrategyRow } from "../db/store.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { isClosed } from "../engine/lifecycle.ts";
 import { portfolio } from "../engine/portfolio.ts";
@@ -182,8 +182,8 @@ export class BotViews {
     const days = Array.from({ length: PICTURE_DAYS }, (_, i) => new Date(today - (PICTURE_DAYS - 1 - i) * DAY_MS).toISOString().slice(0, 10));
     const rows = this.deps.store.db
       .prepare(
-        `SELECT substr(created_at, 1, 10) day, COALESCE(SUM(usd_value), 0) usd FROM executions
-         WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND ${NOT_CONVERSION} AND mode = ? AND created_at >= ? GROUP BY day`,
+        `SELECT substr(${BOUGHT_AT}, 1, 10) day, COALESCE(SUM(usd_value), 0) usd FROM ${CONFIRMED_BUYS}
+           AND ${NOT_CONVERSION} AND mode = ? AND ${BOUGHT_AT} >= ? GROUP BY day`,
       )
       .all(paper ? "paper" : "live", days[0] ?? "") as { day: string; usd: number }[];
     const byDay = new Map(rows.map((r) => [r.day, Number(r.usd)]));

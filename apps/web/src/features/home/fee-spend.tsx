@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { ReceiptIcon } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
-import { useAnalytics } from "@/hooks/use-analytics";
+import { useAnalyticsDaily } from "@/hooks/use-analytics";
 import { formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -31,10 +31,9 @@ function MonthBar({ label, value, max, muted }: { label: string; value: number; 
 /** Network fees paid by buys in the current calendar month, next to the month before. */
 export function FeeSpend() {
   const t = useT();
-  // 90 days always cover this month and the whole of the last one.
-  const analytics = useAnalytics("90d", true);
+  const analytics = useAnalyticsDaily();
   const months = useMemo(() => {
-    const daily = analytics.data?.daily;
+    const daily = analytics.data?.days;
     if (!daily) return null;
     const sum = (key: string) =>
       daily.filter((d) => d.day.startsWith(key)).reduce((n, d) => ({ fees: n.fees + d.feesUsd, buys: n.buys + d.buys }), { fees: 0, buys: 0 });

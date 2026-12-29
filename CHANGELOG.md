@@ -58,6 +58,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **Empty pages** and pages that could not load say so in their middle, with the one thing to do.
 - The result of a send shows the step it is really at, and a conversion counts what failed.
 - "Cannot reach diversify" also appears when the connection never opened, not only when it was lost.
+- **A buy counts on the day it went through**, not the day it was planned, on Home, in the portfolio and in analytics. Buys made before this version, and
+  failed ones, keep the planned day. The database is updated at the first start.
+- **The opening picture** stays until the page has its data: two seconds at least, six at most, and it never hides a server that does not answer.
+- **Home loads faster**: its figures are one small answer of their own (`GET /api/analytics/daily`) instead of the whole analytics and 500 deposits.
+- **The log names slow reads**: a page's request that took over half a second, once an hour each.
+- **The overview's volume and fees of the last 24 hours** count the mode it shows, not test and real buys together.
 
 ### Fixed
 
@@ -66,6 +72,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
 - A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the
   other way round, so nobody waits for the first or sends the second again.
+- **"Total purchases" on Home added test buys and sales by hand to real purchases.** It now equals the portfolio's, so it is smaller where there were any.
+  Bars, success rate, average fee, deposits and the fee block follow the same rule.
+- Home's figures could wait several seconds for prices they do not show.
+- The line about failed buys pushed Home down when it came.
 
 ## [0.3.1] - 2026-12-27
 

@@ -49,6 +49,17 @@
 - Known, not done (the owner's fee report of 2026-12-28, not checked here): a forward on BNB Smart Chain read a stale nonce from its RPC and was sent again 41 s later;
   the rent of a recipient's account counts as a fee of three Solana forwards; buys are tried every 10 minutes while the wallet lacks SOL; 28 of 35 buys on BNB
   Smart Chain needed a forward of their own. `next-split` still splits a basket on several chains by weight alone.
+## 2026-12-29 01:10 — Data path, steps 1 to 5, the day of a buy, the opening picture (implementation, feat/data-speed)
+
+- Built from `docs/design/data-speed.md`, a commit per step; its Result section has the numbers. Home's total equals the portfolio's live purchases on the seeded year and at ten times.
+- Migration 35: `executions.confirmed_at`, and `executions_bought` goes by it. A new reader of buys by day uses `BOUGHT_AT` (`db/store.ts`), never `created_at`.
+- Both owner questions are answered and in the plan. Open: steps 6 and 7. After a week on the Pi, read `api.slow` in the log to decide on step 6.
+- Not merged: a merge restarts the live server and locks the vault, so the owner decides.
+
+## 2026-12-29 00:33 — Data path audit and plan (feat/data-speed)
+
+- `docs/design/data-speed.md`: measured baseline, findings, 5 independent steps for now and 3 for later. Scripts: `scripts/data-speed`. No product code changed; not pushed.
+- Next: step 1 (analytics stops waiting for prices), then step 2 (Home stops adding test buys and sales to its total). Two questions for the owner at the end of the document.
 
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 

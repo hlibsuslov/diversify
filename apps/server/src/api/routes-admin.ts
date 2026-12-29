@@ -237,15 +237,17 @@ export function registerAdminRoutes(r: ZodApi, app: App): void {
         activeStrategies: one("SELECT COUNT(*) FROM strategies WHERE enabled = 1"),
         deposits24h: one("SELECT COUNT(*) FROM deposits WHERE detected_at >= ? AND (note IS NULL OR note NOT LIKE 'lane:%')", since),
         executions24h: one("SELECT COUNT(*) FROM executions WHERE created_at >= ?", since),
-        failed24h: one("SELECT COUNT(*) FROM executions WHERE status = 'failed' AND created_at >= ?", since),
+        // By date: the planner would take the index on status and read everything that ever failed.
+        failed24h: one("SELECT COUNT(*) FROM executions INDEXED BY executions_created WHERE status = 'failed' AND created_at >= ?", since),
         held: one("SELECT COUNT(*) FROM executions WHERE status = 'held'"),
         inFlight: one("SELECT COUNT(*) FROM executions WHERE status IN ('pending','quoted','simulated','signed','submitted')"),
       },
       volume24hUsd: one(
-        `SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND ${NOT_CONVERSION} AND created_at >= ?`,
+        `SELECT COALESCE(SUM(usd_value),0) FROM executions WHERE kind IN ('auto_buy','manual_buy') AND status = 'confirmed' AND ${NOT_CONVERSION} AND created_at >= ? AND mode = ?`,
         since,
+        s.tradingMode,
       ),
-      fees24hUsd: one("SELECT COALESCE(SUM(fee_usd),0) FROM executions WHERE created_at >= ?", since),
+      fees24hUsd: one("SELECT COALESCE(SUM(fee_usd),0) FROM executions WHERE created_at >= ? AND mode = ?", since, s.tradingMode),
     };
   });
 

@@ -1871,6 +1871,7 @@ export const Overview = z.object({
     held: z.number(),
     inFlight: z.number(),
   }),
+  /** Both of `tradingMode` alone: real and test trades are never added up. */
   volume24hUsd: z.number(),
   fees24hUsd: z.number(),
 });
@@ -1918,10 +1919,11 @@ export const StrategyPerformance = z.object({
     }),
   ),
 });
+const AnalyticsDay = z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() });
 export const Analytics = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]),
   includePaper: z.boolean(),
-  daily: z.array(z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() })),
+  daily: z.array(AnalyticsDay),
   strategies: z.array(StrategyPerformance),
   /** The portfolio page's own numbers for what was bought in the range, buys by hand included. */
   totals: z.object({
@@ -1944,6 +1946,16 @@ export const AnalyticsQuery = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]).default("30d"),
   includePaper: QueryFlag.default(true),
 });
+
+/**
+ * Home's figures, day by day (UTC) since the beginning, in one mode: real trades when there are any, else test ones. What was bought is what
+ * the portfolio counts as bought, without the money a batch only kept: a sale by hand is no buy here, unlike in `Analytics.daily`.
+ */
+export const AnalyticsDaily = z.object({
+  mode: z.enum(["live", "paper"]),
+  days: z.array(AnalyticsDay.extend({ deposits: z.number(), depositsUsd: z.number() })),
+});
+export type AnalyticsDaily = z.infer<typeof AnalyticsDaily>;
 
 export const EventLevel = z.enum(["debug", "info", "warn", "error"]);
 /**
