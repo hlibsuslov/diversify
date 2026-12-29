@@ -1139,6 +1139,7 @@ export class Executor {
       strategy,
       maxImpactBps: maxImpact,
       minLiquidityUsd: minLiquidity,
+      smallChange: e.kind === "auto_buy" && !converting,
       ...(confirmed?.maxPremiumPct !== undefined ? { maxPremiumPct: confirmed.maxPremiumPct } : {}),
     });
     const unpriced = async (q: SwapQuote) =>
@@ -1498,6 +1499,7 @@ export class Executor {
         strategy: c.strategy,
         maxImpactBps: c.maxImpactBps,
         minLiquidityUsd: c.minLiquidityUsd,
+        smallChange: true,
       });
       if (!stockCheck.ok) return null;
       const better = beatsBy(fromHub.expectedOut, c.direct.expectedOut, hub.minAdvantageBps);
@@ -1655,6 +1657,8 @@ export class Executor {
         paid: BigInt(e.feeNative ?? "0"),
         maxFeePct: i.maxFeePct,
         usdIn: i.usdIn,
+        // A leg that turns out to need an approval of its own waits for the one it was planned with: that is a wait, not small change.
+        smallChange: e.kind === "auto_buy" && !i.approves,
         ...(allowanceUsd !== undefined ? { allowanceUsd } : {}),
       },
     );

@@ -36,6 +36,7 @@ export * from "./transfer-requests.ts";
 export * from "./lanes.ts";
 export * from "./lane-netting.ts";
 export * from "./lane-routes.ts";
+export * from "./soft-limit.ts";
 export * from "./placement.ts";
 export * from "./liquidity.ts";
 export * from "./availability-check.ts";

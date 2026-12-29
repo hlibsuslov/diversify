@@ -39,9 +39,11 @@ The placement rules (`packages/shared/src/placement.ts`, `rankPlacements`) decid
 2. **Not halted**, and the chain is enabled.
 3. **Native issuance**: the issuer's own token on that chain. A bridged or wrapped copy is bought only when the owner allows it.
 4. **Liquidity is proven by a quote**: an executable quote at the buy's size, from any venue. Pools are only a trust floor
-   (pools against stablecoins and major coins ≥ `minLiquidityUsd`, or a market maker quoting it); pool size and volume never
-   prove depth. ADR 0003, data in `docs/research/2026-12-17-liquidity.md`.
-5. **Cost within limits**: impact and venue fees at most `maxOneWayCostPct`; the network fee within the strategy's `maxFeePct`.
+   (pools against stablecoins and major coins ≥ `minLiquidityUsd`, or a market maker quoting it, or a quote within 3% of the share's
+   current price: ADR 0034); pool size and volume never prove depth. ADR 0003, data in `docs/research/2026-12-17-liquidity.md`.
+5. **Cost within limits**: impact and venue fees at most `maxOneWayCostPct`; the network fee within the strategy's `maxFeePct`. An
+   automatic buy may pass a percent limit by at most one cent and at most half of the limit (`softLimitPct`, ADR 0034); the stock
+   premium, slippage, halts and reference checks have no such slack.
 6. **The money can reach the chain** within the bridge fee limit.
 
 A token of an issuer the owner picks by name (Backpack Securities, ADR 0027) passes or fails the same rules and is never

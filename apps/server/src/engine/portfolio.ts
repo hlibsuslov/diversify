@@ -20,14 +20,14 @@ import {
 } from "@diversify/shared";
 import type { App } from "../app.ts";
 import { PriceDaysStore } from "../db/price-days-store.ts";
-import { PURCHASES, type Store } from "../db/store.ts";
+import { BOUGHT_AT, PURCHASES, type Store } from "../db/store.ts";
 import { isStable, WRAPPED_NATIVE } from "../chains/coins.ts";
 
 /** Gathers what the portfolio is computed from (packages/shared/src/portfolio.ts): the confirmed buys and the prices. Reads only. */
 
 interface BuyRow {
   kind: "auto_buy" | "manual_buy";
-  created_at: string;
+  at: string;
   strategy_id: string | null;
   wallet_id: string;
   chain: ChainKey;
@@ -88,13 +88,13 @@ function readTrades(store: Store, mode: PortfolioMode, tokenOf: ReturnType<typeo
   // one the index on status gave before the purchases had their own.
   const rows = store.db
     .prepare(
-      `SELECT kind, created_at, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd,
+      `SELECT kind, ${BOUGHT_AT} AS at, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd,
          COALESCE(json_extract(params, '$.cash'), 0) AS cash
        FROM ${PURCHASES} AND mode = ? ORDER BY next_attempt_at, rowid`,
     )
     .all(mode) as unknown as BuyRow[];
   return rows.map((r): PortfolioTrade => {
-    const base = { at: r.created_at, strategyId: r.strategy_id, walletId: r.wallet_id, chain: r.chain, usd: r.usd_value, feeUsd: r.fee_usd ?? 0 };
+    const base = { at: r.at, strategyId: r.strategy_id, walletId: r.wallet_id, chain: r.chain, usd: r.usd_value, feeUsd: r.fee_usd ?? 0 };
     // The stablecoin share of a strategy, turned into the stablecoin it keeps: money kept, not an asset bought.
     if (r.cash) return { ...base, address: CASH, quantity: r.usd_value ?? 0, sold: null };
     const byHand = r.kind === "manual_buy";

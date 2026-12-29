@@ -1,5 +1,6 @@
 import {
   Analytics,
+  AnalyticsDaily,
   AnalyticsQuery,
   CASH,
   type ChainKey,
@@ -13,32 +14,73 @@ import {
 } from "@diversify/shared";
 import { boughtSince, portfolioModes } from "../engine/portfolio.ts";
 import type { App } from "../app.ts";
-import { CONFIRMED_BUYS, NOT_CONVERSION, type StrategyRow } from "../db/store.ts";
+import { STABLECOINS } from "../chains/coins.ts";
+import { BOUGHT_AT, CONFIRMED_BUYS, NOT_CONVERSION, SOLD_BY_HAND, type StrategyRow } from "../db/store.ts";
 import type { ZodApi } from "./request.ts";
 import { basketKeepsCash, basketTokens } from "../engine/planner.ts";
 
 const NOT_CONFIRMED = ExecutionStatus.options.filter((s) => s !== "confirmed").map((s) => `'${s}'`);
 
 /**
- * What each day bought and paid: the confirmed buys from their own index, the few others by status. Together and in one order they go into
+ * What each day bought and paid: the confirmed buys from their own index, on the day they went through; the few others by status, on the day
+ * they were planned. Together and in one order they go into
  * the same sums: added up apart, the last digits of a fee would depend on which half it was in.
  */
 function boughtByDay(app: App, since: string, modeFilter: string): Analytics["daily"] {
   return app.store.db
     .prepare(
-      `SELECT substr(created_at, 1, 10) day, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd,
+      `SELECT substr(at, 1, 10) day, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd,
          COALESCE(SUM(fee_usd), 0) feesUsd, SUM(failed) failed
        FROM (
-         SELECT kind, created_at, rowid AS n, usd_value, fee_usd, ${NOT_CONVERSION} AS bought, 0 AS failed
-         FROM ${CONFIRMED_BUYS} AND created_at >= ?1 ${modeFilter}
+         SELECT kind, ${BOUGHT_AT} AS at, rowid AS n, usd_value, fee_usd, ${NOT_CONVERSION} AS bought, 0 AS failed
+         FROM ${CONFIRMED_BUYS} AND ${BOUGHT_AT} >= ?1 ${modeFilter}
          UNION ALL
          SELECT kind, created_at, rowid, usd_value, fee_usd, 0, status = 'failed'
          FROM executions INDEXED BY executions_status
          WHERE status IN (${NOT_CONFIRMED.join(",")}) AND kind IN ('auto_buy','manual_buy') AND created_at >= ?1 ${modeFilter}
-         ORDER BY kind, created_at DESC, n
+         ORDER BY kind, at DESC, n
        ) GROUP BY day ORDER BY day`,
     )
     .all(since) as { day: string; buys: number; volumeUsd: number; feesUsd: number; failed: number }[];
+}
+
+/** What SOLD_BY_HAND asks for: every stablecoin as `chain:address`. */
+const STABLE_KEYS = JSON.stringify(Object.entries(STABLECOINS).flatMap(([chain, addresses]) => addresses.map((address) => `${chain}:${address}`)));
+
+const NO_BUYS = { buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0 };
+
+/** Home's figures. Two short queries over all time instead of the whole analytics and the list of deposits: Home asks after every buy. */
+export function analyticsDaily(app: Pick<App, "store">): AnalyticsDaily {
+  const { db } = app.store;
+  const bought = db
+    .prepare(
+      `SELECT day, mode, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd, COALESCE(SUM(fee_usd), 0) feesUsd,
+         COALESCE(SUM(failed), 0) failed
+       FROM (
+         SELECT substr(${BOUGHT_AT}, 1, 10) AS day, mode, usd_value, fee_usd, asset_out IS NOT NULL AND ${NOT_CONVERSION} AND NOT (${SOLD_BY_HAND}) AS bought,
+           0 AS failed
+         FROM ${CONFIRMED_BUYS}
+         UNION ALL
+         SELECT substr(created_at, 1, 10), mode, usd_value, fee_usd, 0, status = 'failed' AND NOT (${SOLD_BY_HAND})
+         FROM executions INDEXED BY executions_status
+         WHERE status IN (${NOT_CONFIRMED.join(",")}) AND kind IN ('auto_buy','manual_buy')
+       ) GROUP BY day, mode`,
+    )
+    .all(STABLE_KEYS) as ({ day: string; mode: string } & typeof NO_BUYS)[];
+  // Money of a strategy's own from its other chain is a move, not a deposit (engine/lane-holds.ts).
+  const deposited = db
+    .prepare(
+      `SELECT substr(detected_at, 1, 10) AS day, simulated OR chain = 'mock' AS test, COUNT(*) deposits, COALESCE(SUM(usd_value), 0) depositsUsd
+       FROM deposits WHERE status != 'ignored' AND (note IS NULL OR note NOT LIKE 'lane:%') GROUP BY day, test`,
+    )
+    .all() as { day: string; test: number; deposits: number; depositsUsd: number }[];
+
+  // The portfolio's own choice; a real buy settles it without counting everything.
+  const mode = bought.some((r) => r.mode === "live" && r.buys > 0) ? "live" : portfolioModes(app.store).usual;
+  const days = new Map<string, AnalyticsDaily["days"][number]>();
+  for (const { mode: of, ...row } of bought) if (of === mode) days.set(row.day, { ...row, deposits: 0, depositsUsd: 0 });
+  for (const { test, ...row } of deposited) if ((test === 1) === (mode === "paper")) days.set(row.day, { ...NO_BUYS, ...days.get(row.day), ...row });
+  return { mode, days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) };
 }
 
 type BoughtRow = {
@@ -61,8 +103,8 @@ function boughtRows(app: App, since: string, modeFilter: string): BoughtRow[] {
   return app.store.db
     .prepare(
       `SELECT strategy_id, mode, chain, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
-       FROM ${CONFIRMED_BUYS} AND kind = 'auto_buy' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}
-       ORDER BY created_at DESC, rowid`,
+       FROM ${CONFIRMED_BUYS} AND kind = 'auto_buy' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND ${BOUGHT_AT} >= ? ${modeFilter}
+       ORDER BY ${BOUGHT_AT} DESC, rowid`,
     )
     .all(since) as BoughtRow[];
 }
@@ -80,7 +122,7 @@ function grouped(rows: readonly BoughtRow[], keyOf: (r: BoughtRow) => string): M
 }
 
 /** One strategy: what it bought token by token, worth what the portfolio says, beside the targets of the basket it buys now. */
-async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: readonly BoughtRow[], since: string) {
+function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: readonly BoughtRow[], since: string) {
   const mine = own.filter((r) => (r.mode === "live") === (mode === "live"));
   const active = app.scheduler.state(s).activeBasketId;
   const activeBasket = active ? app.store.getBasket(active) : null;
@@ -108,32 +150,29 @@ async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: rea
   const tokens = new Set([...bought.keys(), ...(targets?.keys() ?? [])]);
   for (const key of tokens) if (key.slice(key.indexOf(":") + 1) === CASH) tokens.delete(key);
 
-  const holdings = await Promise.all(
-    [...tokens].map(async (key) => {
-      const chain = key.slice(0, key.indexOf(":")) as ChainKey;
-      const token = key.slice(key.indexOf(":") + 1);
-      const legs = bought.get(key) ?? [];
-      const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
-      const meta = app.store.getToken(chain, token);
-      // Asked for when it is due, then valued as the portfolio values it.
-      await app.prices.priceUsd(chain, token).catch(() => null);
-      const price = app.prices.storedPrice(chain, token);
-      const valueUsd = meta && price ? toFloat(acquired, meta.decimals) * price.usd : null;
-      return {
-        chain: chain as ChainKey | undefined,
-        token,
-        symbol: meta?.symbol ?? null,
-        decimals: meta?.decimals ?? null,
-        acquired: acquired.toString(),
-        investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0),
-        valueUsd,
-        priceBasis: (price ? (price.old ? "last" : price.basis) : null) as PriceBasis | null | undefined,
-        weightBps: null as number | null,
-        targetWeightBps: targetOf(key),
-        inBasket: isListed(chain, token),
-      };
-    }),
-  );
+  const holdings = [...tokens].map((key) => {
+    const chain = key.slice(0, key.indexOf(":")) as ChainKey;
+    const token = key.slice(key.indexOf(":") + 1);
+    const legs = bought.get(key) ?? [];
+    const acquired = legs.reduce((sum, r) => sum + BigInt(r.actual_out ?? "0"), 0n);
+    const meta = app.store.getToken(chain, token);
+    // As the portfolio values it: the market service keeps held tokens fresh, and a request here would keep the page waiting.
+    const price = app.prices.storedPrice(chain, token);
+    const valueUsd = meta && price ? toFloat(acquired, meta.decimals) * price.usd : null;
+    return {
+      chain: chain as ChainKey | undefined,
+      token,
+      symbol: meta?.symbol ?? null,
+      decimals: meta?.decimals ?? null,
+      acquired: acquired.toString(),
+      investedUsd: legs.reduce((sum, r) => sum + (r.usd_value ?? 0), 0),
+      valueUsd,
+      priceBasis: (price ? (price.old ? "last" : price.basis) : null) as PriceBasis | null | undefined,
+      weightBps: null as number | null,
+      targetWeightBps: targetOf(key),
+      inBasket: isListed(chain, token),
+    };
+  });
   if (cashUsd > 0 || targets?.has(keyOf(s.chain, CASH))) {
     holdings.push({
       chain: undefined,
@@ -152,7 +191,7 @@ async function breakdown(app: App, s: StrategyRow, mode: PortfolioMode, own: rea
   return { s, mode, buys: mine.length, feesUsd: mine.reduce((sum, r) => sum + (r.fee_usd ?? 0), 0), holdings };
 }
 
-type Breakdown = Awaited<ReturnType<typeof breakdown>>;
+type Breakdown = ReturnType<typeof breakdown>;
 type Positions = ReturnType<typeof boughtSince>["positions"];
 
 /**
@@ -199,7 +238,7 @@ function strategyTotals(b: Breakdown, positions: Positions): Analytics["strategi
   };
 }
 
-export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", includePaper: boolean): Promise<Analytics> {
+export function analytics(app: App, range: "7d" | "30d" | "90d" | "all", includePaper: boolean): Analytics {
   const days = { "7d": 7, "30d": 30, "90d": 90, all: 36_500 }[range];
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const modeFilter = includePaper ? "" : "AND mode = 'live'";
@@ -213,9 +252,9 @@ export async function analytics(app: App, range: "7d" | "30d" | "90d" | "all", i
 
   const rows = grouped(boughtRows(app, since, modeFilter), (r) => r.strategy_id);
 
-  const breakdowns = await Promise.all(app.store.strategyRecords().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows.get(s.id) ?? [], since)));
+  const breakdowns = app.store.strategyRecords().map((s) => breakdown(app, s, modeOfStrategy(s.id), rows.get(s.id) ?? [], since));
 
-  // Read after the prices above were asked for. What it cost, what it is worth and the profit come from the portfolio's model alone.
+  // What it cost, what it is worth and the profit come from the portfolio's model alone.
   const booked = new Map<PortfolioMode, ReturnType<typeof boughtSince>>();
   const bookedIn = (mode: PortfolioMode) => {
     const known = booked.get(mode) ?? boughtSince(app, mode, since);
@@ -252,4 +291,5 @@ export function registerAnalyticsRoutes(r: ZodApi, app: App): void {
   r.get("/api/analytics", { schema: { querystring: AnalyticsQuery, response: { 200: Analytics } } }, async (req) =>
     analytics(app, req.query.range, req.query.includePaper),
   );
+  r.get("/api/analytics/daily", { schema: { response: { 200: AnalyticsDaily } } }, async () => analyticsDaily(app));
 }

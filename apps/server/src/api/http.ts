@@ -162,6 +162,9 @@ export function apiKeyAllowed(scope: Principal["scope"], method: string, url: st
   );
 }
 
+/** A read that takes longer is written down: what the panel waits for on the owner's machine is known nowhere else. */
+const SLOW_READ_MS = 500;
+
 const pack = promisify(gzip);
 /** The length from which an answer is worth packing: a shorter one is a few packets either way. */
 const PACK_FROM = 8 * 1024;
@@ -176,6 +179,16 @@ async function packed(req: FastifyRequest, reply: FastifyReply, payload: unknown
   const small = await pack(payload);
   reply.header("content-encoding", "gzip");
   return small;
+}
+
+/** By the route's pattern alone, never what was asked for. The time includes the wait for the engine's own work: so does the owner's. */
+function noteSlowReads(server: FastifyInstance, app: App): void {
+  server.addHook("onResponse", async (req, reply) => {
+    const route = req.routeOptions.url;
+    if (req.method !== "GET" || !route?.startsWith("/api/") || route === "/api/stream" || reply.elapsedTime <= SLOW_READ_MS) return;
+    const ms = Math.round(reply.elapsedTime);
+    app.bus.logThrottled(`slow:${route}`, 3_600_000, "info", "api.slow", `GET ${route} took ${ms} ms`, { route, ms });
+  });
 }
 
 export async function buildServer(app: App): Promise<FastifyInstance> {
@@ -242,6 +255,8 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
     };
     app.bus.log("info", "apikey.audit", `API key (${p.scope}) ${req.method} ${route}: ${status}`, data);
   });
+
+  noteSlowReads(server, app);
 
   // Every response, including errors and the web app. No script-src on purpose: index.html carries a small inline boot script.
   server.addHook("onSend", async (req, reply, payload) => {

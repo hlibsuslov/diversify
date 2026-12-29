@@ -2,8 +2,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CASH, type Analytics, type ChainKey, NATIVE, type Portfolio, type PortfolioAssetHistory, StrategyInput, rollup, rollupBy } from "@diversify/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  type Analytics,
+  type AnalyticsDaily,
+  CASH,
+  type ChainKey,
+  NATIVE,
+  type Overview,
+  type Portfolio,
+  type PortfolioAssetHistory,
+  StrategyInput,
+  rollup,
+  rollupBy,
+} from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -74,13 +86,16 @@ function buy(over: {
   usd: number | null;
   daysAgo?: number;
   params?: object;
+  /** When it was planned and when it went through, instead of daysAgo. */
+  planned?: string;
+  confirmed?: string;
 }) {
   const chain = over.chain ?? "solana";
-  const when = at(over.daysAgo ?? 3);
+  const when = over.planned ?? at(over.daysAgo ?? 3);
   app.store.db
     .prepare(
-      `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, params, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.02, ?, ?, ?)`,
+      `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, params, created_at, updated_at, confirmed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.02, ?, ?, ?, ?)`,
     )
     .run(
       `e${++seq}`,
@@ -97,7 +112,8 @@ function buy(over: {
       over.usd,
       JSON.stringify(over.params ?? {}),
       when,
-      when,
+      over.confirmed ?? when,
+      over.confirmed ?? null,
     );
 }
 async function get<T>(url: string): Promise<T> {
@@ -363,6 +379,21 @@ it("a share's last price of the week is not an old one on Sunday", async () => {
   }
 });
 
+it("analytics rests on the stored prices: an old one is not asked for again while the panel waits", async () => {
+  configured();
+  buy({ out: WSOL, amount: "500000000", usd: 90 });
+  ageMarket(WSOL, 10 / 1_440);
+  const ask = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    const a = await get<Analytics>("/api/analytics?range=all");
+    expect(a.totals.currentValueUsd).toBeCloseTo(100);
+    expect(strategyOf(a, "s1").holdings).toMatchObject([{ symbol: "SOL", valueUsd: 100, priceBasis: "market" }]);
+    expect(ask).not.toHaveBeenCalled();
+  } finally {
+    ask.mockRestore();
+  }
+});
+
 it("analytics' days count what confirmed, what failed and every fee paid, real trades unless asked", async () => {
   configured();
   const day = (daysAgo: number) => at(daysAgo).slice(0, 10);
@@ -383,4 +414,182 @@ it("analytics' days count what confirmed, what failed and every fee paid, real t
   expect(real.totals.successRate).toBe(0.75);
   const all = await get<Analytics>("/api/analytics?range=30d&includePaper=true");
   expect(all.daily[1]).toEqual({ day: day(1), buys: 2, volumeUsd: 54, feesUsd: 0.04, failed: 0 });
+});
+
+/** Home's figures: one mode, purchases by the portfolio's own rules. */
+const daily = () => get<AnalyticsDaily>("/api/analytics/daily");
+const dayOf = (daysAgo: number) => at(daysAgo).slice(0, 10);
+
+it("the days of Home are the real buys alone, and add up to what the portfolio bought", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50 });
+  buy({ mode: "paper", out: WSOL, amount: "0", usd: 3, status: "failed" });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed" });
+  // Turned back into dollars, or into the coin another buy is paid with: the fee counts, a purchase it is not.
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "25000000", out: SOL_USDC, amount: "6000000", usd: 6 });
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "25000000", out: SOL_USDC, amount: "0", usd: 6, status: "failed" });
+  buy({ out: SOL_USDC, amount: "1000000", usd: 5, params: { convertFor: "x" } });
+  // One asset into another moves the money on, and the stablecoin share is kept: both are in the portfolio as bought.
+  buy({ kind: "manual_buy", strategy: null, assetIn: NATIVE, amountIn: "5000000", out: NVDA_SOL, amount: "1000000", usd: 1, daysAgo: 1 });
+  buy({ out: SOL_USDC, amount: "2000000", usd: 2, params: { cash: 1 }, daysAgo: 1 });
+  buy({ chain: "bsc", kind: "manual_buy", strategy: null, assetIn: NVDA_BSC, out: BSC_USDT, amount: "1000000000000000000", usd: 1, daysAgo: 1 });
+  const a = await daily();
+  const none = { deposits: 0, depositsUsd: 0 };
+  expect(a).toEqual({
+    mode: "live",
+    days: [
+      { day: dayOf(3), buys: 1, volumeUsd: 10, feesUsd: expect.closeTo(0.1), failed: 1, ...none },
+      { day: dayOf(1), buys: 2, volumeUsd: 3, feesUsd: expect.closeTo(0.06), failed: 0, ...none },
+    ],
+  });
+  const bought = rollup((await get<Portfolio>("/api/portfolio")).positions);
+  expect(a.days.reduce((n, d) => n + d.volumeUsd, 0)).toBeCloseTo(bought.boughtUsd, 8);
+  expect(a.days.reduce((n, d) => n + d.buys, 0)).toBe(bought.buys);
+});
+
+it("the days of Home are the test buys while there are no real ones", async () => {
+  expect(await daily()).toEqual({ mode: "paper", days: [] });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50 });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed" });
+  expect(await daily()).toMatchObject({ mode: "paper", days: [{ buys: 1, volumeUsd: 50, failed: 0 }] });
+  // Money kept without a buy is real, as on the portfolio page.
+  app.store.db.prepare("INSERT INTO batches (id, strategy_id, plan, created_at) VALUES ('b1', 's1', ?, ?)").run(JSON.stringify({ cashKeptUsd: 2 }), at(1));
+  expect(await daily()).toMatchObject({ mode: "live", days: [{ buys: 0, volumeUsd: 0, failed: 1 }] });
+});
+
+it("the days of Home count every deposit of the owner's, however many, in the same mode", async () => {
+  const add = app.store.db.prepare(
+    `INSERT INTO deposits (id, chain, wallet_id, tx_hash, log_index, asset, amount, block_number, block_time, status, usd_value, simulated, note, detected_at)
+     VALUES (?, 'solana', 'w_sol', ?, 0, ?, '1', '1', 1, ?, ?, ?, ?, ?)`,
+  );
+  const deposit = (usd: number | null, over: { status?: string; simulated?: number; note?: string; daysAgo?: number } = {}) => {
+    const id = `d${++seq}`;
+    add.run(id, id, SOL_USDC, over.status ?? "confirmed", usd, over.simulated ?? 0, over.note ?? null, at(over.daysAgo ?? 3));
+  };
+  buy({ out: WSOL, amount: "50000000", usd: 10, daysAgo: 1 });
+  for (let i = 0; i < 501; i++) deposit(2);
+  deposit(null, { note: "Below the smallest deposit" });
+  deposit(100, { simulated: 1 });
+  deposit(100, { status: "ignored" });
+  deposit(100, { note: "lane:m1" });
+  deposit(4, { daysAgo: 1 });
+  expect(await daily()).toEqual({
+    mode: "live",
+    days: [
+      { day: dayOf(3), buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0, deposits: 502, depositsUsd: 1002 },
+      { day: dayOf(1), buys: 1, volumeUsd: 10, feesUsd: 0.02, failed: 0, deposits: 1, depositsUsd: 4 },
+    ],
+  });
+});
+
+it("the days of Home are open to the keys that may read the analytics, and to nobody without one", async () => {
+  configured();
+  buy({ out: WSOL, amount: "50000000", usd: 10 });
+  const made = (await server.inject({ method: "POST", url: "/api/api-keys", payload: { name: "reader", scope: "read" } })).json() as { secret: string };
+  for (const [authorization, status] of [
+    [`Bearer ${made.secret}`, 200],
+    ["Bearer nothing", 401],
+  ] as const)
+    for (const url of ["/api/analytics", "/api/analytics/daily"])
+      expect((await server.inject({ url, headers: { authorization } })).statusCode, url).toBe(status);
+});
+
+it("the overview's day is of the mode it names, and reads no failure older than that", async () => {
+  buy({ out: WSOL, amount: "50000000", usd: 10, daysAgo: 0 });
+  buy({ mode: "paper", out: WSOL, amount: "50000000", usd: 50, daysAgo: 0 });
+  buy({ mode: "paper", out: WSOL, amount: "0", usd: 3, status: "failed", daysAgo: 0 });
+  buy({ out: WSOL, amount: "0", usd: 3, status: "failed", daysAgo: 2 });
+  const prepare = vi.spyOn(app.store.db, "prepare");
+  expect(await get<Overview>("/api/overview")).toMatchObject({ tradingMode: "paper", volume24hUsd: 50, fees24hUsd: 0.04, counts: { failed24h: 1 } });
+  const asked = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("status = 'failed'"));
+  prepare.mockRestore();
+  expect(asked).toHaveLength(1);
+  const plan = app.store.db.prepare(`EXPLAIN QUERY PLAN ${asked[0]}`).all(at(1));
+  expect(plan).toEqual([expect.objectContaining({ detail: "SEARCH executions USING INDEX executions_created (created_at>?)" })]);
+  app.store.updateSettings({ tradingMode: "live" });
+  expect(await get<Overview>("/api/overview")).toMatchObject({ tradingMode: "live", volume24hUsd: 10, fees24hUsd: 0.02, counts: { failed24h: 1 } });
+});
+
+describe("the day of a buy is the day it went through", () => {
+  const day = (daysAgo: number) => at(daysAgo).slice(0, 10);
+  /** Planned a minute before midnight UTC, through a minute after it. */
+  const overMidnight = { planned: `${day(3)}T23:59:00.000Z`, confirmed: `${day(2)}T00:01:00.000Z` };
+
+  it("Home, the analytics and the portfolio's history name the same day; what failed keeps the day it was planned", async () => {
+    configured();
+    buy({ out: WSOL, amount: "100000000", usd: 15, ...overMidnight });
+    buy({ out: WSOL, amount: "0", usd: 7, status: "failed", planned: overMidnight.planned });
+    const daily = await get<AnalyticsDaily>("/api/analytics/daily");
+    expect(daily.days.map((d) => [d.day, d.buys, d.volumeUsd, d.failed])).toEqual([
+      [day(3), 0, 0, 1],
+      [day(2), 1, 15, 0],
+    ]);
+    const analytics = await get<Analytics>("/api/analytics?range=all");
+    expect(analytics.daily.map((d) => [d.day, d.buys, d.failed])).toEqual([
+      [day(3), 0, 1],
+      [day(2), 1, 0],
+    ]);
+    const p = await get<Portfolio>("/api/portfolio");
+    expect(p.series.find((x) => x.investedUsd > 0)?.day).toBe(day(2));
+    expect(p.positions[0]?.firstBuyAt).toBe(overMidnight.confirmed);
+  });
+
+  it("a buy from before the time was kept counts on the day it was planned", async () => {
+    buy({ out: WSOL, amount: "100000000", usd: 15, planned: overMidnight.planned });
+    expect((await get<AnalyticsDaily>("/api/analytics/daily")).days.map((d) => [d.day, d.buys])).toEqual([[day(3), 1]]);
+    expect((await get<Portfolio>("/api/portfolio")).series.find((x) => x.investedUsd > 0)?.day).toBe(day(3));
+  });
+
+  it("the cost basis stays, and a sale takes its share of what was held when it went through", async () => {
+    const held = async () => {
+      const { positions } = await get<Portfolio>("/api/portfolio");
+      const [p] = positions.filter((x) => x.quantity > 0);
+      return p && { quantity: p.quantity, costUsd: p.costUsd, boughtUsd: p.boughtUsd };
+    };
+    buy({ out: WSOL, amount: "100000000", usd: 10, daysAgo: 6 });
+    buy({ out: WSOL, amount: "100000000", usd: 20, daysAgo: 5 });
+    const before = await held();
+    expect(before).toMatchObject({ costUsd: 30, boughtUsd: 30 });
+    app.store.db.exec("UPDATE executions SET confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+1 day')");
+    expect(await held()).toEqual(before);
+    // Planned before the sale, through after it: the sale took half of the $30, not a third of the $60.
+    buy({ out: WSOL, amount: "100000000", usd: 30, planned: at(3.5), confirmed: at(2) });
+    buy({
+      kind: "manual_buy",
+      strategy: null,
+      assetIn: "native",
+      amountIn: "100000000",
+      out: SOL_USDC,
+      amount: "18000000",
+      usd: 18,
+      planned: at(3),
+      confirmed: at(3),
+    });
+    expect((await held())?.costUsd).toBeCloseTo(45, 6);
+  });
+
+  it("the store writes the time once, when the buy is confirmed", () => {
+    const planned = app.store.insertExecution({
+      kind: "auto_buy",
+      mode: "live",
+      status: "submitted",
+      chain: "solana",
+      walletId: "w_sol",
+      depositId: null,
+      strategyId: "s1",
+      parentId: null,
+      assetIn: SOL_USDC,
+      assetOut: WSOL,
+      amountIn: "1000000",
+      toAddress: null,
+    })!;
+    const kept = () => (app.store.db.prepare("SELECT confirmed_at AS at FROM executions WHERE id = ?").get(planned.id) as { at: string | null }).at;
+    app.store.updateExecution(planned.id, { usdValue: 1 });
+    expect(kept()).toBeNull();
+    const done = app.store.updateExecution(planned.id, { status: "confirmed", actualOut: "1" });
+    expect(kept()).toBe(done.updatedAt);
+    app.store.db.prepare("UPDATE executions SET confirmed_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(planned.id);
+    app.store.updateExecution(planned.id, { status: "confirmed", feeUsd: 0.1 });
+    expect(kept()).toBe("2026-01-01T00:00:00.000Z");
+  });
 });

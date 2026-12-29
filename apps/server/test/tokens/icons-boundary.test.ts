@@ -657,22 +657,58 @@ describe("IconService", () => {
       expect(hits).not.toContain("cdn.test/usdc.png");
     });
 
-    it("shares a stock's logo between one issuer's deployments of it, and with no other issuer's", async () => {
+    it("shares a stock's logo between one issuer's deployments of it", async () => {
       seed("ethereum", TSLAX_ETH, "TSLAx", "xstocks", "https://cdn.test/tslax.png");
       stock("ethereum", TSLAX_ETH, "xstocks", "TSLA");
       seed("solana", TSLAX_SOL, "TSLAx", "xstocks");
       stock("solana", TSLAX_SOL, "xstocks", "TSLA");
-      // Another issuer's token for the same company has a logo of its own to find, not xStocks'.
-      seed("bsc", "0x2222222222222222222222222222222222222222", "TSLAon", "ondo");
-      stock("bsc", "0x2222222222222222222222222222222222222222", "ondo", "TSLA");
       site.set("cdn.test/tslax.png", image("image/png", PNG));
 
       expect(await icons.get("solana", TSLAX_SOL)).toMatchObject({ type: "image/png", generated: false });
       expect(hits).toEqual([`${TW}/solana/assets/${TSLAX_SOL}/logo.png`, "cdn.test/tslax.png"]);
+    });
 
-      hits.length = 0;
-      expect((await icons.get("bsc", "0x2222222222222222222222222222222222222222"))?.generated).toBe(true);
-      expect(hits).not.toContain("cdn.test/tslax.png");
+    describe("a stock whose own issuer gives no logo", () => {
+      const TSLAB = "0x2222222222222222222222222222222222222222";
+      const TSLAON = "0x3333333333333333333333333333333333333333";
+      beforeEach(() => {
+        seed("bsc", TSLAB, "TSLAB", "bstocks");
+        stock("bsc", TSLAB, "bstocks", "TSLA");
+        seed("solana", TSLAX_SOL, "TSLAx", "xstocks", "https://cdn.test/tslax.png");
+        stock("solana", TSLAX_SOL, "xstocks", "TSLA");
+        seed("bsc", TSLAON, "TSLAon", "ondo", "https://cdn.test/tslaon.png");
+        stock("bsc", TSLAON, "ondo", "TSLA");
+      });
+
+      it("borrows another issuer's logo of the same share, Ondo's plain one before xStocks'", async () => {
+        site.set("cdn.test/tslax.png", image("image/png", PNG));
+
+        expect(await icons.get("bsc", TSLAB)).toMatchObject({ type: "image/png", generated: false });
+        expect(hits.slice(-2)).toEqual(["cdn.test/tslaon.png", "cdn.test/tslax.png"]);
+      });
+
+      it("asks its own sources first", async () => {
+        store.setTokenLogo("bsc", TSLAB, "pancakeswap", "https://cdn.test/tslab.png");
+        site.set("cdn.test/tslab.png", image("image/png", PNG));
+        site.set("cdn.test/tslaon.png", image("image/png", PNG));
+
+        await icons.get("bsc", TSLAB);
+
+        expect(hits).toEqual(["cdn.test/tslab.png"]);
+      });
+
+      it("takes only what the other issuer itself published, and nothing of another company", async () => {
+        const NVDAB = "0x4444444444444444444444444444444444444444";
+        seed("bsc", NVDAB, "NVDAB", "bstocks");
+        stock("bsc", NVDAB, "bstocks", "NVDA");
+        const NVDAON = "0x5555555555555555555555555555555555555555";
+        seed("bsc", NVDAON, "NVDAon", "pancakeswap", "https://cdn.test/list.png");
+        stock("bsc", NVDAON, "ondo", "NVDA");
+        for (const path of ["list", "tslaon", "tslax"]) site.set(`cdn.test/${path}.png`, image("image/png", PNG));
+
+        expect((await icons.get("bsc", NVDAB))?.generated).toBe(true);
+        expect(hits.filter((h) => h.startsWith("cdn.test/"))).toEqual([]);
+      });
     });
 
     it("gives a chain's coin the wrapped token's logo, then the chain's own mark; a testnet's coin looks like the mainnet's", async () => {

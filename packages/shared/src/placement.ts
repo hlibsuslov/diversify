@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CHAINS, ChainKey } from "./chains.ts";
 import { FUND_TICKERS, type FundInfo, fundOf } from "./funds.ts";
+import { softLimitPct } from "./soft-limit.ts";
 import { NO_FILL_STATUSES, NO_SHARE_PRICE_STATUSES, quotedBothWays, type SizeAssessment, type Tradability } from "./tradability.ts";
 import { type LaneAsset, type LaneRoute, type StableCoin, lanePaths, minTransferUsd, routeCostUsd } from "./lanes.ts";
 
@@ -265,7 +266,8 @@ export function provesFailure(sizeUsd: number, buyUsd: number, smallerFails: boo
 
 /**
  * The executable quote the rules read for one buy: the smallest assessed size that covers it (else the largest). When that size fails
- * without proving that the buy does and the next smaller size fails as well, that smaller one is the proof.
+ * without proving that the buy does and the next smaller size fails as well, that smaller one is the proof. `maxCostPct`: the rule's
+ * limit; the buy is held to it with small change (softLimitPct), here and in every reader below that knows the buy.
  */
 export function placementQuote(
   t: Tradability | null,
@@ -276,15 +278,23 @@ export function placementQuote(
   const sizes = [...t.sizes].sort((a, b) => a.usd - b.usd);
   const covering = sizes.find((x) => x.usd >= buyUsd) ?? sizes.at(-1)!;
   const below = sizes.filter((x) => x.usd < buyUsd).at(-1);
-  const s = below && sizeFails(covering, maxCostPct) && !provesFailure(covering.usd, buyUsd, false) && sizeFails(below, maxCostPct) ? below : covering;
+  const limit = softLimitPct(maxCostPct, buyUsd);
+  const s = below && sizeFails(covering, limit) && !provesFailure(covering.usd, buyUsd, false) && sizeFails(below, limit) ? below : covering;
   const costs = quotedBothWays(s) || NO_FILL_STATUSES.has(s.status);
-  return { sizeUsd: s.usd, status: s.status, oneWayCostPct: costs ? buyCostPct(s) : null, venue: s.buy?.source ?? null, checkedAt: t.checkedAt };
+  return {
+    sizeUsd: s.usd,
+    status: s.status,
+    oneWayCostPct: costs ? buyCostPct(s) : null,
+    venue: s.buy?.source ?? null,
+    checkedAt: t.checkedAt,
+    referenceDeviationPct: s.referenceDeviationPct,
+  };
 }
 
 /** The quote's cost is this buy's: its size covers the buy, and either fits or is close enough to prove that the buy doesn't. */
 export function quotesBuy(q: PlacementCandidate["quote"], buyUsd: number, maxCostPct: number): boolean {
   if (!q || q.sizeUsd < buyUsd) return false;
-  const fits = !NO_FILL_STATUSES.has(q.status) && (q.oneWayCostPct === null || q.oneWayCostPct <= maxCostPct);
+  const fits = !NO_FILL_STATUSES.has(q.status) && (q.oneWayCostPct === null || q.oneWayCostPct <= softLimitPct(maxCostPct, buyUsd));
   return fits || provesFailure(q.sizeUsd, buyUsd, false);
 }
 
@@ -300,10 +310,10 @@ export function sizeFails(s: z.infer<typeof SizeAssessment>, maxCostPct: number)
 export const PlacementRules = z.object({
   /**
    * A trust floor, not a measure of depth: the token's pools against stablecoins and major coins together at least this deep, USD,
-   * or a market maker quoting it. Depth itself is proven by an executable quote at the buy's size (rule "liquidity").
+   * or a market maker quoting it, or a current share price that agrees with the quote (REFERENCE_BAND_PCT). Depth itself is proven by an executable quote at the buy's size (rule "liquidity").
    */
   minLiquidityUsd: z.number().min(0).max(100_000_000).default(50_000),
-  /** Most a buy may lose to price impact and venue fees, one way, %. */
+  /** Most a buy may lose to price impact and venue fees, one way, %; a small buy may pass it by small change (softLimitPct). */
   maxOneWayCostPct: z.number().min(0.05).max(10).default(1.5),
   /** Bridged or wrapped copies (XAUt0, Binance-Peg tokens) carry their bridge's risk: refused unless the owner allows them. */
   allowBridged: z.boolean().default(false),
@@ -315,6 +325,12 @@ export const PlacementRules = z.object({
     .default(24),
 });
 export type PlacementRules = z.infer<typeof PlacementRules>;
+/**
+ * A thin pool is trusted when the price it quotes is within this of the share's current price, %, either way: the price is then told by
+ * something nobody can move by trading in the pool. Measured on 2026-12-28 at $5: MUB, TSMx, LLYx and Vx, whose pools hold $246 to $24k,
+ * quoted within it; ASMLx was 5.1% over (ADR 0034).
+ */
+export const REFERENCE_BAND_PCT = 3;
 export const DEFAULT_PLACEMENT_RULES: PlacementRules = PlacementRules.parse({});
 
 export const PlacementCheckCode = z.enum([
@@ -355,7 +371,15 @@ export interface PlacementCandidate {
   /** All pools against stablecoins and major coins, USD; null when not read (then the deepest pool stands in). Meme pairs don't count. */
   poolsUsd?: number | null;
   /** The last executable quote at the size nearest above one buy (get_tradability); null when never assessed. */
-  quote: { sizeUsd: number; status: string; oneWayCostPct: number | null; venue: string | null; checkedAt: string } | null;
+  quote: {
+    sizeUsd: number;
+    status: string;
+    oneWayCostPct: number | null;
+    venue: string | null;
+    checkedAt: string;
+    /** The quoted price against the share's current price, %; null or missing without one (every coin). */
+    referenceDeviationPct?: number | null;
+  } | null;
   /** The smallest order of one of the token's venues (minBuyOf), while that venue is on here; null or missing: none applies. */
   minBuy?: MinBuy | null;
   /** Its issuer is one the owner picks and the engine never does (OWNER_PICKED_STOCK_PROVIDERS, ADR 0027): ranked, never recommended. */
@@ -487,8 +511,24 @@ const NO_SHARE_TEXT: Record<string, string> = {
   REFERENCE_PRICE_UNAVAILABLE: "with no current share price",
 };
 
+/**
+ * The trust floor under a quote that fills (`q`, null when there is none to go by): deep pools, a market maker, or, for a pool below the
+ * floor, a price from outside it that agrees: the share's own (REFERENCE_BAND_PCT). `unknown`: the pools were never read.
+ */
+function trustOf(c: PlacementCandidate, q: PlacementCandidate["quote"], minPoolsUsd: number): { trusted: boolean; floorText: string; unknown: boolean } {
+  const pools = c.poolsUsd ?? c.liquidityUsd;
+  const unknown = pools === null;
+  if (q && isMarketMakerVenue(q.venue)) return { trusted: true, floorText: "a market maker quotes it", unknown };
+  const floorText = pools !== null ? `pools ${usd(pools)}` : "pools not known";
+  if (pools !== null && pools >= minPoolsUsd) return { trusted: true, floorText, unknown };
+  const off = q?.referenceDeviationPct ?? null;
+  const priced = off !== null && Math.abs(off) <= REFERENCE_BAND_PCT;
+  return { trusted: priced, floorText: priced ? `${floorText}, at the share price` : floorText, unknown };
+}
+
 function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: PlacementCheck[]; cost: RankedPlacement["costPct"] } {
   const r = ctx.rules;
+  const maxCostPct = softLimitPct(r.maxOneWayCostPct, ctx.buyUsd);
   const checks: PlacementCheck[] = [];
   checks.push(
     c.verified
@@ -523,10 +563,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   // Liquidity: proven by a quote at the buy's size (any venue: pools, proprietary AMMs, market makers), with a trust floor on top.
   // Pool size never proves depth on its own: concentrated liquidity and market makers fill far more than pools suggest, and a big
   // pool against a meme coin fills nothing (measured 2026-12-17, docs/ASSET_PLACEMENT.md).
-  const pools = c.poolsUsd ?? c.liquidityUsd;
-  const marketMaker = tradable && fresh && isMarketMakerVenue(q.venue);
-  const trusted = marketMaker || (pools !== null && pools >= r.minLiquidityUsd);
-  const floorText = marketMaker ? "a market maker quotes it" : pools !== null ? `pools ${usd(pools)}` : "pools not known";
+  const { trusted, floorText, unknown } = trustOf(c, tradable && fresh ? q : null, r.minLiquidityUsd);
   if (!q || !fresh) checks.push({ code: "liquidity", ok: null, text: "Liquidity not measured yet" });
   else if (!tradable)
     checks.push(
@@ -542,7 +579,7 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   else if (!trusted)
     checks.push({
       code: "liquidity",
-      ok: pools === null ? null : false,
+      ok: unknown ? null : false,
       text: `Fills ${usd(q.sizeUsd)}, but ${floorText}: under the ${usd(r.minLiquidityUsd)} floor`,
     });
   else checks.push({ code: "liquidity", ok: true, text: `Fills ${usd(q.sizeUsd)}; ${floorText}` });
@@ -555,19 +592,19 @@ function checksOf(c: PlacementCandidate, ctx: PlacementContext): { checks: Place
   if (quoted === null) checks.push({ code: "impact", ok: null, text: "Price impact not known" });
   else
     checks.push(
-      quoted <= r.maxOneWayCostPct
+      quoted <= maxCostPct
         ? { code: "impact", ok: sized ? true : null, text: `Impact and venue fees ${pct(quoted)}${at}` }
         : {
             code: "impact",
             ok: above ? null : false,
-            text: `Impact and venue fees ${pct(quoted)}${at}, over ${pct(r.maxOneWayCostPct)}`,
+            text: `Impact and venue fees ${pct(quoted)}${at}, over ${pct(maxCostPct)}`,
           },
     );
 
   // A venue's minimum holds a buy back only when nothing else fills it: that venue is the one that filled the covering size (it is
   // taken only where the pool route has none or costs too much), or a size under the minimum was tried and found no route.
   if (c.minBuy && ctx.buyUsd < c.minBuy.usd && fresh) {
-    const byVenue = tradable && q.venue === c.minBuy.venue && sized && (quoted === null || quoted <= r.maxOneWayCostPct);
+    const byVenue = tradable && q.venue === c.minBuy.venue && sized && (quoted === null || quoted <= maxCostPct);
     const tooSmall = NO_FILL_STATUSES.has(q.status) && q.sizeUsd < c.minBuy.usd;
     if (byVenue || tooSmall) checks.push({ code: "minimum", ok: false, text: `${c.minBuy.reason}, and none fits ${usd(ctx.buyUsd)} within the cost limit` });
   }

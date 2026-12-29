@@ -2,7 +2,7 @@ import type { KeyValueStorage } from "@diversify/shared";
 
 /** When the owner last looked at the failed buys (the newest failure they saw), kept in this browser. */
 const SEEN_KEY = "diversify-failures-seen";
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 
 /** Whether one failure is new to the owner: newer than the last one they saw, and from the last 24 hours. */
 export function isUnseen(createdAt: string, seenAt: number, now: number): boolean {

@@ -810,7 +810,7 @@ export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? 
 
 /**
  * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as are worth making: with the catch-up off, a buy whose network fee is at most a quarter
- * of the fee limit, and one token from a pot that pays for none of those (ADR 0024; the share of a token left out goes to the others, and it
+ * of the fee limit, or a cent at most, and one token from a pot that pays for none of those (ADR 0024, 0034; the share of a token left out goes to the others, and it
  * goes first next time); "all" for every token of the basket, each with its weight's
  * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
  * what is kept for it is worth a buy.
@@ -1106,13 +1106,13 @@ export type SplitPreviewRequest = z.infer<typeof SplitPreviewRequest>;
 
 /**
  * What a strategy's next buys would be with what it holds now, worked out by the engine's own split at today's prices
- * without quotes or fees. The rows are the basket's tokens, then what is held outside it (single basket only).
+ * and network fee, without quotes. The rows are the basket's tokens, then what is held outside it (single basket only).
  */
 export const SplitPreview = z.object({
   basketId: Id,
   catchUpBps: CatchUpBps,
   /**
-   * The batch the split is worked out for, USD: the pot (at least the smallest batch the schedule spends), or with an
+   * The batch the split is worked out for, USD: the pot (at least the smallest batch the schedule and the fee limit let it spend), or with an
    * empty pot the average of the latest batches. Null when neither is known: the split then follows the weights.
    */
   batchUsd: z.number().nullable(),
@@ -1871,6 +1871,7 @@ export const Overview = z.object({
     held: z.number(),
     inFlight: z.number(),
   }),
+  /** Both of `tradingMode` alone: real and test trades are never added up. */
   volume24hUsd: z.number(),
   fees24hUsd: z.number(),
 });
@@ -1918,10 +1919,11 @@ export const StrategyPerformance = z.object({
     }),
   ),
 });
+const AnalyticsDay = z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() });
 export const Analytics = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]),
   includePaper: z.boolean(),
-  daily: z.array(z.object({ day: z.string(), buys: z.number(), volumeUsd: z.number(), feesUsd: z.number(), failed: z.number() })),
+  daily: z.array(AnalyticsDay),
   strategies: z.array(StrategyPerformance),
   /** The portfolio page's own numbers for what was bought in the range, buys by hand included. */
   totals: z.object({
@@ -1944,6 +1946,16 @@ export const AnalyticsQuery = z.object({
   range: z.enum(["7d", "30d", "90d", "all"]).default("30d"),
   includePaper: QueryFlag.default(true),
 });
+
+/**
+ * Home's figures, day by day (UTC) since the beginning, in one mode: real trades when there are any, else test ones. What was bought is what
+ * the portfolio counts as bought, without the money a batch only kept: a sale by hand is no buy here, unlike in `Analytics.daily`.
+ */
+export const AnalyticsDaily = z.object({
+  mode: z.enum(["live", "paper"]),
+  days: z.array(AnalyticsDay.extend({ deposits: z.number(), depositsUsd: z.number() })),
+});
+export type AnalyticsDaily = z.infer<typeof AnalyticsDaily>;
 
 export const EventLevel = z.enum(["debug", "info", "warn", "error"]);
 /**

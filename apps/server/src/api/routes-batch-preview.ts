@@ -19,7 +19,6 @@ import { HttpError, type ZodApi } from "./request.ts";
 import { checkBuys } from "./buy-preview.ts";
 import { batchCosts } from "../engine/costs.ts";
 import { foldAlternatives, holdingsInScope, nextSplit } from "../engine/allocator.ts";
-import { holdsSmallLegs } from "../engine/execution-mode.ts";
 import type { BatchPlan } from "../engine/scheduler.ts";
 import { addressBook } from "../engine/address-book.ts";
 import { isRemoteLane, laneViews, strategyChains } from "../engine/lanes.ts";
@@ -119,22 +118,24 @@ async function remoteLanePreviews(app: App, s: StrategyRow, state: StrategyPlanS
 }
 
 /**
- * The batch a split preview is worked out for, USD: the real pot (at least the smallest batch the schedule spends), or
+ * The batch a split preview is worked out for, USD per asset it pays with: the real pot (at least the smallest batch the schedule spends), or
  * with an empty pot the average of the latest batches, else that smallest batch. Null when none of them is known.
  */
-async function nextBatchUsd(app: App, s: StrategyRow): Promise<number | null> {
-  let pot = 0;
+async function nextBatch(app: App, s: StrategyRow): Promise<Map<string, number> | null> {
+  const pot = new Map<string, number>();
   // The strategy's own chain's lane: its credits not owed elsewhere.
   const credits = app.store.lanesOf(s).length ? app.store.spendableCredits(s.id, s.walletId) : app.store.openCredits(s.id);
   for (const c of credits) {
     if (c.depositId && app.store.getDeposit(c.depositId)?.simulated) continue;
     const usd = await app.prices.valueUsd(s.chain, c.asset, BigInt(c.amount)).catch(() => null);
     if (usd === null) return null;
-    pot += usd;
+    pot.set(c.asset, (pot.get(c.asset) ?? 0) + usd);
   }
   const smallest = Math.max(s.schedule.mode === "threshold" ? s.schedule.minBatchUsd : 0, s.minBatchUsd ?? 0);
-  if (pot > 0) return Math.max(pot, smallest);
-  return app.store.averageBatchUsd(s.id, 10) ?? (smallest > 0 ? smallest : null);
+  const potUsd = [...pot.values()].reduce((a, b) => a + b, 0);
+  if (potUsd > 0) return new Map([...pot].map(([asset, usd]) => [asset, usd * Math.max(1, smallest / potUsd)]));
+  const usd = app.store.averageBatchUsd(s.id, 10) ?? smallest;
+  return usd > 0 ? new Map([[s.triggerAssets.find((a) => a !== "*") ?? NATIVE, usd]]) : null;
 }
 
 /**
@@ -249,7 +250,7 @@ export function registerBatchPreviewRoutes(r: ZodApi, app: App): void {
 
   /**
    * What the next buys would be with what the strategy holds now: the engine's own split for its catch-up speed, at today's
-   * prices, without quotes or fees. With `basket`, one of the strategy's baskets as it is about to be saved (it is then taken
+   * prices and network fee, without quotes. A basket on several chains is split by weight alone: each chain's batch has a fee of its own. With `basket`, one of the strategy's baskets as it is about to be saved (it is then taken
    * as the active one). Reads only.
    */
   r.post(
@@ -282,20 +283,14 @@ export function registerBatchPreviewRoutes(r: ZodApi, app: App): void {
         s.allocation,
         items.map((i) => i.token),
       );
-      const batchUsd = await nextBatchUsd(app, s);
-      const split = nextSplit({
-        items,
-        catchUpBps: s.catchUpBps,
-        holdingsUsd: holdings,
-        batchUsd,
-        maxAssets: s.maxAssetsPerBuy,
-        minLegUsd: s.minTradeUsd,
-        ...(holdsSmallLegs(s) ? { hold: true } : {}),
-      });
+      const pot = await nextBatch(app, s);
+      const oneChain = [...chainOf.values()].every((c) => c === s.chain);
+      const { input, legs } = await app.scheduler.splitAhead(s, items, holdings, pot, oneChain);
+      const split = nextSplit(input, legs);
       return {
         basketId: basket.id,
         catchUpBps: s.catchUpBps,
-        batchUsd,
+        batchUsd: input.batchUsd,
         heldUsd: split.heldUsd,
         rows: split.rows.map((row) => ({ ...row, symbol: row.token === CASH ? null : symbolOf(row.token) })),
         batchesToTarget: split.batchesToTarget,

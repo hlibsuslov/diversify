@@ -4,6 +4,12 @@
 
 - Simplified the expanded basket row and its network comparison. Removed repeated fee messages, nested cards, dividers and status pill backgrounds. Kept the market warning, liquidity details and alternative controls.
 - Verified TSLAx at 360 and 1440 px, light and dark, clean console. Passed 46 Playwright cases, 56 unit tests, web typecheck and code rules. Ready for review on port 5214.
+## 2026-12-29 01:26 — Full-screen terminal (Claude, feat/cli-fullscreen)
+
+- `diversify` takes the whole window and gives the shell back on leaving; wheel, PgUp and PgDn scroll ([design](docs/design/cli.md#interactive)). `diversify watch` stays inline.
+- Fixed: `get-deposit-addresses` named one address per strategy and called its other networks' addresses "not invested". Shown as a list of whole addresses now.
+- `create-strategy` and `update-strategy` take `laneWallets`. The rest of the panel's functions already have commands; passkeys need a browser.
+- Checked in a real Windows terminal at 110×34 and 60×20 against a sample engine. Not checked: macOS, tmux, SSH.
 
 ## 2026-12-29 01:15 — Accepted tokens checked on the server (Claude, feat/deposit-networks-ui)
 
@@ -36,6 +42,35 @@
 - Security review done, its four findings fixed with tests: the owner's approval now also names which chains buy, so a basket that starts to buy on a deposit chain asks again.
 - Known on Windows, on main too: two `gas-history` tests (EPERM on their temp folder) and six in `apps/mcp` (file modes, SIGTERM).
 - Not merged: waits for the owner's word (the merge restarts the server and locks the vault). First live use: a little BNB on the new wallet, then approve the first move.
+## 2026-12-29 00:20, Claude: logos for stocks whose issuer gives none (feat/stock-logos)
+
+- Binance's bStocks list has no logos: 83 of the first 100 bStocks showed the drawn ticker. `IconService` now ends its search with the logo another
+  issuer (Ondo, then xStocks) published for the same share. Own sources still go first; no new host is contacted.
+- `sameShare` compares ISINs where both are known, else tickers from the issuers' lists: bStocks, Ondo and Backpack have no ISIN. A second session
+  read the 164 pairs that gained a logo by name: none was the wrong company.
+- Its measurement with real downloads, 2026-12-29: bStocks with a logo go from 25 to 116 of 121 (still drawn: BNCB, ARTYB, AGPUB, EWZSB, USDEB),
+  Backpack from 1 to 74 of 78.
+- A miss is remembered for a day and the browser keeps a drawn icon for up to an hour, so after a deploy the icons fill in within about 25 hours.
+- Not merged: waits for the owner's word.
+## 2026-12-29 00:33, Claude: softer limits for small buys (feat/softer-buy-limits)
+
+- ADR 0034: `softLimitPct` (at most a cent and half of the limit over it) in placement and before an automatic buy; a share's price within 3% vouches for a thin
+  pool; "auto" counts a fee of a cent or less as worth paying from $0.10 a buy; `next-split` plans as the scheduler does (`splitAhead`). No strategy's settings change.
+- PR open, not merged: the merge restarts the server and locks the vault.
+- Known, not done (the owner's fee report of 2026-12-28, not checked here): a forward on BNB Smart Chain read a stale nonce from its RPC and was sent again 41 s later;
+  the rent of a recipient's account counts as a fee of three Solana forwards; buys are tried every 10 minutes while the wallet lacks SOL; 28 of 35 buys on BNB
+  Smart Chain needed a forward of their own. `next-split` still splits a basket on several chains by weight alone.
+## 2026-12-29 01:10 — Data path, steps 1 to 5, the day of a buy, the opening picture (implementation, feat/data-speed)
+
+- Built from `docs/design/data-speed.md`, a commit per step; its Result section has the numbers. Home's total equals the portfolio's live purchases on the seeded year and at ten times.
+- Migration 35: `executions.confirmed_at`, and `executions_bought` goes by it. A new reader of buys by day uses `BOUGHT_AT` (`db/store.ts`), never `created_at`.
+- Both owner questions are answered and in the plan. Open: steps 6 and 7. After a week on the Pi, read `api.slow` in the log to decide on step 6.
+- Not merged: a merge restarts the live server and locks the vault, so the owner decides.
+
+## 2026-12-29 00:33 — Data path audit and plan (feat/data-speed)
+
+- `docs/design/data-speed.md`: measured baseline, findings, 5 independent steps for now and 3 for later. Scripts: `scripts/data-speed`. No product code changed; not pushed.
+- Next: step 1 (analytics stops waiting for prices), then step 2 (Home stops adding test buys and sales to its total). Two questions for the owner at the end of the document.
 
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 

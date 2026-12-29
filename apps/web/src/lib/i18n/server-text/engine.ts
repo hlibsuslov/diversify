@@ -1445,7 +1445,7 @@ export const ENGINE: ServerTextTable = [
     "Money for the other tokens is saved up.",
   ],
   [
-    '"auto" counts buys of {min:usd} or more, whose fee is a quarter of the limit; the tokens left out go first in the next batches.',
+    '"auto" counts buys of {min:usd} or more, the smallest worth making at this fee; the tokens left out go first in the next batches.',
     "«Авто» купує частинами від {min}; решта токенів піде першою наступного разу.",
     "Auto buys in parts of {min} or more; the other tokens go first next time.",
   ],

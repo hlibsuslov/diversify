@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { emitKeypressEvents } from "node:readline";
-import type { Key, Tty } from "./screen.ts";
+import { PassThrough } from "node:stream";
+import { LEAVE, type Key, type Tty } from "./screen.ts";
 
 interface Raw {
   name?: string;
@@ -12,6 +13,25 @@ interface Raw {
 
 /** Escape, then a pause this long, is the Escape key and not the start of an arrow. */
 const ESCAPE_MS = 50;
+
+/** What the mouse does comes between the keys (SGR, mode 1006); 64 and 65 are the wheel. Read as bytes: a letter may lie across two pieces. */
+const MOUSE = /\x1b\[<(\d+);\d+;\d+[Mm]/;
+function withoutMouse(keys: PassThrough, wheel: (up: boolean) => void): (piece: Buffer | string) => void {
+  let rest = "";
+  return (piece) => {
+    rest += Buffer.from(piece).toString("latin1");
+    for (let m = MOUSE.exec(rest); m; m = MOUSE.exec(rest)) {
+      if (m.index > 0) keys.write(Buffer.from(rest.slice(0, m.index), "latin1"));
+      rest = rest.slice(m.index + m[0].length);
+      if (m[1] === "64" || m[1] === "65") wheel(m[1] === "64");
+    }
+    // The beginning of one waits for its end; anything else, Escape too, goes on at once.
+    const cutOff = /\x1b\[<[\d;]*$/.exec(rest);
+    const now = cutOff ? rest.slice(0, cutOff.index) : rest;
+    rest = cutOff ? cutOff[0] : "";
+    if (now) keys.write(Buffer.from(now, "latin1"));
+  };
+}
 
 /** The real terminal. `null` where there is none that can move its cursor. */
 export function openTty(env: Record<string, string | undefined>): { tty: Tty; close: () => void } | null {
@@ -51,18 +71,22 @@ export function openTty(env: Record<string, string | undefined>): { tty: Tty; cl
   let away = false;
   const close = () => {
     // Ended from outside while a secret was on the other screen: it goes with that screen.
-    stdout.write(`${away ? "\x1b[H\x1b[2J\x1b[?1049l" : ""}\x1b[?2004l\x1b[?25h`);
+    stdout.write(`${away ? LEAVE : ""}\x1b[?2004l\x1b[?25h`);
     away = false;
     stdin.setRawMode(false);
     stdin.pause();
   };
   // Only its escapeCodeTimeout is read; the types ask for a whole readline interface.
-  emitKeypressEvents(stdin, { escapeCodeTimeout: ESCAPE_MS } as unknown as Parameters<typeof emitKeypressEvents>[1]);
-  stdin.on("keypress", onKey);
+  const keys = new PassThrough();
+  const read = withoutMouse(keys, (up) => send({ name: up ? "wheelup" : "wheeldown", text: "", ctrl: false, meta: false, shift: false }));
+  emitKeypressEvents(keys, { escapeCodeTimeout: ESCAPE_MS } as unknown as Parameters<typeof emitKeypressEvents>[1]);
+  keys.on("keypress", onKey);
+  stdin.on("data", read);
   open();
   return {
     close: () => {
-      stdin.off("keypress", onKey);
+      stdin.off("data", read);
+      keys.off("keypress", onKey);
       close();
     },
     tty: {

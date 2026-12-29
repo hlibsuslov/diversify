@@ -12,6 +12,7 @@ import { HoldingsMix } from "../src/features/home/holdings-mix.tsx";
 import { I18nProvider } from "../src/lib/i18n/provider.tsx";
 import { setLocale } from "../src/lib/i18n/index.ts";
 import {
+  daysWithBuys,
   formatFeeCents,
   heldTokens,
   orderStrategies,
@@ -72,23 +73,22 @@ describe("the figures of a period", () => {
 });
 
 describe("deposits of the period", () => {
-  const dep = (detectedAt: string, usdValue: number | null, status: "confirmed" | "ignored" = "confirmed") => ({ status, detectedAt, usdValue });
+  const days = [
+    { ...row("2026-11-10", 0, 0), deposits: 1, depositsUsd: 100 },
+    { ...row("2026-11-17", 5), deposits: 2, depositsUsd: 5.5 },
+    { ...row("2026-12-15", 0, 0), deposits: 1, depositsUsd: 10 },
+  ];
 
-  it("counts from the start of its first day, without the ignored ones", () => {
-    const items = [
-      dep("2026-12-15T10:00:00Z", 10),
-      dep("2026-11-17T00:00:00Z", 5.5),
-      dep("2026-11-16T23:59:59Z", 100),
-      dep("2026-12-14T00:00:00Z", 7, "ignored"),
-    ];
-    expect(periodDeposits({ items: [...items, dep("2026-12-13T00:00:00Z", null)], total: 5 }, "2026-11-17")).toEqual({ count: 3, usd: 15.5, more: false });
-    expect(periodDeposits({ items, total: 4 }, null)).toMatchObject({ count: 3, usd: 115.5 });
+  it("are counted from its first day on, and of all time from before the first buy too", () => {
+    expect(periodDeposits(days, "2026-11-17")).toEqual({ count: 3, usd: 15.5 });
+    expect(periodDeposits(days, null)).toEqual({ count: 4, usd: 115.5 });
+    expect(periodDays(days, "all", NOW).from).toBe("2026-11-17");
   });
 
-  it("says it is a floor when the capped list ends inside the period, ignored ones or not", () => {
-    const items = [dep("2026-12-15T00:00:00Z", 1), dep("2026-12-14T00:00:00Z", 1, "ignored")];
-    expect(periodDeposits({ items, total: 40 }, "2026-12-01").more).toBe(true);
-    expect(periodDeposits({ items, total: 40 }, "2026-12-15").more).toBe(false);
+  it("add no day to the chart of buys", () => {
+    const list = [...days, { ...row("2026-12-14", 0, 0, 1), deposits: 0, depositsUsd: 0 }];
+    expect(daysWithBuys(list, periodDays(list, "30", NOW)).map((d) => d.day)).toEqual(["2026-11-17", "2026-12-14"]);
+    expect(daysWithBuys(list, periodDays(list, "7", NOW)).map((d) => d.day)).toEqual(["2026-12-14"]);
   });
 });
 
@@ -174,18 +174,6 @@ describe("strategies in the block", () => {
   it("knows the soonest timed buy of a running strategy", () => {
     expect(soonestBuy([s(false, "2026-12-16T13:00:00Z"), s(true, "2026-12-18T00:00:00Z"), s(true, "2026-12-17T00:00:00Z")])).toBe("2026-12-17T00:00:00Z");
     expect(soonestBuy([s(true, null), s(false, "2026-12-16T13:00:00Z")])).toBeNull();
-  });
-});
-
-describe("money from the strategy's own other chain", () => {
-  it("is not counted as a deposit, linked to its move or not yet", () => {
-    const at = new Date().toISOString();
-    const items = [
-      { status: "confirmed" as const, detectedAt: at, usdValue: 5 },
-      { status: "ignored" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: "m1" } },
-      { status: "pending" as const, detectedAt: at, usdValue: 2.47, lane: { moveId: null } },
-    ];
-    expect(periodDeposits({ items, total: 3 }, null)).toMatchObject({ count: 1, usd: 5 });
   });
 });
 

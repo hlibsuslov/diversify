@@ -12,6 +12,7 @@ import {
   SettingsPatch,
   Strategy,
   StrategyInput,
+  StrategyUpdate,
   Token,
   Wallet,
   WalletRole,
@@ -56,6 +57,8 @@ const STRATEGY_DOCS: Record<string, string> = {
     'How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits). It is bought once the base fee is at or under the median of the last 7 days, and when the hours are up whatever the fee; with less than a day of fee samples it does not wait. The lane shows wait code "gas" with the latest time. run_strategy_now and a manual buy are not held, nor is a transfer between chains; no limit changes. Suggest 12 for a strategy that buys daily or less often on Ethereum.',
   depositChains:
     'Chains the strategy also takes USDT and USDC on, besides those its baskets buy on: "ethereum", "bsc", "solana". It gets an address there (list_strategy_lanes), and what lands on it is moved to the chains it buys on, while the owner has "Moves between chains" on; until then the money waits there. For a human who can send cheaply on one chain and buys on another (USDT withdrawn to BNB Smart Chain for a Solana basket). Then triggerAssets may name only USDT and USDC. That wallet needs a little of its chain\'s coin for fees. Default: none; left out of an update, they stay.',
+  laneWallets:
+    'Which free wallet to use on a chain the strategy has none on yet: {"bsc":"wallet id"}. Leave it out: the engine gives it one. A wallet, once given, stays.',
   feePolicy:
     'What maxFeePct is held to: "individual" (default): every buy by itself; "portfolio": the batch as a whole, one buy up to maxLegFeePct; "hybrid": portfolio with a maxLegFeePct that you must give.',
   maxLegFeePct: "With feePolicy portfolio or hybrid: the most one buy's network fee may be of it, % (0.1-50). Null: three times maxFeePct.",
@@ -68,9 +71,9 @@ const STRATEGY_DOCS: Record<string, string> = {
   catchUpBps:
     "Catch-up speed, basis points of each batch (0-10000) that go to the tokens furthest below their target weight; the rest is split by the weights. Buy-only, never sells. 0 (off, the default for new strategies): every batch by weights, whatever is held. 3000 (gently): every token keeps being bought and the holdings move to the weights over many batches. 10000 (fast): all of each batch to the tokens under target; with maxAssetsPerBuy 1 a small deposit is one swap into the most underweight token. With maxAssetsPerBuy below the number of basket tokens use more than 0, or every batch buys the same highest-weighted tokens. At 0, the tokens a small batch leaves out to stay within the fee limit are owed their share and go first in the next batches. A token taken out of the basket still counts in what is held. Wins over rebalance.",
   rebalance: 'Older form of catchUpBps, still accepted: "weights" = 0, "drift" = 10000. Ignored when catchUpBps is given.',
-  maxAssetsPerBuy: `At most this many different tokens per batch (1-${MAX_BASKET_ITEMS}, default 1), "auto": as many as are worth making (with catchUpBps 0: a buy whose network fee is at most a quarter of maxFeePct, and a pot that pays for none of those buys one token; with a catch-up speed: every buy within maxFeePct), or "all": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or "auto" a leg below it is dropped and its share goes to the others; with "all" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.`,
+  maxAssetsPerBuy: `At most this many different tokens per batch (1-${MAX_BASKET_ITEMS}, default 1), "auto": as many as are worth making (with catchUpBps 0: a buy whose network fee is at most a quarter of maxFeePct, or at most $0.01 for a buy of $0.10 or more within maxFeePct, and a pot that pays for none of those buys one token; with a catch-up speed: every buy within maxFeePct), or "all": every token of the basket gets its weight's share of every batch. No buy is planned below the smallest one maxFeePct allows (one buy's network fee divided by maxFeePct/100). With a number or "auto" a leg below it is dropped and its share goes to the others; with "all" (and with a number in the adaptive and economy modes) it is kept in the pot for its token and bought once what is kept for it is worth a buy.`,
   executionMode:
-    'How eagerly the strategy spends: "instant" (buys what is buyable now within its limits: what strategies made before this setting do), "adaptive" (buys the legs worth their network fee; with a number of tokens or "all" it accumulates the rest per token, with "auto" the money buys the tokens worth making now (network fee within a quarter of the limit) and the others go first next time; the default for a new strategy) or "economy" (like adaptive, but a leg is bought only once its fee is within half of maxFeePct). Leave it out when updating to keep the current mode.',
+    'How eagerly the strategy spends: "instant" (buys what is buyable now within its limits: what strategies made before this setting do), "adaptive" (buys the legs worth their network fee; with a number of tokens or "all" it accumulates the rest per token, with "auto" the money buys the tokens worth making now (network fee within a quarter of the limit, or a cent at most) and the others go first next time; the default for a new strategy) or "economy" (like adaptive, but a leg is bought only once its fee is within half of maxFeePct). Leave it out when updating to keep the current mode.',
   schedule:
     'When the pot is spent (never how much of it, nor at what price): {"mode":"per_deposit"} (default) | {"mode":"threshold","minBatchUsd":N} | {"mode":"interval","every":"hour"|"day"|"week","atUtc":"HH:MM","weekday":0-6}, one time in UTC | {"mode":"calendar","every":"day"|"week"|"month","times":["HH:MM",...],"timeZone":"Europe/Kyiv"} with "weekdays":[0-6] (0 = Sunday) for week or "monthDays":[1-31] for month, and "everyN" with "anchorDate" for every Nth day or week. Example, every other Monday and Thursday at 9 in Kyiv: {"mode":"calendar","every":"week","weekdays":[1,4],"everyN":2,"anchorDate":"2027-01-04","times":["09:00"],"timeZone":"Europe/Kyiv"}. The answer gives the next times (state.nextRuns): show them to the human. Counted from the last buy: a time already past since then makes the pot buy at once.',
   minBatchUsd: "Do not spend the pot until it holds at least this many USD (null = no minimum). Applies to every schedule.",
@@ -114,16 +117,19 @@ const CREATE_FIELDS: Shape = {
 
 /** Create: every field of StrategyInput except `enabled` (strategies are always created disabled). */
 function strategyCreateShape(): Shape {
-  const shape: Shape = {};
+  const shape: Shape = { laneWallets: LANE_WALLETS };
   for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
     shape[key] = (CREATE_FIELDS[key] ?? field).describe(STRATEGY_DOCS[key] ?? key);
   }
   return shape;
 }
 
+/** Only the request carries it, so it is no field of a strategy. */
+const LANE_WALLETS = StrategyUpdate.shape.laneWallets.describe(STRATEGY_DOCS.laneWallets!);
+
 /** Update: the same fields, all optional and without defaults, so that omitted fields keep their current value. */
 function strategyUpdateShape(): Shape {
-  const shape: Shape = { strategyId: idField("Strategy") };
+  const shape: Shape = { strategyId: idField("Strategy"), laneWallets: LANE_WALLETS };
   for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
     let inner = field as z.ZodType;
     while (inner instanceof z.ZodDefault) inner = inner.removeDefault() as z.ZodType;
@@ -288,7 +294,8 @@ export function adminTools(): Tool[] {
             : (await findWallet(api, walletId)).chain;
         // Left out, the payment assets are that chain's stablecoins.
         const triggerAssets = args.triggerAssets === undefined ? defaultTriggerAssets(await chainOf()) : input.data.triggerAssets;
-        const result = await api.post("/api/strategies", { ...input.data, triggerAssets, stockRules: args.stockRules }, z.unknown());
+        const { stockRules, laneWallets } = args;
+        const result = await api.post("/api/strategies", { ...input.data, triggerAssets, stockRules, laneWallets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
@@ -307,14 +314,14 @@ export function adminTools(): Tool[] {
       inputSchema: strategyUpdateShape(),
       annotations: CHANGES,
       async run(args, { api }) {
-        const { strategyId, ...changes } = args as { strategyId: string } & Record<string, unknown>;
+        const { strategyId, laneWallets, ...changes } = args as { strategyId: string } & Record<string, unknown>;
         const current = await currentStrategy(api, strategyId);
         const base: Record<string, unknown> = StrategyInput.parse(current);
         // A caller that changes only `rebalance` means that: the current speed would otherwise win over it.
         if (changes.rebalance !== undefined && changes.catchUpBps === undefined) delete base.catchUpBps;
         const merged = StrategyInput.safeParse({ ...base, ...definedOnly(changes) });
         if (!merged.success) throw new ToolError(`Invalid strategy: ${issuesText(merged.error)}`);
-        const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, merged.data, z.unknown());
+        const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, { ...merged.data, laneWallets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success

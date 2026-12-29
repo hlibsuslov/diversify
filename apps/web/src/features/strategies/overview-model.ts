@@ -12,7 +12,9 @@ export function nextBuyShape<R extends SplitRow>(rows: readonly R[]): { bought: 
   const bought = rows.filter((r) => r.nextShareBps > 0).sort((a, b) => b.nextShareBps - a.nextShareBps);
   const first = bought[0]?.nextShareBps;
   const last = bought.at(-1)?.nextShareBps;
-  const equalBps = first !== undefined && last !== undefined && bought.length > 1 && first - last <= 1 ? Math.round(10_000 / bought.length) : null;
+  // Of the whole batch: with every token kept to its share, the part of the tokens left out stays in the pot.
+  const sum = bought.reduce((n, r) => n + r.nextShareBps, 0);
+  const equalBps = first !== undefined && last !== undefined && bought.length > 1 && first - last <= 1 ? Math.round(sum / bought.length) : null;
   return { bought, equalBps };
 }
 

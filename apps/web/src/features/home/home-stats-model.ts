@@ -1,10 +1,9 @@
-import type { Analytics, ChainKey, Deposit, Portfolio, Strategy } from "@diversify/shared";
+import type { Analytics, AnalyticsDaily, ChainKey, Portfolio, Strategy } from "@diversify/shared";
 import { dash, formatUsd } from "@/lib/format";
 import { getLocale, INTL_TAG } from "@/lib/i18n";
 
 /**
- * The figures of Home's "Status and numbers" block, from what the server already sends: the daily rows of the analytics since the first buy, and
- * the deposits list. Every figure of a period is summed from the same days as its bars. Nothing is estimated or rounded before it is divided.
+ * The figures of Home's "Status and numbers" block, from the server's daily rows since the beginning (`AnalyticsDaily`). Every figure of a period is summed from the same days as its bars. Nothing is estimated or rounded before it is divided.
  */
 
 const DAY_MS = 86_400_000;
@@ -113,24 +112,17 @@ export function purchaseBars(daily: Daily, days: { from: string; to: string }): 
 export interface PeriodDeposits {
   count: number;
   usd: number;
-  /** The list the server sent is capped and ends inside the period: both are floors. */
-  more: boolean;
 }
 
-/** The owner's deposits since the start of the day `from`; null: all of them. */
-export function periodDeposits(
-  list: { items: Pick<Deposit, "status" | "detectedAt" | "usdValue" | "lane">[]; total: number },
-  from: string | null,
-): PeriodDeposits {
-  const since = from === null ? Number.NEGATIVE_INFINITY : msOf(from);
-  const inside = list.items.filter((d) => Date.parse(d.detectedAt) >= since);
-  const own = inside.filter((d) => d.status !== "ignored" && !d.lane);
-  return {
-    count: own.length,
-    usd: own.reduce((n, d) => n + (d.usdValue ?? 0), 0),
-    more: list.total > list.items.length && inside.length === list.items.length,
-  };
+/** The owner's deposits from the day `from` on; null: all of them, also from before the first buy. */
+export function periodDeposits(days: AnalyticsDaily["days"], from: string | null): PeriodDeposits {
+  const inside = from === null ? days : days.filter((d) => d.day >= from);
+  return { count: inside.reduce((n, d) => n + d.deposits, 0), usd: inside.reduce((n, d) => n + d.depositsUsd, 0) };
 }
+
+/** The days of a period on which something was bought or tried. */
+export const daysWithBuys = <D extends Daily[number]>(days: readonly D[], { from, to }: { from: string; to: string }): D[] =>
+  days.filter((d) => d.day >= from && d.day <= to && d.buys + d.failed > 0);
 
 // ---------- the fee, the strategies ----------
 

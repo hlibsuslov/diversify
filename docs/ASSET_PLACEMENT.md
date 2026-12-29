@@ -49,8 +49,8 @@ Nothing here is invented; it is the standard practice of execution desks and agg
 | 1 | verified address: the issuer's list, a pinned address, or a CoinGecko-matched contract | always | look-alikes carry any symbol |
 | 2 | not halted (a token the issuer only takes back counts as halted); its share listed in the US; chain enabled | always | the engine knows US market hours only (ADR 0012) |
 | 3 | native issuance; a bridged or wrapped copy only if allowed | `allowBridged: false` | a bridge is one more thing that can fail |
-| 4 | liquidity: an executable quote at the buy's size (any venue); pools against stablecoins and majors ≥ `minLiquidityUsd`, or a market maker, as a trust floor | $50,000 | pool size predicts cost badly both ways (ADR 0003, `docs/research/2026-12-17-liquidity.md`); a quote at the size is the measurement |
-| 5 | impact + venue fees one way ≤ `maxOneWayCostPct` | 1.5% | half the round trip at which the engine calls a market "with limits" (3%) |
+| 4 | liquidity: an executable quote at the buy's size (any venue); pools against stablecoins and majors ≥ `minLiquidityUsd`, or a market maker, or a quote within 3% of the share's current price (ADR 0034), as a trust floor | $50,000 | pool size predicts cost badly both ways (ADR 0003, `docs/research/2026-12-17-liquidity.md`); a quote at the size is the measurement |
+| 5 | impact + venue fees one way ≤ `maxOneWayCostPct`, plus small change: at most $0.01 and at most half of the limit (`softLimitPct`, ADR 0034) | 1.5% (1.7% on $5, 2.25% on $1) | half the round trip at which the engine calls a market "with limits" (3%) |
 | 5a | the buy reaches the smallest order of the venue that fills it, where no pool route does (Ondo on Solana: $1) | `minBuyOf` | with a wallet named, Jupiter refuses smaller Ondo orders (ADR 0012) |
 | 6 | network fee ≤ the strategy's `maxFeePct` of one buy | the strategy's (2%) | a buy over it would never run (`docs/FEES.md`) |
 | 7 | the money can reach the chain within the bridge fee limit | `crossChain.maxBridgeFeePct` | `docs/CHAIN_LANES.md` |
@@ -150,7 +150,7 @@ time, the best ranked first.
 | comfortable up to | the largest size within 0.5% (≈ ±1% depth), every smaller size within it too |
 | tested up to | the largest size measured; nothing is claimed above it (the ladder stops at the first size that doesn't fill) |
 | session | stocks: whether the US session was open when measured |
-| grade at the buy size | deep (≤0.3% and comfortable to 10× the buy), ok (≤0.5%), thin (≤ the 1.5% limit), none, closed, unknown |
+| grade at the buy size | deep (≤0.3% and comfortable to 10× the buy), ok (≤0.5%), thin (≤ the 1.5% limit, with the buy's small change), none, closed, unknown |
 | pools, 24h volume | context only, never graded |
 
 Measured live on 2026-12-17 (`docs/research/2026-12-17-liquidity.md`): xStocks and Ondo on Solana, bStocks on BNB, the natives and

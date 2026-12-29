@@ -8,8 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Mascot } from "@/components/common/mascot";
 import { Notice } from "@/components/common/notice";
 import { Surface } from "@/components/common/section";
-import { useDeposits } from "@/hooks/use-activity";
-import { useAnalytics } from "@/hooks/use-analytics";
+import { useAnalyticsDaily } from "@/hooks/use-analytics";
 import { useCalmMood } from "@/hooks/use-calm-mood";
 import { useStrategies } from "@/hooks/use-strategies";
 import { formatDayOfYear, formatDateTime, formatDays, formatInt, formatMonth, formatPct, formatUsd, formatUsdWhole, timeUntil } from "@/lib/format";
@@ -20,6 +19,7 @@ import {
   orderStrategies,
   PERIODS,
   type Period,
+  type PeriodDeposits,
   type PeriodStats,
   periodDays,
   periodDeposits,
@@ -72,15 +72,15 @@ export function HomeStatus({ overview }: { overview: Overview }) {
   const t = useT();
   const [period, setPeriod] = useState<Period>("30");
   // All periods are cut from the one history, so the total, the bars and the figures can't disagree and a switch asks for nothing.
-  const history = useAnalytics("all", true);
+  const history = useAnalyticsDaily();
   const strategies = useStrategies();
   const strategiesOnHome = useHomeLayout().some((i) => i.id === "strategies");
 
-  const daily = history.data?.daily;
+  const daily = history.data?.days;
   const shown = useMemo(() => {
     if (!daily) return null;
     const days = periodDays(daily, period, Date.now());
-    return { stats: periodStats(daily, days), ...purchaseBars(daily, days) };
+    return { stats: periodStats(daily, days), deposits: periodDeposits(daily, period === "all" ? null : days.from), ...purchaseBars(daily, days) };
   }, [daily, period]);
   const ordered = useMemo(() => orderStrategies(strategies.data ?? []), [strategies.data]);
   const nothingYet = daily !== undefined && daily.every((d) => d.buys + d.failed === 0);
@@ -134,7 +134,7 @@ export function HomeStatus({ overview }: { overview: Overview }) {
             <dl className="grid grid-cols-2 gap-x-3 gap-y-4 rounded-2xl bg-muted/45 px-3 py-3 @3xl:grid-cols-4 @3xl:gap-x-6 @3xl:px-5">
               <ActiveFigure overview={overview} strategies={ordered} />
               <BuyFigures stats={shown?.stats ?? null} loading={history.isPending} />
-              <DepositsFigure from={period === "all" ? null : (shown?.stats.from ?? periodDays([], period, Date.now()).from)} />
+              <DepositsFigure deposits={shown?.deposits ?? null} loading={history.isPending} />
             </dl>
           </>
         )}
@@ -273,30 +273,15 @@ function BuyFigures({ stats, loading }: { stats: PeriodStats | null; loading: bo
   );
 }
 
-function DepositsFigure({ from }: { from: string | null }) {
+function DepositsFigure({ deposits, loading }: { deposits: PeriodDeposits | null; loading: boolean }) {
   const t = useT();
-  const deposits = useDeposits({ limit: 500, offset: 0 });
-  const funded = useMemo(() => (deposits.data ? periodDeposits(deposits.data, from) : null), [deposits.data, from]);
   return (
     <Figure
       icon={ArrowDownToLineIcon}
       label={t("home.stats.deposits")}
-      value={funded ? `${formatUsdWhole(funded.usd)}${funded.more ? "+" : ""}` : "—"}
-      hint={
-        funded ? (
-          funded.more ? (
-            t("home.stats.depositsMore", { count: funded.count })
-          ) : (
-            t.plural("home.stats.depositsHint", funded.count)
-          )
-        ) : (
-          <span className="inline-flex items-center gap-x-2 text-warning">
-            {t("home.stats.notLoaded")}
-            <TryAgain onClick={() => void deposits.refetch()} />
-          </span>
-        )
-      }
-      loading={deposits.isPending}
+      value={formatUsdWhole(deposits?.usd)}
+      hint={deposits && t.plural("home.stats.depositsHint", deposits.count)}
+      loading={loading}
     />
   );
 }
