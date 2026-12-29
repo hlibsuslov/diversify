@@ -1,6 +1,6 @@
 # HANDOFF
 
-## 2026-12-29 02:20 — Full-screen terminal (Claude, feat/cli-fullscreen)
+## 2026-12-29 01:26 — Full-screen terminal (Claude, feat/cli-fullscreen)
 
 - `diversify` takes the whole window and gives the shell back on leaving; wheel, PgUp and PgDn scroll ([design](docs/design/cli.md#interactive)). `diversify watch` stays inline.
 - Fixed: `get-deposit-addresses` named one address per strategy and called its other networks' addresses "not invested". Shown as a list of whole addresses now.
