@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { CHAINS, NATIVE, type Balance, type Wallet, type WithdrawEstimate } from "@diversify/shared";
 import { Modal } from "@/components/common/modal";
@@ -6,7 +6,7 @@ import { Notice } from "@/components/common/notice";
 import { ErrorState } from "@/components/common/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DIALOG_FOOTER_ACTIONS, DIALOG_FOOTER_HALVES } from "@/components/ui/dialog";
+import { StepActions } from "./send-step-actions";
 import { useSettings } from "@/hooks/use-settings";
 import { useBalancesOf, usePrimaryWallets, useWalletBalances, useWallets, useWithdraw, useWithdrawEstimates } from "@/hooks/use-wallets";
 import { formatUsd, shortMiddle } from "@/lib/format";
@@ -140,21 +140,6 @@ function useSourceWallets(wallet: Wallet | null, sweep: boolean): Source[] {
       return { wallet: w, primary: w.id === primary, value: held?.some((b) => b.usdValue !== null) ? held.reduce((n, b) => n + (b.usdValue ?? 0), 0) : null };
     })
     .sort((a, b) => Number(b.primary) - Number(a.primary));
-}
-
-/** The fixed bottom strip with the step's actions: they stay in view while a long list scrolls. */
-function StepActions({ children }: { children: ReactNode }) {
-  return (
-    <div
-      className={cn(
-        "sticky -bottom-4 z-10 -mx-4 -mb-4 mt-2 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t bg-popover px-4 py-3",
-        DIALOG_FOOTER_ACTIONS,
-        DIALOG_FOOTER_HALVES,
-      )}
-    >
-      {children}
-    </div>
-  );
 }
 
 /** Step "From": which wallet the money leaves. Shown when the wallet was picked for the owner (a saved address's Send button). */

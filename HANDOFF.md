@@ -8,6 +8,10 @@
 - Open: the same send on real nodes after a release; rollback script never run.
 
 ## 2026-12-29 02:50 — v0.4.0 prepared, the server installs releases (Claude, chore/release-0.4.0)
+## 2026-12-29 11:40 — Compact transfer results (Codex, feat/deposit-networks-ui)
+
+- Inline explorer links, wrapping status and amount, shared sticky actions. No change to transfer logic. Verified at 360 and 1440 px including a synthetic 37-row list and long Ukrainian status. Passed 39 Playwright cases, web typecheck, Biome and 6 code rules. Ready for review on 5214.
+
 ## 2026-12-29 11:38 — Mobile appearance (Codex, feat/deposit-networks-ui)
 
 - Aligned the three controls in one phone surface with a full-row palette link. Checked English and Ukrainian at 360 px and the unchanged desktop layout at 1440 px. Next: send results.
