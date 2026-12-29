@@ -1,5 +1,26 @@
 # HANDOFF
 
+## 2026-12-29 12:28 — The owner's panel refinements, ready to merge later (Claude, feat/panel-refinements)
+
+- The three interface commits of `feat/deposit-networks-ui` that main lacked, on top of #171: a new page starts at the top, the appearance settings
+  are one group on phones, a transfer's result is compact and keeps its actions in view (the three entries below). The design is unchanged.
+- Not taken: `b1c1b860` (basket row details) and `f28db53f` (token picker) are in main already, through #160 and #164.
+- Fixed: a row the keyboard reached could hide behind the result's actions; the Ukrainian "Open Activity" ran out of its button at 360 px.
+- Next: the owner's word to merge. `send-result.tsx` and `withdraw-dialog.tsx` are shared with `feat/send-many-ui`.
+- Seen, not changed: the send window keeps its scroll between steps, so a result can open below its headline after a long review.
+
+## 2026-12-29 11:40 — Compact transfer results (Codex, feat/deposit-networks-ui)
+
+- Inline explorer links, wrapping status and amount, shared sticky actions. No change to transfer logic. Verified at 360 and 1440 px including a synthetic 37-row list and long Ukrainian status. Passed 39 Playwright cases, web typecheck, Biome and 6 code rules. Ready for review on 5214.
+
+## 2026-12-29 11:38 — Mobile appearance (Codex, feat/deposit-networks-ui)
+
+- Aligned the three controls in one phone surface with a full-row palette link. Checked English and Ukrainian at 360 px and the unchanged desktop layout at 1440 px. Next: send results.
+
+## 2026-12-29 11:37 — Tab navigation (Codex, feat/deposit-networks-ui)
+
+- Reset scroll on path changes except history and hash navigation. Verified all six tabs from 520 px at 360 px. Added a mobile regression test. Next: appearance and send results.
+
 ## 2026-12-29 12:09 — Sending several assets: the panel no longer waits (Claude, fix/send-wait)
 
 - v0.4.0 is out, signed, and runs on `pi` (installed by the new script, the vault was unlocked after it). `main` and `v*` tags are protected, squash only. Merged branches are gone.

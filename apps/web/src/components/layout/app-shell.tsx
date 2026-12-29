@@ -1,4 +1,5 @@
-import { Outlet, useLocation } from "react-router";
+import { useLayoutEffect, useRef } from "react";
+import { Outlet, useLocation, useNavigationType } from "react-router";
 import { PageBoundary } from "@/components/common/page-boundary";
 import { useSettings } from "@/hooks/use-settings";
 import { LiveNotifications } from "@/features/live/live-notifications";
@@ -15,7 +16,15 @@ import { BottomTabs, TopTabs } from "./top-nav";
 export function AppShell() {
   useLiveStream();
   const { data: settings } = useSettings();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
+  const navigation = useNavigationType();
+  const previousPath = useRef(pathname);
+  useLayoutEffect(() => {
+    const changed = previousPath.current !== pathname;
+    previousPath.current = pathname;
+    // Leave history restoration, deep links and in-page filters alone.
+    if (changed && navigation !== "POP" && !hash) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname, hash, navigation]);
   const t = useT();
   return (
     <div className="flex min-h-dvh flex-col">
