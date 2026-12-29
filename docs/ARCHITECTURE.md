@@ -368,6 +368,8 @@ sequenceDiagram
   vault). The executor re-checks both before a buy is marked `simulated`, right before signing and before a signed
   transaction is first broadcast. A start without the flag switches the panel back to paper. Simulated deposits are
   always paper, and a forward takes the mode of its buy.
+  What a person confirmed live (a send, a purchase by hand, a one-time run, the purchase after a bridge) is never filled on paper once
+  live is off: what isn't signed yet fails, and a run's money goes back to the pot.
 - Simulator chain: full pipeline including signing against in-memory pools; never real funds.
 
 ## Safety checks before a buy

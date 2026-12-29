@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 15:12 — Confirmed live, never filled on paper: runs and bridges (Claude, fix/live-only-fills)
+
+- Fixed, failing tests first: with live trading switched off, a one-time run's unsigned buys and the purchase after a bridge were filled on paper and shown as bought.
+  A run's buys fail now, their money is back in the pot and the run's report names them. The purchase after a bridge is always live: with live off it fails and
+  the bridge asks the owner (`REQUOTE_REQUIRED`), who buys again (`POST /api/crosschain/bridges/:id/requote`) or keeps the USDC.
+- Next, each its own pull request: gas of a single EVM withdrawal before it is signed; removing an address from the book.
+
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
 - Fixed, failing tests first: with live trading switched off, what was confirmed live and not signed yet was filled on paper and shown as confirmed. Every withdrawal,

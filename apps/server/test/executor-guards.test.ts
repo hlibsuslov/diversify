@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHAINS, NATIVE, type ChainKey, type Strategy, type Wallet } from "@diversify/shared";
+import { CHAINS, NATIVE, type BridgePlan, type ChainKey, type Run, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS, MockDriver } from "../src/chains/mock/driver.ts";
 import { ChainRegistry } from "../src/chains/registry.ts";
 import type { ChainDriver, PreparedTx, SimulationResult, SwapQuote, VaultState, VaultSupport } from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
+import { getBridgeOp, insertBridgeOp } from "../src/db/bridge-store.ts";
 import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } from "../src/db/store.ts";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
 import { Executor, nativeFeeReserve } from "../src/engine/executor.ts";
@@ -1920,6 +1921,69 @@ describe("paper and live on a real network's code path (Sepolia, answered by an 
         expect(await drive(e.id)).toMatchObject({ status: "confirmed", mode: "live", txs: [expect.objectContaining({ state: "confirmed" })] });
       },
     );
+
+    it("a one-time run confirmed live buys nothing on paper: its money is back in the pot, and the run says what was not bought", async () => {
+      const w = await wallet("sepolia", { [NATIVE]: E18, [mUSD]: usd(100) });
+      const s = await strategy(w, { enabled: false, triggerAssets: [mUSD], maxAssetsPerBuy: 2 }, [
+        { token: mBTC, weightBps: 5_000 },
+        { token: mETH, weightBps: 5_000 },
+      ]);
+      live();
+      const planned = await call<Run>("POST", "/api/runs", { strategyId: s.id, asset: mUSD, amount: usd(100).toString() });
+      expect(planned.status, JSON.stringify(planned.body)).toBe(200);
+      const { id, planHash } = planned.body;
+      expect((await call("POST", `/api/runs/${id}/confirm`, { planHash, acknowledgeLive: true })).status).toBe(200);
+      vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
+      const { batchId } = (await call<Run>("POST", `/api/runs/${id}/execute`)).body;
+      const [first, second] = app.store.batchExecutions(batchId!);
+      expect(await drive(first!.id)).toMatchObject({ status: "confirmed", mode: "live" });
+
+      paper();
+      expect(await drive(second!.id)).toMatchObject({ status: "failed", error: SWITCHED_OFF, actualOut: null, txs: [] });
+      expect(paperNote(second!.id)).toEqual([]);
+      const run = (await call<Run>("GET", `/api/runs/${id}`)).body;
+      expect(run).toMatchObject({ status: "done", report: { done: true, confirmed: 1, spent: usd(50).toString(), returnedToPot: usd(50).toString() } });
+      expect(run.report!.legs.find((l) => l.executionId === second!.id)).toMatchObject({ token: second!.assetOut, status: "failed", error: SWITCHED_OFF });
+      expect(app.store.openCredits(s.id).map((c) => c.amount)).toEqual([usd(50).toString()]);
+      expect(await testnet!.getBalance(w.address, mUSD)).toBe(usd(50));
+    });
+
+    it("the purchase after a bridge is never filled on paper: its money waits for the owner, who buys once live is on again", async () => {
+      const w = await wallet("sepolia", { [NATIVE]: E18, [mUSD]: usd(50) }); // where the bridged money arrived
+      live();
+      const op = insertBridgeOp(app.store, {
+        adapter: "cctp",
+        sourceChain: "sepolia",
+        destChain: "sepolia",
+        sourceWalletId: w.id,
+        destWalletId: w.id,
+        recipient: w.address,
+        sourceAsset: mUSD,
+        destAsset: mUSD,
+        amount: usd(50).toString(),
+        plan: { minReceive: usd(50).toString(), maxWaitSec: 3_600, buy: { token: mBTC, slippageBps: 100, maxPriceImpactBps: 300 } } as BridgePlan,
+        createdBy: "owner",
+      });
+      app.store.db.prepare("UPDATE bridge_ops SET state = 'DESTINATION_RECEIVED' WHERE id = ?").run(op.id);
+      const now = () => getBridgeOp(app.store, op.id)!;
+      const step = async () => (await app.bridge.step(now()), now());
+      vi.spyOn(app.executor, "tick").mockResolvedValue(undefined);
+
+      paper(); // while the money was on its way
+      const queued = await step();
+      expect(queued.state).toBe("DESTINATION_EXECUTION");
+      expect(await drive(queued.buyExecutionId!)).toMatchObject({ status: "failed", error: SWITCHED_OFF, actualOut: null, txs: [] });
+      const asked = await step();
+      expect(asked).toMatchObject({ state: "REQUOTE_REQUIRED", note: `The purchase failed: ${SWITCHED_OFF}. The USDC is on the destination wallet` });
+      expect(await testnet!.getBalance(w.address, mUSD)).toBe(usd(50));
+
+      live();
+      const again = app.bridge.requote(op.id, {}, "owner");
+      const bought = await drive(again.buyExecutionId!);
+      expect(bought, bought.error ?? "").toMatchObject({ status: "confirmed", mode: "live" });
+      expect(await step()).toMatchObject({ state: "SETTLED", note: expect.stringMatching(/^Bought: /) });
+      expect(await testnet!.getBalance(w.address, mBTC)).toBe(BigInt(bought.actualOut!));
+    });
 
     it.each(["manual_buy", "withdraw"] as const)("a %s queued before the mode was stored fails instead of signing live", async (kind) => {
       const w = await wallet("sepolia");

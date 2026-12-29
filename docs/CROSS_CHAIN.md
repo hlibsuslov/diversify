@@ -132,8 +132,9 @@ Owner commands (owner session only; each refuses API keys at the hook and in the
   (`walletsHeldByOthers`). Nonces stay ordered.
 - **The purchase is a normal manual buy** on the destination wallet, with the bounds of the plan (`maxPriceImpactBps`,
   slippage), so every guard of the executor applies. It is created and linked in one transaction (idempotent: a restart
-  between the two can't buy twice). If it fails, or the USDC arrived more than `maxWaitSec` (6 h) after approval, the
-  operation asks the owner (`REQUOTE_REQUIRED`); it never buys on a stale plan.
+  between the two can't buy twice). It is always live, like the bridge: with live trading off it fails instead of being filled
+  on paper. If it fails, or the USDC arrived more than `maxWaitSec` (6 h) after approval, the operation asks the owner
+  (`REQUOTE_REQUIRED`); it never buys on a stale plan.
 - Errors back off; an operation with money in transit stops after 12 failed attempts and asks for recovery, and one that
   sent nothing gives up as `FAILED` ("Nothing was burned").
 

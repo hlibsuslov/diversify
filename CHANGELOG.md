@@ -24,6 +24,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - A page opened from the navigation starts at its top. Going back keeps your place.
 - An AI agent that sets up a strategy is told when nobody chose its wallet and that purchases stay there, and to ask you before it turns the strategy on.
 - With live trading switched off in the middle, a send, a purchase by hand or a conversion that was not signed yet fails and says so: it was shown as done.
+- The same for a one-time run, whose money goes back to the strategy, and for the purchase after a bridge, whose USDC waits for your decision.
 - Sending all of a wallet's SOL goes out: it was refused by the engine's own check before it was signed.
 - A send to a new address you confirm with the master password goes out without saving the address too: it was accepted and then failed.
 - Sending several assets no longer waits for the wallet to be read again after each one: on a busy Solana node that took most of the time.
