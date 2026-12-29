@@ -187,10 +187,10 @@ async function newPlacesText(api: DiversifyClient, s: Strategy, named: ReadonlyS
   return `\n${depositPlacesText(s, places)}.${picked && ` ${picked}`} ${buys}${ask} Next: agree the plan with the human, then set_strategy_enabled.`;
 }
 
-/** The wallets a change gave the strategy on chains it had none on. */
+/** The wallets a change gave the strategy: on chains it had none on, or in place of the one it had. */
 async function addedPlacesText(api: DiversifyClient, before: Strategy, after: Strategy, named: ReadonlySet<string>): Promise<string> {
-  const had = new Set([before.walletId, after.walletId, ...before.lanes.map((l) => l.walletId)]);
-  if (after.lanes.every((l) => had.has(l.walletId))) return "";
+  const had = new Set([before.walletId, ...before.lanes.map((l) => l.walletId)]);
+  if ([after.walletId, ...after.lanes.map((l) => l.walletId)].every((id) => had.has(id))) return "";
   const added = (await placesOf(api, after)).filter((p) => !had.has(p.walletId));
   const picked = notChosenText(added.filter((p) => !named.has(p.walletId)));
   return `\nIt has a new address: ${depositPlacesText(after, added)}.${picked && ` ${picked} Tell the human, with its address.`}`;
@@ -350,7 +350,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, await basketNames(api))}${nextRunsText(strategy.data)}${await addedPlacesText(api, current, strategy.data, walletsNamed(undefined, laneWallets))}`
+            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, await basketNames(api))}${nextRunsText(strategy.data)}${await addedPlacesText(api, current, strategy.data, walletsNamed(changes.walletId as string | undefined, laneWallets))}`
             : "Strategy updated.",
           data: { strategy: strategy.success ? strategy.data : result },
         };

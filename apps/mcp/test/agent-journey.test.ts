@@ -175,6 +175,26 @@ describe("answers name what the next step needs", () => {
     expect(await update({ bsc: "w7" })).not.toContain("NOT CHOSEN");
   });
 
+  it("update_strategy names the wallet that took the place of the strategy's own", async () => {
+    const other = { ...walletFixture, id: "w2", label: "Second", address: "0x2222222222222222222222222222222222222222" };
+    const own = { chain: "ethereum" as const, walletId: "w1", address: walletFixture.address };
+    const update = async (changes: Record<string, unknown>, after: { lanes: (typeof own)[]; walletId?: string; name?: string }) => {
+      const { api } = fakeApi({
+        "GET /api/strategies/s1": { body: strategyFixture({ lanes: after.lanes.length ? [own] : [] }) },
+        "PUT /api/strategies/s1": { body: strategyFixture(after) },
+        "GET /api/baskets": { body: [basketFixture] },
+        "GET /api/wallets": { body: [walletFixture, other] },
+      });
+      return textOf(await tool("update_strategy").call({ strategyId: "s1", ...changes }, createToolContext(api)));
+    };
+    for (const lanes of [[], [{ ...own, walletId: "w2", address: other.address }]]) {
+      const text = await update({ walletId: "w2" }, { walletId: "w2", lanes });
+      expect(text).toContain(`Deposits go to ${other.address} on ethereum [wallet w2]`);
+      expect(text).not.toContain("NOT CHOSEN");
+      expect(await update({ name: "y" }, { name: "y", lanes: lanes.length ? [own] : [] })).not.toContain("Deposits go to");
+    }
+  });
+
   it("set_strategy_enabled says where deposits and purchases go before money moves", async () => {
     const forward = { mode: "forward" as const, address: "0x1111111111111111111111111111111111111111", delivery: "forward" as const };
     const enable = async (destination?: typeof forward) => {
