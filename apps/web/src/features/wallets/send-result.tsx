@@ -147,7 +147,8 @@ export function SendResult({
         )}
       </dl>
 
-      <ul className="flex flex-col divide-y border-t" aria-label={t("wallets.transfer.progress")}>
+      {/* What the keyboard reaches scrolls clear of the fixed strip below. */}
+      <ul className="flex flex-col divide-y border-t [&_:is(a,button,summary)]:scroll-mb-20" aria-label={t("wallets.transfer.progress")}>
         {sent.map((s, i) => {
           const ex = current[i] ?? s.queued;
           const phase = phases[i] ?? "queued";
