@@ -41,6 +41,14 @@
   Backpack from 1 to 74 of 78.
 - A miss is remembered for a day and the browser keeps a drawn icon for up to an hour, so after a deploy the icons fill in within about 25 hours.
 - Not merged: waits for the owner's word.
+## 2026-12-29 00:33, Claude: softer limits for small buys (feat/softer-buy-limits)
+
+- ADR 0034: `softLimitPct` (at most a cent and half of the limit over it) in placement and before an automatic buy; a share's price within 3% vouches for a thin
+  pool; "auto" counts a fee of a cent or less as worth paying from $0.10 a buy; `next-split` plans as the scheduler does (`splitAhead`). No strategy's settings change.
+- PR open, not merged: the merge restarts the server and locks the vault.
+- Known, not done (the owner's fee report of 2026-12-28, not checked here): a forward on BNB Smart Chain read a stale nonce from its RPC and was sent again 41 s later;
+  the rent of a recipient's account counts as a fee of three Solana forwards; buys are tried every 10 minutes while the wallet lacks SOL; 28 of 35 buys on BNB
+  Smart Chain needed a forward of their own. `next-split` still splits a basket on several chains by weight alone.
 
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 

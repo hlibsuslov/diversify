@@ -810,7 +810,7 @@ export const rebalanceOf = (catchUpBps: number): Rebalance => (catchUpBps > 0 ? 
 
 /**
  * Most tokens one batch buys: 1 to MAX_BASKET_ITEMS; "auto" for as many as are worth making: with the catch-up off, a buy whose network fee is at most a quarter
- * of the fee limit, and one token from a pot that pays for none of those (ADR 0024; the share of a token left out goes to the others, and it
+ * of the fee limit, or a cent at most, and one token from a pot that pays for none of those (ADR 0024, 0034; the share of a token left out goes to the others, and it
  * goes first next time); "all" for every token of the basket, each with its weight's
  * share of every batch: a leg below the smallest buy is not dropped, it is held, its money kept in the pot for that token until
  * what is kept for it is worth a buy.
@@ -1106,13 +1106,13 @@ export type SplitPreviewRequest = z.infer<typeof SplitPreviewRequest>;
 
 /**
  * What a strategy's next buys would be with what it holds now, worked out by the engine's own split at today's prices
- * without quotes or fees. The rows are the basket's tokens, then what is held outside it (single basket only).
+ * and network fee, without quotes. The rows are the basket's tokens, then what is held outside it (single basket only).
  */
 export const SplitPreview = z.object({
   basketId: Id,
   catchUpBps: CatchUpBps,
   /**
-   * The batch the split is worked out for, USD: the pot (at least the smallest batch the schedule spends), or with an
+   * The batch the split is worked out for, USD: the pot (at least the smallest batch the schedule and the fee limit let it spend), or with an
    * empty pot the average of the latest batches. Null when neither is known: the split then follows the weights.
    */
   batchUsd: z.number().nullable(),

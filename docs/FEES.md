@@ -138,12 +138,17 @@ its session ends. On the 14-day fixture a buy due every hour paid 0.52 of what b
   null), so a tiny buy can't take the batch's budget.
 - `hybrid`: `portfolio` with the per-buy cap the owner sets.
 
+An automatic buy may pass its limit, or its share of a shared budget, by small change: at most $0.01 and at most half of the limit
+(`softAllowanceUsd`, [ADR 0034](adr/0034-small-change-over-a-limit.md)). Only the check before the signature has it: plans keep the plain limit, and a buy that
+needs an approval of its own, a manual buy, a conversion and a gas refill are held to it as it is.
+
 Money kept for a token (held legs) pays for no other buy: counting it would let fees over time exceed the limit. So with **equal
 weights a shared budget buys nothing more** than `individual` (every buy costs the same share of itself); it helps baskets with
 small weights. The engine never raises a limit on its own: `executionMode` adaptive/economy wait and accumulate within it;
 with `maxAssetsPerBuy` "auto" the money buys fewer tokens at a time instead (ADR 0016), and with the catch-up off only buys worth making: a network fee
-of at most a quarter of the limit the mode plans with, or one token within the whole limit when the pot pays for none of those
-(ADR 0024; $10 a day into 55 tokens paid 1.26% of the deposits in costs before and 0.69% after, `test/scenarios/month.test.ts`).
+of at most a quarter of the limit the mode plans with, or of at most $0.01 for a buy of $0.10 or more within the limit (ADR 0034), or one
+token within the whole limit when the pot pays for none of those (ADR 0024; $10 a day into 55 tokens paid 1.26% of the deposits in costs before
+ADR 0024, 0.69% after it and 1.06% since ADR 0034, `test/scenarios/month.test.ts`).
 
 ## The minimum deposit
 

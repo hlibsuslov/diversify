@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { NATIVE, type Strategy, type Wallet } from "@diversify/shared";
+import { NATIVE, softAllowanceUsd, type Strategy, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS } from "../src/chains/mock/driver.ts";
@@ -247,11 +247,11 @@ describe("a fill its market maker pays for (SwapQuote.networkFee 0)", () => {
     vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.02));
     const done = await app.executor.drive(first!.id);
     expect(done.status, done.error ?? "").toBe("confirmed");
-    // At three times the send alone is over.
-    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.03));
+    // At four times the send alone is over, small change (half of the limit here, ADR 0034) counted.
+    vi.spyOn(app.chains.mock, "estimateSwapFee").mockResolvedValue(coin(0.04));
     const refused = await app.executor.drive(second!.id);
     expect(refused.status).toBe("skipped");
-    expect(refused.error).toMatch(/fee ~\$0\.030 is too high for a \$1\.10 buy/);
+    expect(refused.error).toMatch(/fee ~\$0\.040 is too high for a \$1\.10 buy/);
   });
 });
 
@@ -302,7 +302,7 @@ describe("a plan made of what swaps really paid", () => {
     expect((await app.executor.drive(enough!.id)).status).toBe("confirmed");
   });
 
-  it("no swap is signed whose fee, with what the buy paid before, is over the buy's limit (property)", async () => {
+  it("no swap is signed whose fee, with what the buy paid before, is over the buy's limit by more than small change (property)", async () => {
     let x = 11;
     const next = (n: number) => {
       x = (x * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -328,7 +328,7 @@ describe("a plan made of what swaps really paid", () => {
         if (done.status !== "confirmed") continue;
         confirmed++;
         expect(seen.builds.length).toBeGreaterThan(before);
-        expect(prices.valueUsd(last!.fee)).toBeLessThanOrEqual(0.01 * done.usdValue! + 1e-9);
+        expect(prices.valueUsd(last!.fee)).toBeLessThanOrEqual(softAllowanceUsd(0.01 * done.usdValue!) + 1e-9);
       }
     }
     expect(confirmed).toBeGreaterThan(5);

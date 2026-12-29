@@ -100,6 +100,10 @@ describe("next buy shape", () => {
     expect(nextBuyShape([row("A", 3333), row("B", 3333), row("C", 3334)]).equalBps).toBe(3333);
   });
 
+  it("equal shares of a batch that keeps a part for later are said as they are, not as if they were all of it", () => {
+    expect(nextBuyShape([row("A", 2000), row("B", 2000), row("C", 0)]).equalBps).toBe(2000);
+  });
+
   it("lists the tokens bought, largest share first, and leaves out those not bought", () => {
     const shape = nextBuyShape([row("A", 2000), row("B", 0), row("C", 8000)]);
     expect(shape.bought.map((r) => r.token)).toEqual(["C", "A"]);

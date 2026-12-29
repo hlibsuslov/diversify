@@ -29,6 +29,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **Softer limits for small buys** ([ADR 0034](docs/adr/0034-small-change-over-a-limit.md)): an automatic buy is no longer refused for being over a percent limit by a
+  cent or less (and at most half of the limit): price impact, our own price, the network fee. A stock with small pools may be recommended when its quote is within
+  3% of the share's price. "Most tokens per batch" left blank buys more tokens where a buy's network fee is a cent or less: 8 of 15 with $5 on BNB Smart Chain, where
+  it was 3. The stock premium, slippage, halts and price checks are as strict as before, and no strategy's settings change.
 - **The bot's portfolio picture** matches the panel's black theme: two cards, cobalt bars, the same accent colors for the assets.
 - **Settings › Terminal** is one compact block: where the terminal is and how it connects in one row, the commands together, the code with Paste beside it.
 - **Color palettes**: four for light and four for dark, chosen separately in Settings › Account. The dark theme is black now.
@@ -57,6 +61,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- The next buy's split in a strategy shows the tokens the next batch really buys: network fees, what each token is owed and a shared fee budget count now.
 - A window opened from a menu lost the first letters you typed when the menu was slow to go.
 - Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
 - A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the

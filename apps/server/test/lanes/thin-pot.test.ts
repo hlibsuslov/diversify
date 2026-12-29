@@ -111,20 +111,39 @@ afterEach(async () => {
 });
 
 describe("a pot too thin for every token's share", () => {
-  it("buys one token with $2.48 where it bought four, and the next one with the next money (ADR 0024)", async () => {
-    // The smallest buy is $0.61; one worth making, at a quarter of the fee limit, $2.43: the pot makes one.
+  it("buys four with $2.48 while a buy's fee is under a cent, and the one left out first with the next money (ADR 0034)", async () => {
+    // The smallest buy is $0.61, and at a fee of $0.0061 every one of them is worth making.
     arrived(2.475531);
     await rig.app.scheduler.tick();
     const first = buys("bsc");
-    expect(first.map((e) => e.assetOut)).toEqual([AWAY[0]]);
-    expect(usdOf(first[0]!.amountIn)).toBeCloseTo(2.4755, 3);
+    expect(new Set(first.map((e) => e.assetOut))).toEqual(new Set(AWAY.slice(0, 4)));
     expect(first.reduce((n, e) => n + BigInt(e.amountIn), 0n)).toBe(units("bsc", 2.475531));
+    expect(readOwed(store(), `${s.id}:bsc`).get(AWAY[4]!)).toBeCloseTo(0.4951, 3);
+
+    arrived(0.7);
+    await rig.app.scheduler.tick();
+    expect(
+      buys("bsc")
+        .filter((e) => !first.some((f) => f.id === e.id))
+        .map((e) => e.assetOut),
+    ).toEqual([AWAY[4]]);
+  });
+
+  it("buys one token with $4.95 where the limit allows four, once the fee is over a cent, and the next one with the next money (ADR 0024)", async () => {
+    // The smallest buy is $1.22; one worth making, at a quarter of the fee limit, $4.88: the pot makes one.
+    feeUsd = 0.0122;
+    arrived(4.951062);
+    await rig.app.scheduler.tick();
+    const first = buys("bsc");
+    expect(first.map((e) => e.assetOut)).toEqual([AWAY[0]]);
+    expect(usdOf(first[0]!.amountIn)).toBeCloseTo(4.9511, 3);
+    expect(first.reduce((n, e) => n + BigInt(e.amountIn), 0n)).toBe(units("bsc", 4.951062));
     const owed = readOwed(store(), `${s.id}:bsc`);
-    for (const token of AWAY.slice(1)) expect(owed.get(token)).toBeCloseTo(0.4951, 3);
+    for (const token of AWAY.slice(1)) expect(owed.get(token)).toBeCloseTo(0.9902, 3);
     expect([...owed.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(0, 3);
 
-    // $0.70 pays for one smallest buy and none worth making: one token, the first of those behind.
-    arrived(0.7);
+    // $1.40 pays for one smallest buy and none worth making: one token, the first of those behind.
+    arrived(1.4);
     await rig.app.scheduler.tick();
     expect(
       buys("bsc")
@@ -142,10 +161,11 @@ describe("a pot too thin for every token's share", () => {
   });
 
   it("buys four of five once four are worth making", async () => {
-    arrived(4 * 2.44);
+    feeUsd = 0.0122;
+    arrived(4 * 4.89);
     await rig.app.scheduler.tick();
     expect(new Set(buys("bsc").map((e) => e.assetOut))).toEqual(new Set(AWAY.slice(0, 4)));
-    expect(readOwed(store(), `${s.id}:bsc`).get(AWAY[4]!)).toBeCloseTo(1.952, 3);
+    expect(readOwed(store(), `${s.id}:bsc`).get(AWAY[4]!)).toBeCloseTo(3.912, 3);
   });
 
   it('keeps every share with "all", as before', async () => {

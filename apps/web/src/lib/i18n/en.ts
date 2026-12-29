@@ -1783,7 +1783,7 @@ export const en = {
       catchUp: "Catch-up: {speed}",
       summary: "Summary",
       estimate: "Estimated split",
-      estimateNote: "Before fees and price checks. Assets may be deferred.",
+      estimateNote: "Before price checks. Assets may be deferred.",
       collapse: "Show less",
       readyToBuy: "Ready to buy",
       readyCount: "{ready} of {total}",
@@ -1808,7 +1808,7 @@ export const en = {
     },
     help: {
       mostTokens:
-        'The most tokens one batch may buy, from 1 to {max}. Blank: as many as are worth their fee (a quarter of the fee limit a buy, or one token). "all": every token of the basket gets its share of every batch.',
+        'The most tokens one batch may buy, from 1 to {max}. Blank: as many as are worth their fee (at most a quarter of the fee limit, or a cent; else one token). "all": every token of the basket gets its share of every batch.',
       executionMode:
         'With a set number of tokens, or "all", Adaptive keeps the money of shares not yet worth their network fee for their tokens. Instant drops them. With Auto, both buy as many tokens as the money is worth, and the rest go first next time. Economy waits until the fee is within half of your limit.',
       maxFee: "A smaller buy waits in the pot until its fee fits.",

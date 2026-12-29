@@ -17,6 +17,8 @@ import {
   StrategyCloseResult,
   Strategy,
   Tradability,
+  REFERENCE_BAND_PCT,
+  softLimitPct,
   WithdrawalGroup,
   TransferRequest,
   PrimaryWallets,
@@ -57,7 +59,7 @@ function comparisonText(o: PlacementT["options"][number]): string[] {
 export function placementText(p: PlacementT): string {
   return [
     `${p.kind.toUpperCase()} ${p.underlying ? untrusted(p.underlying, 16) : ""}${p.name ? ` (${untrusted(p.name, 40)})` : ""}, one buy ${usd(p.buyUsd)}. Read-only.`,
-    `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; liquidity proven by an executable quote at the buy size, with pools against stablecoins and majors of at least ${usd(p.rules.minLiquidityUsd)} or a market maker quoting it; impact and venue fees at most ${p.rules.maxOneWayCostPct}%; network fee within the strategy's limit; money can reach the chain.`,
+    `Rules: verified issuer address; not halted; issued on its chain${p.rules.allowBridged ? " (bridged copies allowed)" : ""}; liquidity proven by an executable quote at the buy size, with pools against stablecoins and majors of at least ${usd(p.rules.minLiquidityUsd)} a market maker quoting it, or a quote within ${REFERENCE_BAND_PCT}% of the current share price; impact and venue fees at most ${p.rules.maxOneWayCostPct}% (${Math.round(softLimitPct(p.rules.maxOneWayCostPct, p.buyUsd) * 100) / 100}% at this buy's size); network fee within the strategy's limit; money can reach the chain.`,
     `Recommendation: ${untrusted(p.reason, 300)}`,
     ...(p.session ? [`US stock market now: ${p.session}.`] : []),
     ...p.options.map((o) => {

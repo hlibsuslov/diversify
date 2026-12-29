@@ -22,7 +22,7 @@ import type { TokenCatalog } from "../tokens/catalog.ts";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { type AssetHealth, RETRY_BY_HAND } from "./asset-health.ts";
 import { strategyTokens } from "./strategy-tokens.ts";
-import { activeBasket, foldAlternatives, holdingsInScope, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
+import { activeBasket, foldAlternatives, holdingsInScope, keepToBudget, owedAfter, splitAmount, splitBatch, type Leg, type SplitInput } from "./allocator.ts";
 import { setAsideDust } from "./dust.ts";
 import { gathers, holdsSmallLegs, legFeePct, planFeePct, pooledFees, worthFeePct } from "./execution-mode.ts";
 import type { EventBus } from "../db/events.ts";
@@ -43,6 +43,7 @@ import {
   plannedFeeRatio,
   usdText,
   type AssetFee,
+  type FeeLimit,
   type PlannedRoute,
 } from "./fees.ts";
 import { sliceWaiting } from "./liquidity-pace.ts";
@@ -1201,12 +1202,12 @@ export class BatchScheduler {
 
   /**
    * The smallest legs of a batch for what it spends: each token's own where buys share approvals (sharedApprovals) and, with `worth`, the
-   * larger ones of a buy worth making, whose network fee is a quarter of the limit the mode plans with.
+   * larger ones of a buy worth making (worthFeePct).
    */
-  private legMinimums(s: StrategyRow, routes: (fees: AssetFee[] | null, feePct?: number) => Pick<SplitInput, "needs">, worth: boolean) {
+  private legMinimums(s: StrategyRow, routes: (fees: AssetFee[] | null, feePct?: FeeLimit) => Pick<SplitInput, "needs">, worth: boolean) {
     return (fees: AssetFee[] | null): Pick<SplitInput, "needs" | "worth"> => {
       if (!worth || !fees) return routes(fees);
-      const feePct = worthFeePct(s);
+      const feePct = (feeUsd: number) => worthFeePct(s, feeUsd);
       return { ...routes(fees), worth: { minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(fees, feePct)), ...routes(fees, feePct) } };
     };
   }
@@ -1349,24 +1350,7 @@ export class BatchScheduler {
       input = this.withoutLater(input, cantBuy);
     }
     let legs = this.split(s, input);
-    // Holding, the legs left out keep their money, which pays for nothing now: the largest legs whose fees together stay within feePct
-    // of what they spend are bought (larger legs have more room, so it is the longest such run from the largest), the rest kept.
-    if (sharing && hold) {
-      const buyable = legs.filter((l) => !l.small).sort((a, b) => b.shareBps - a.shareBps);
-      let n = 0;
-      let spent = 0;
-      for (const l of buyable) {
-        const legUsd = (l.shareBps / 10_000) * batchUsd!;
-        if ((n + 1) * pooledLegFeeUsd > (feePct / 100) * (spent + legUsd) + 1e-12) break;
-        n++;
-        spent += legUsd;
-      }
-      if (n === 0) legs = legs.map((l) => ({ ...l, small: true as const }));
-      else if (n < buyable.length) {
-        input = { ...input, maxLegs: n };
-        legs = splitBatch(input);
-      }
-    }
+    if (sharing && hold) ({ input, legs } = keepToBudget(input, legs, pooledLegFeeUsd, feePct));
     // In every mode: a leg only one venue fills, below that venue's smallest order, keeps its share in the pot until it reaches it.
     // Each asset the batch spends is a swap of its own, so only the part of a leg that is too small is kept. What is kept for the token
     // already counts when it can go along (reservedReady). Marked again whenever the batch is split again.
@@ -1542,7 +1526,7 @@ export class BatchScheduler {
     substitutes: ReadonlyMap<string, string>,
     exclude: ReadonlySet<string>,
     ownerForced: boolean,
-  ): (fees: AssetFee[] | null, feePct?: number) => Pick<SplitInput, "needs"> {
+  ): (fees: AssetFee[] | null, feePct?: FeeLimit) => Pick<SplitInput, "needs"> {
     if (!this.sharesApprovals(s)) return () => ({});
     const last = this.store.lastSwapRoutes(s.id, s.walletId);
     const feeRatios = this.feeRatios(s);
@@ -1740,6 +1724,52 @@ export class BatchScheduler {
       return `Waiting for a network fee estimate to check the fee limit: ${errorMessage(err)}`;
     }
     return out;
+  }
+
+  /**
+   * The next batch as planFree splits it, for a preview: the fee minimum, the buys worth making, the shared budget and what each token is
+   * owed. `pot`: what it spends per asset, USD; one too small for a single buy is counted at the size it waits for. Tokens that can't be
+   * bought now are not looked at. A fee that can't be read leaves the owner's own minimum.
+   */
+  async splitAhead(s: StrategyRow, items: BasketItem[], holdingsUsd: Map<string, number> | null, pot: Map<string, number> | null, readFees: boolean) {
+    const hold = holdsSmallLegs(s);
+    const base: SplitInput = {
+      items,
+      catchUpBps: s.catchUpBps,
+      holdingsUsd,
+      batchUsd: pot ? [...pot.values()].reduce((a, b) => a + b, 0) : null,
+      maxAssets: s.maxAssetsPerBuy,
+      minLegUsd: s.minTradeUsd,
+      ...(hold ? { hold: true } : {}),
+    };
+    const fees = pot && readFees ? await this.assetFees(s, pot) : null;
+    if (!Array.isArray(fees) || !base.batchUsd) return { input: base, legs: splitBatch(base) };
+    const ledger = s.catchUpBps === 0;
+    const owedUsd = ledger ? readOwed(this.store, laneKey(s)) : null;
+    const needsOf = this.legMinimums(s, this.sharedApprovals(s, items, new Map(), new Set(), false), ledger && s.maxAssetsPerBuy === "auto");
+    const plan = (all: AssetFee[]) => {
+      const legsWanted = Math.max(1, typeof s.maxAssetsPerBuy === "number" ? Math.min(items.length, s.maxAssetsPerBuy) : items.length);
+      const floor = feeFloor(all, legFeePct(s), legsWanted);
+      const spent = floor ? all.filter((f) => floor.spend.includes(f.asset)) : all;
+      const batchUsd = spent.reduce((sum, f) => sum + f.usd, 0);
+      const legFeeUsd = spent.reduce((sum, f) => sum + f.feeUsd, 0);
+      const sharing = pooledFees(s) && legFeeUsd > 0;
+      const input: SplitInput = {
+        ...base,
+        batchUsd,
+        minLegUsd: Math.max(s.minTradeUsd ?? 0, legFloor(spent, legFeePct(s))) || null,
+        ...needsOf(spent),
+        owedUsd,
+        ...(sharing && !hold ? { maxLegs: Math.max(1, Math.floor(((planFeePct(s) / 100) * batchUsd) / legFeeUsd + 1e-9)) } : {}),
+      };
+      const legs = splitBatch(input);
+      return sharing && hold ? keepToBudget(input, legs, legFeeUsd, planFeePct(s)) : { input, legs };
+    };
+    const now = plan(fees);
+    if (now.legs.some((l) => !l.small) || now.input.minLegUsd === null) return now;
+    const shares = hold ? splitBatch({ ...base, owedUsd, minLegUsd: null }).map((l) => l.shareBps) : [10_000];
+    const grow = ((now.input.minLegUsd * 10_000) / Math.max(1, ...shares) / base.batchUsd) * (1 + 1e-9);
+    return grow > 1 ? plan(fees.map((f) => ({ ...f, usd: f.usd * grow }))) : now;
   }
 
   /** Why a pot no buy can be made of within the fee limit waits, with the numbers to act on. */

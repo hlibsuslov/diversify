@@ -12,6 +12,7 @@ import {
   quotesBuy,
   type RankedPlacement,
 } from "./placement.ts";
+import { softLimitPct } from "./soft-limit.ts";
 import { NO_FILL_STATUSES, type Tradability } from "./tradability.ts";
 
 /**
@@ -147,7 +148,8 @@ export function comparePlacements(
       maxAgeHours: ctx.rules.maxQuoteAgeHours,
     });
     // The largest size that fits, below this buy too: "fills up to $100" is what the owner can act on.
-    const fits = profile.steps.filter((s) => s.costPct !== null && s.costPct <= ctx.rules.maxOneWayCostPct && s.usd < ctx.buyUsd).at(-1)?.usd ?? null;
+    const fits =
+      profile.steps.filter((s) => s.costPct !== null && s.costPct <= softLimitPct(ctx.rules.maxOneWayCostPct, s.usd) && s.usd < ctx.buyUsd).at(-1)?.usd ?? null;
     // What is read off the covering quote says something about this buy only when that quote does.
     const told = !profile.stale && quotesBuy(quote, ctx.buyUsd, ctx.rules.maxOneWayCostPct);
     const byPool = quote !== null && quote.oneWayCostPct !== null && !NO_FILL_STATUSES.has(quote.status) && quote.venue !== f.minBuy?.venue;
