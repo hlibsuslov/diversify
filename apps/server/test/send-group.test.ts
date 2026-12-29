@@ -12,18 +12,22 @@ afterEach(async () => {
   await w.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  expect(w.node.unpaid, "transactions a node was given that the wallet can't pay for").toBe(0);
 });
 
 const row = (g: SendGroup, i: number) => g.items.find((x) => x.asset === w.node.tokens[i])!;
 const coin = (g: SendGroup) => g.items.find((x) => x.asset === NATIVE)!;
 /** Transactions that ever moved this asset, whatever became of them. */
 const moved = (asset: string) => w.node.sent.filter((t) => t.moves.some((m) => m.asset === asset));
-const estimate = async (items = [...w.node.tokens, NATIVE].map((asset) => ({ asset, amount: "max" }))) => {
-  let out: SendGroupEstimate | null = null;
-  void w.inject<SendGroupEstimate>("POST", "/api/withdraw/group/estimate", { walletId: w.wallet.id, to: w.node.recipient, items }).then((r) => (out = r.body));
-  await w.runUntil(() => out !== null);
-  return out!;
+/** Asks the API while the clock runs. */
+const ask = async <T>(method: "GET" | "POST", url: string, body?: object) => {
+  let over = false;
+  const asked = w.inject<T>(method, url, body).finally(() => (over = true));
+  await w.runUntil(() => over);
+  return asked;
 };
+const estimate = async (items = [...w.node.tokens, NATIVE].map((asset) => ({ asset, amount: "max" }))) =>
+  (await ask<SendGroupEstimate>("POST", "/api/withdraw/group/estimate", { walletId: w.wallet.id, to: w.node.recipient, items })).body;
 /** Everything that could go arrived, each asset in one transaction, nowhere but at the recipient. */
 const allArrived = (g: SendGroup) => {
   expect(g.items.map((i) => i.error).filter(Boolean)).toEqual([]);
@@ -36,7 +40,12 @@ const allArrived = (g: SendGroup) => {
   expect(new Set(w.node.sent.flatMap((t) => t.moves.map((m) => m.to)))).toEqual(new Set([w.node.recipient]));
 };
 
-describe("on an EVM chain", () => {
+describe.each([
+  ["as much as it did", 1n],
+  ["three times as much once the send is queued", 3n],
+] as const)("on an EVM chain, gas costs %s", (_gas, gasRises) => {
+  const world = async (o: WorldOptions) => (w = await sendWorld({ ...o, gasRises }));
+
   it("consecutive nonces, the coin on the last one, and its max is what the fees of all of them leave", async () => {
     await world({ chain: "bsc", tokens: 5 });
     const before = await estimate();
@@ -45,7 +54,9 @@ describe("on an EVM chain", () => {
     allArrived(g);
     expect(w.node.sent.map((t) => t.nonce)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(w.node.sent.at(-1)!.moves[0]!.asset).toBe(NATIVE);
-    expect(coin(g).amount).toBe(before.items.at(-1)!.amount);
+    const shown = BigInt(before.items.at(-1)!.amount);
+    if (gasRises === 1n) expect(BigInt(coin(g).amount)).toBe(shown);
+    else expect(BigInt(coin(g).amount)).toBeLessThan(shown);
     expect(w.node.held.get(NATIVE)! >= 0n).toBe(true);
     expect(g.feePaid).toBe((10n ** 18n - BigInt(coin(g).amount) - w.node.held.get(NATIVE)!).toString());
   });
@@ -82,7 +93,9 @@ describe("on an EVM chain", () => {
     const alone = (asset: string) =>
       queueWithdrawal(w.app.store, w.app.bus, w.app.store.getWallet(w.wallet.id)!, { asset, amount: HELD.toString(), to: w.node.recipient, mode: "live" });
     alone(first!);
-    await w.send({ items: [...group, NATIVE].map((asset) => ({ asset, amount: "max" })) });
+    // A withdrawal by itself is signed whether or not the coin pays for its gas: at three times the price it needs some left.
+    const coinAmount = gasRises === 1n ? "max" : (10n ** 18n / 2n).toString();
+    await w.send({ items: [...group.map((asset) => ({ asset, amount: "max" })), { asset: NATIVE, amount: coinAmount }] });
     alone(last!);
     const rows = () => w.app.store.listExecutions({ limit: 100, offset: 0 }).items;
     await w.runUntil(() => rows().every((e) => ["confirmed", "failed"].includes(e.status)));
@@ -134,6 +147,83 @@ describe("on an EVM chain", () => {
     expect(signed).toBe(2);
     expect(w.node.sent).toHaveLength(1);
     expect(g).toMatchObject({ state: "partial", counts: { confirmed: 1, failed: 4 } });
+  });
+});
+
+describe("on an EVM chain, gas costs three times as much by the time the vault is unlocked", () => {
+  const PASSWORD = { password: "correct horse battery staple" };
+  /** The send is accepted while nothing can sign it; `ask` queues it. */
+  const lockedSend = async (queue: () => Promise<unknown>) => {
+    await ask("POST", "/api/vault/lock");
+    await queue();
+    await w.runUntil(() => false, 5_000);
+    expect(w.node.sent).toEqual([]);
+    w.node.gasTimes = 3n;
+    await ask("POST", "/api/vault/unlock", PASSWORD);
+    return w.finish();
+  };
+  const allSettled = () => {
+    expect(w.app.store.executionsByStatus(["signed", "submitted"])).toEqual([]);
+    expect(w.node.held.get(NATIVE)! >= 0n).toBe(true);
+  };
+
+  it.each(["bsc", "ethereum"] as const)("all of the coin with the tokens: it waits for their fees and all of it goes, %s", async (chain) => {
+    await world({ chain, tokens: 5 });
+    const asked = (await estimate()).items.at(-1)!.amount;
+    const g = await lockedSend(() => w.send());
+    allArrived(g);
+    allSettled();
+    expect(BigInt(coin(g).amount)).toBeLessThan(BigInt(asked));
+    expect(w.node.received.get(NATIVE)).toBe(BigInt(coin(g).amount));
+  });
+
+  it("the same coin asked for as a number, and by a single withdrawal of the group", async () => {
+    await world({ chain: "bsc", tokens: 5 });
+    const asked = (await estimate()).items.at(-1)!.amount;
+    const items = [...w.node.tokens.map((asset) => ({ asset, amount: HELD.toString() })), { asset: NATIVE, amount: asked }];
+    const g = await lockedSend(async () => {
+      for (const i of items) {
+        const { status } = await ask("POST", "/api/withdraw", { walletId: w.wallet.id, to: w.node.recipient, ...i, confirm: true, groupId: GROUP });
+        expect(status).toBe(200);
+      }
+    });
+    allArrived(g);
+    allSettled();
+    expect(BigInt(coin(g).amount)).toBeLessThan(BigInt(asked));
+  });
+
+  it("strategies' coin on the wallet pays none of it", async () => {
+    await world({ chain: "bsc", tokens: 5 });
+    const kept = 10n ** 18n / 2n;
+    const [token] = w.node.tokens;
+    const { body: basket } = await ask<{ id: string }>("POST", "/api/baskets", { name: "B", chain: "bsc", items: [{ token, weightBps: 10_000 }] });
+    const { body: strategy } = await ask<{ id: string }>("POST", "/api/strategies", {
+      name: "S",
+      enabled: false,
+      walletId: w.wallet.id,
+      percentBps: 10_000,
+      triggerAssets: [NATIVE],
+      allocation: { mode: "basket", basketId: basket.id },
+    });
+    w.app.store.addCredit({ strategyId: strategy.id, walletId: w.wallet.id, depositId: null, asset: NATIVE, amount: kept.toString() });
+    const g = await lockedSend(() => w.send());
+    allArrived(g);
+    allSettled();
+    expect(w.node.held.get(NATIVE)! >= kept).toBe(true);
+  });
+
+  it("the coin no longer reaches for every token: those it reaches for go, the others fail by name and can be retried", async () => {
+    await world({ chain: "bsc", tokens: 5 });
+    // What five transfers were asked to keep: 46,000 gas and a fifth, at 0.05 gwei, and 30% more.
+    w.node.held.set(NATIVE, 5n * 3_588_000_000_000n);
+    const items = w.node.tokens.map((asset) => ({ asset, amount: "max" }));
+    const g = await lockedSend(() => w.send({ items }));
+    allSettled();
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 2, failed: 3 } });
+    for (const i of g.items.filter((x) => x.state === "failed")) {
+      expect(i).toMatchObject({ hash: null, canRetry: true, error: expect.stringContaining("not enough for this transfer's network fee") });
+      expect(moved(i.asset)).toEqual([]);
+    }
   });
 });
 

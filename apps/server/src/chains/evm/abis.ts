@@ -11,6 +11,9 @@ export const erc20Abi = parseAbi([
   "function owner() view returns (address)",
 ]);
 
+/** What Multicall3 tells of the block it runs in, so that both are of one state. */
+export const blockStateAbi = parseAbi(["function getBlockNumber() view returns (uint256)", "function getEthBalance(address account) view returns (uint256)"]);
+
 /** Pre-standard tokens (MKR, SAI, ...) return bytes32 from symbol() and name(). */
 export const erc20Bytes32Abi = parseAbi(["function symbol() view returns (bytes32)", "function name() view returns (bytes32)"]);
 

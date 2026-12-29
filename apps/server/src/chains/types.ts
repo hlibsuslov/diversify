@@ -117,6 +117,8 @@ export interface ChainDriver {
    * without nonces, where `sweepMax` puts several into one transaction.
    */
   readonly queuedTransfers?: number;
+  /** With `queuedTransfers`: the most of its sender's coin a signed transaction may take, its value included. */
+  maxCost?(signed: SignedTx): bigint;
   /** The part of a transaction's fee that does not depend on what it does (Solana, per signature): transfers that share one pay it once. */
   readonly baseFee?: bigint;
   /**
@@ -352,6 +354,12 @@ export interface SignOptions extends FeeOptions, ReadOptions {
    * again to sign, so it may have moved since the cost was checked: over this nothing is signed.
    */
   maxFee?: bigint;
+  /**
+   * EVM only: refuse (CoinShort) unless the sender's coin covers this transaction at its ceiling price beside `cost`, the most its transactions
+   * that still wait may take (maxCost). A node refuses one it isn't covered for, however often it is sent, and its nonce is taken by then.
+   * `atHeight`: never judged by a node behind it, which would count coin that is spent.
+   */
+  waiting?: { cost: bigint; atHeight?: bigint };
   /** Called once everything is read, right before the key signs; throws to refuse. For a switch turned off while the chain answered. */
   beforeSign?: () => void;
 }
@@ -600,6 +608,17 @@ export interface ProgramInstruction {
 
 /** sign() refused: the fee market is too close to SignOptions.maxFee. Nothing was signed; it can be tried again. */
 export class FeeOverCeiling extends Error {}
+
+/** sign() refused: the sender's coin doesn't cover SignOptions.waiting and this transaction, whose network fee may be `fee`. Nothing was signed. */
+export class CoinShort extends Error {
+  readonly held: bigint;
+  readonly fee: bigint;
+  constructor(held: bigint, fee: bigint) {
+    super("The wallet's coin does not cover this transaction and the ones before it");
+    this.held = held;
+    this.fee = fee;
+  }
+}
 
 export interface PreparedTx {
   /** What the tx does, for logs and UI ("approve", "swap", "transfer"). */

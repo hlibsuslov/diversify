@@ -1,6 +1,7 @@
 import { CHAINS, NATIVE } from "@diversify/shared";
 import type { ChainKey, ChainKind, ChainMeta, DexId } from "@diversify/shared";
 import {
+  ContractFunctionExecutionError,
   TransactionReceiptNotFoundError,
   bytesToHex,
   hexToBytes,
@@ -13,7 +14,7 @@ import {
 } from "viem";
 import type { Address, Hex, TransactionReceipt, TransactionSerialized } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { DirectUnsupportedError } from "../types.ts";
+import { CoinShort, DirectUnsupportedError } from "../types.ts";
 import type {
   CctpEvmReader,
   ChainDriver,
@@ -37,9 +38,9 @@ import type {
   TxStatus,
   VaultSupport,
 } from "../types.ts";
-import { erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
+import { blockStateAbi, erc20Abi, erc20Bytes32Abi, permit2Abi, transferEvent, withdrawalEvent } from "./abis.ts";
 import { analyzeEvmToken, transferRuleRisk } from "./analyze.ts";
-import { createEvmClient } from "./client.ts";
+import { MULTICALL3, createEvmClient } from "./client.ts";
 import { TransferLogs } from "./logs.ts";
 import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
@@ -116,6 +117,10 @@ const ALREADY_KNOWN = /already known|known transaction|already imported|already 
 const TRANSFER_TOPIC = toEventSelector(transferEvent);
 const WITHDRAWAL_TOPIC = toEventSelector(withdrawalEvent);
 const NONCE_TOO_LOW = /nonce too low|nonce is too low|nonce has already been used/;
+
+const BEHIND = "The node has not seen this wallet's last transaction yet";
+/** A node behind a load balancer is a block or two late: it is asked this often, `pollMs` apart, while others of the send wait their turn. */
+const BEHIND_TRIES = 4;
 
 /** Permit2's allowance for the router is good for half an hour, and is set again when less than ten minutes of it is left. */
 const PERMIT2_VALID_SEC = 30 * 60;
@@ -770,9 +775,10 @@ export class EvmDriver implements ChainDriver {
       this.feeSnapshot(0),
       opts.atHeight === undefined ? null : this.client.getBlockNumber({ cacheTime: 0 }),
     ]);
-    if (head !== null && head < opts.atHeight!) throw new Error("The node has not seen this wallet's last transaction yet"); // head is read only with atHeight
-    // multicall reports a node that doesn't answer as a failure of every call: nothing was read then.
-    if (read.length > 0 && read.every((r) => r.status === "failure")) throw read[0]?.error ?? new Error("No token balance could be read");
+    if (head !== null && head < opts.atHeight!) throw new Error(BEHIND); // head is read only with atHeight
+    // multicall splits long lists and reports a request the node didn't answer as a failure of each call in it: nothing was read of those.
+    const unanswered = read.find((r) => r.error instanceof ContractFunctionExecutionError && r.error.functionName === "aggregate3");
+    if (unanswered) throw unanswered.error;
     const fees = feesFor(snapshot, level);
     const ceiling = fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice;
     const held = new Map(tokens.map((a, i) => [a, read[i]!])); // one answer per call
@@ -813,6 +819,28 @@ export class EvmDriver implements ChainDriver {
     }
   }
 
+  maxCost({ raw }: SignedTx): bigint {
+    const { value = 0n, gas = 0n, maxFeePerGas, gasPrice = 0n } = parseTransaction(raw as TransactionSerialized);
+    return value + gas * (maxFeePerGas ?? gasPrice);
+  }
+
+  /** The coin of `owner` in one answer with the block it is of: behind a load balancer two requests may ask two nodes. */
+  private async coinSince(owner: Address, atHeight = 0n): Promise<bigint> {
+    const state = { address: MULTICALL3, abi: blockStateAbi } as const;
+    for (let asked = 0; asked < BEHIND_TRIES; asked++) {
+      if (asked > 0) await new Promise((resolve) => setTimeout(resolve, this.pollMs));
+      const [height, coin] = await this.client.multicall({
+        allowFailure: false,
+        contracts: [
+          { ...state, functionName: "getBlockNumber" },
+          { ...state, functionName: "getEthBalance", args: [owner] },
+        ],
+      });
+      if (height >= atHeight) return coin;
+    }
+    throw new Error(BEHIND);
+  }
+
   /** `opts.feeLevel` picks the bid for inclusion (default "standard"); see fees.ts for what each level pays. */
   async sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx> {
     const account = accountFromSecret(key);
@@ -837,9 +865,17 @@ export class EvmDriver implements ChainDriver {
       const pending = await this.client.getTransactionCount({ address: account.address, blockTag: "pending" });
       return opts?.minNonce !== undefined && opts.minNonce > pending ? opts.minNonce : pending;
     };
-    const [nonce, gas, snapshot] = await Promise.all([nextNonce(), estimateGas(), this.feeSnapshot(0)]);
+    const waiting = opts?.waiting;
+    const [nonce, gas, snapshot, coin] = await Promise.all([
+      nextNonce(),
+      estimateGas(),
+      this.feeSnapshot(0),
+      waiting ? this.coinSince(account.address, waiting.atHeight) : 0n,
+    ]);
     const fees = feesFor(snapshot, opts?.feeLevel ?? DEFAULT_FEE_LEVEL);
     if (opts?.maxFee !== undefined) assertUnderCeiling(fees, opts.maxFee / gas);
+    const most = gas * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice);
+    if (waiting && coin < waiting.cost + value + most) throw new CoinShort(coin, most);
     opts?.beforeSign?.();
 
     const base = { chainId: this.cfg.evmChainId, nonce, gas, to, data, value };

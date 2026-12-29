@@ -8,6 +8,7 @@ import { normalizeError } from "../lib/errors.ts";
 import type { Config } from "../config.ts";
 import { errorMessage, type ChainRegistry } from "../chains/registry.ts";
 import {
+  CoinShort,
   DirectUnsupportedError,
   type ChainDriver,
   type DeliveryMode,
@@ -200,8 +201,9 @@ export const DEFAULT_FEE_LEVEL: FeeLevel = "standard";
  */
 export async function nativeFeeReserve(driver: ChainDriver, wallet: string, to: string, level: FeeLevel): Promise<{ fee: bigint; reserve: bigint }> {
   const { fee, maxFee } = await driver.estimateTransferFee(wallet, NATIVE, to, level);
-  return { fee, reserve: driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee };
+  return { fee, reserve: keptFor(driver, maxFee) };
 }
+const keptFor = (driver: ChainDriver, maxFee: bigint): bigint => (driver.kind === "evm" ? (maxFee * 13n) / 10n : maxFee);
 
 const coinAmount = (chain: ChainKey, amount: bigint): string => `${formatUnits(amount, CHAINS[chain].nativeDecimals)} ${CHAINS[chain].nativeSymbol}`;
 
@@ -1851,28 +1853,35 @@ export class Executor {
     const paysOwnFee = e.kind === "withdraw" && e.assetIn === NATIVE && !vault;
     // On paper too when the coin is real, so the record says what live would send.
     if (e.mode === "live" || e.chain === "mock" || (paysOwnFee && !this.simulatedFunds(e))) {
-      amount = await this.maxOfCoin(e, wallet, driver, amount);
+      if (paysOwnFee && isOwnersSend(e) && !committedOf(e)) return this.transferOf(e, wallet, driver, await this.coinOfSend(e, wallet, driver));
       const balance = await driver.getBalance(wallet.address, e.assetIn, this.readAt(wallet.id, driver));
       if (balance < amount && !(e.kind === "forward" && e.assetIn === NATIVE && !vault))
         throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
       // A transfer of bought coin never pays out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
       if (e.kind === "forward" && e.assetIn === NATIVE && !vault) amount = await this.roomForCoin(e, wallet, driver, balance);
-      // Asked for (nearly) all of it, such a withdrawal sends the balance minus the fee instead of a transfer that can't pay for itself.
-      if (paysOwnFee) {
-        const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress, this.feeLevel(e));
-        if (balance <= reserve) throw underFee(e.chain, balance, reserve);
-        if (amount > balance - reserve) {
-          // Money taken from strategies' credits is all of it or none: sending less would leave the rest out of every pot.
-          if (committedOf(e)) throw new PermanentError("The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent");
-          amount = balance - reserve;
-          this.setParams(e, { note: "Sent balance minus the network fee" });
-        }
-      }
+      if (paysOwnFee) amount = await this.besideItsFee(e, wallet, driver, balance, amount);
     }
+    return this.transferOf(e, wallet, driver, amount);
+  }
+
+  /** Asked for (nearly) all of the coin, a withdrawal sends the balance minus the fee instead of a transfer that can't pay for itself. */
+  private async besideItsFee(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, balance: bigint, amount: bigint): Promise<bigint> {
+    const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress!, this.feeLevel(e)); // prepareTransfer checked it
+    if (balance <= reserve) throw underFee(e.chain, balance, reserve);
+    if (amount <= balance - reserve) return amount;
+    // Money taken from strategies' credits is all of it or none: sending less would leave the rest out of every pot.
+    if (committedOf(e)) throw new PermanentError("The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent");
+    this.setParams(e, { note: "Sent balance minus the network fee" });
+    return balance - reserve;
+  }
+
+  private async transferOf(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<Prepared> {
+    const to = e.toAddress!; // prepareTransfer checked it
+    const vault = this.vaultContext(wallet, driver);
     const txs = vault
-      ? await vault.support.buildForward(wallet.address, vault.operator, e.assetIn, e.toAddress, amount)
-      : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
-    return { txs, patch: { amountIn: amount.toString(), usdValue: await this.worth(e, amount), route: `→ ${e.toAddress}` } };
+      ? await vault.support.buildForward(wallet.address, vault.operator, e.assetIn, to, amount)
+      : await driver.buildTransfer(wallet.address, e.assetIn, to, amount);
+    return { txs, patch: { amountIn: amount.toString(), usdValue: await this.worth(e, amount), route: `→ ${to}` } };
   }
 
   /** A send of several was valued when it was queued: it asks nobody for a price again, which could take longer than the transfer. */
@@ -1882,26 +1891,56 @@ export class Executor {
   }
 
   /**
-   * All that was free of the coin was asked for, and it goes after the tokens of the send. What is left of the fees set apart for them goes
-   * with it, or that dust would stay (and Solana refuses to leave an account with less than its rent); a fee they paid beyond it comes off.
-   * Never more: coin that arrived meanwhile may be a deposit that is not credited yet. In the wallet's turn, and written before the turn
-   * ends: whoever reads what is free next finds it taken.
+   * How much of the coin a send of several takes now: what was asked, or less when the fees of the send cost more than was set apart for them.
+   * Behind transfers that still wait on the chain it goes only as it was asked, and only if the coin covers it beside the most those may
+   * take; else it waits until they are over and is measured again. Never more than is free: coin that arrived meanwhile may be a deposit
+   * that is not credited yet. In the wallet's turn, and written before the turn ends: whoever reads what is free next finds it taken.
    */
-  private async maxOfCoin(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<bigint> {
-    if (typeof e.params.sendMax !== "string" || driver.queuedTransfers || committedOf(e)) return amount;
-    const planned = BigInt(e.params.sendMax) + feesLeft(this.store, e);
-    const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress!, this.feeLevel(e)); // prepareTransfer checked it
+  private async coinOfSend(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<bigint> {
+    const { maxFee } = await driver.estimateTransferFee(wallet.address, NATIVE, e.toAddress!, this.feeLevel(e)); // prepareTransfer checked it
+    const reserve = keptFor(driver, maxFee);
     return walletTurn(wallet.id, async () => {
-      const before = walletClaims(this.store, wallet.id).get(NATIVE) ?? 0n;
+      const amount = BigInt(e.amountIn);
+      const waiting = this.waitingBeside(e, driver);
+      const claimed = () => (walletClaims(this.store, wallet.id).get(NATIVE) ?? 0n) - amount - feeReserveOfRow(e);
+      const before = claimed();
       const balance = await driver.getBalance(wallet.address, NATIVE, this.readLanded(wallet.id));
-      const after = walletClaims(this.store, wallet.id).get(NATIVE) ?? 0n;
-      const own = BigInt(e.amountIn) + feeReserveOfRow(e);
-      const free = balance - ((before > after ? before : after) - own) - reserve;
-      const all = free < planned ? free : planned;
+      const after = claimed();
+      const free = balance - (before > after ? before : after);
+      const asked = this.askedOfCoin(e, driver, reserve);
+      if (waiting.rows.length > 0) {
+        if (asked >= amount && free - waiting.beyondReserve - maxFee >= amount) return amount;
+        throw new WaitForWalletError("Waiting for the network fees of the other assets of this withdrawal", CHAINS[e.chain].blockTimeMs);
+      }
+      const all = free - reserve < asked ? free - reserve : asked;
       if (all <= 0n) throw underFee(e.chain, balance, reserve);
+      if (all < amount) this.setParams(e, { note: "Sent balance minus the network fee" });
       this.store.updateExecution(e.id, { amountIn: all.toString() });
       return all;
     });
+  }
+
+  /**
+   * The amount asked for. For all that was free, what is left of the fees set apart for the send goes with it where the coin goes alone, or that
+   * dust would stay (and Solana refuses to leave an account with less than its rent); what they cost beyond that comes off.
+   */
+  private askedOfCoin(e: ExecutionRow, driver: ChainDriver, reserve: bigint): bigint {
+    if (typeof e.params.sendMax !== "string") return BigInt(e.amountIn);
+    const left = feesLeft(this.store, e) + feeReserveOfRow(e) - reserve;
+    return BigInt(e.params.sendMax) + (driver.queuedTransfers && left > 0n ? 0n : left);
+  }
+
+  /** The wallet's other transactions that a node may hold, the most of its coin they may take, and how much of that was not set apart for them. */
+  private waitingBeside(e: ExecutionRow, driver: ChainDriver): { rows: ExecutionRow[]; cost: bigint; beyondReserve: bigint } {
+    const rows = this.store.executionsByStatus(IN_FLIGHT).filter((o) => o.walletId === e.walletId && o.id !== e.id && mayBeSent(o));
+    let [cost, beyondReserve] = [0n, 0n];
+    for (const o of rows) {
+      const signed = openTx(o)?.signed;
+      const most = (signed && driver.maxCost?.(signed)) ?? 0n;
+      cost += most;
+      if (most > feeReserveOfRow(o)) beyondReserve += most - feeReserveOfRow(o);
+    }
+    return { rows, cost, beyondReserve };
   }
 
   /**
@@ -2194,7 +2233,7 @@ export class Executor {
       signOpts.atBlock = after.block;
       if (after.nonce !== undefined) signOpts.minNonce = after.nonce + 1;
     }
-    const sending = await this.nonceTurn(e, signOpts, () => this.signAndStore(e, wallet, driver, txs, index, signOpts));
+    const sending = await this.nonceTurn(e, driver, signOpts, () => this.signAndStore(e, wallet, driver, txs, index, signOpts));
     await sending.sent;
   }
 
@@ -2203,13 +2242,21 @@ export class Executor {
    * transaction is stored and marked as sent, before the network answers: from then on its bytes are sent until they land, so the next nonce
    * leaves no gap, whatever happens to the process or to the request.
    */
-  private nonceTurn<T>(e: ExecutionRow, signOpts: SignOptions, sign: () => Promise<T>): Promise<T> {
-    if (this.sharing.get(e.id)?.kind !== "transfer") return sign();
-    return walletTurn(`nonce:${e.walletId}`, () => {
-      const open = this.store.executionsByStatus(IN_FLIGHT).filter((o) => o.walletId === e.walletId && o.id !== e.id && mayBeSent(o));
-      const last = Math.max(-1, ...open.map((o) => openTx(o)?.signed.validity.nonce ?? -1));
+  private nonceTurn<T>(e: ExecutionRow, driver: ChainDriver, signOpts: SignOptions, sign: () => Promise<T>): Promise<T> {
+    if (!isOwnersSend(e) || !driver.queuedTransfers) return sign();
+    return walletTurn(`nonce:${e.walletId}`, async () => {
+      const { rows, cost } = this.waitingBeside(e, driver);
+      const last = Math.max(-1, ...rows.map((o) => openTx(o)?.signed.validity.nonce ?? -1));
       if (last >= 0) signOpts.minNonce = last + 1;
-      return sign();
+      signOpts.waiting = { cost, ...this.readLanded(e.walletId) };
+      try {
+        return await sign();
+      } catch (err) {
+        if (!(err instanceof CoinShort)) throw err;
+        if (rows.length > 0) throw new WaitForWalletError("Waiting for the network fees of the other assets of this withdrawal", CHAINS[e.chain].blockTimeMs);
+        // The coin itself is measured again; a token has nothing more to wait for.
+        throw e.assetIn === NATIVE ? err : underFee(e.chain, err.held, err.fee);
+      }
     });
   }
 

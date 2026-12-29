@@ -9,7 +9,7 @@ import { vi } from "vitest";
 import { NATIVE, type SendGroup, type StepTiming, type Wallet } from "@diversify/shared";
 import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
-import { erc20Abi } from "../src/chains/evm/abis.ts";
+import { blockStateAbi, erc20Abi } from "../src/chains/evm/abis.ts";
 import { EVM_CHAIN_CONFIG } from "../src/chains/evm/dexes.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ChainDriver } from "../src/chains/types.ts";
@@ -18,7 +18,7 @@ import { AssetHealth } from "../src/engine/asset-health.ts";
 import { Executor } from "../src/engine/executor.ts";
 import { sendGroupView } from "../src/engine/send-group.ts";
 import { StepClock } from "../src/engine/step-timing.ts";
-import { fakeChain } from "./evm/fake-chain.ts";
+import { fakeChain, MULTICALL3 } from "./evm/fake-chain.ts";
 import { RpcError, rpcFeeHistory, rpcReceipt } from "./evm/fake-rpc.ts";
 import { addr, parsedMint, parsedTokenAccount, rpcContext, simulation, SYSTEM_PROGRAM, tokenEntry, TOKEN_PROGRAM } from "./solana/helpers.ts";
 
@@ -51,6 +51,9 @@ interface FakeNode {
   held: Map<string, bigint>;
   received: Map<string, bigint>;
   sent: SentTx[];
+  /** EVM: how many times the usual price gas costs now, and the transactions refused because the wallet can't pay for all that wait. */
+  gasTimes: bigint;
+  unpaid: number;
   /** Once the wallet is known. */
   ready?(): Promise<void>;
   answer(method: string, params: unknown[]): unknown;
@@ -77,6 +80,8 @@ export interface WorldOptions {
   extensions?: Record<number, { extension: string; state?: unknown }[]>;
   /** Solana: a transfer that the simulation of its transaction refuses. */
   refuses?: (move: SentTx["moves"][number]) => boolean;
+  /** EVM: gas costs this many times as much from the moment the send is queued. */
+  gasRises?: bigint;
 }
 
 const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
@@ -138,23 +143,26 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
   const tokens = Array.from({ length: o.tokens }, (_, i) => `0x${(0xb000 + i).toString(16).padStart(40, "0")}`);
   const started = Math.floor(Date.now() / BLOCK_MS[chain]);
   const height = () => 1_000n + BigInt(Math.floor(Date.now() / BLOCK_MS[chain]) - started);
-  const pool = new Map<number, SentTx & { gas: bigint; block: bigint }>();
+  const pool = new Map<number, SentTx & { gas: bigint; block: bigint; ceiling: bigint; cost: bigint; price: bigint }>();
   let mined = 0;
+  const price = () => GAS_PRICE[chain] * node.gasTimes;
   /** Transactions land with the next block after they came, in the order of their nonces, never past a missing one. */
   const settle = () => {
     for (let tx = pool.get(mined); tx; tx = pool.get(mined)) {
       const before = pool.get(mined - 1)?.landedAt ?? 0;
       const block = Math.max(Math.floor(tx.at / BLOCK_MS[chain]) + 1, Math.floor(before / BLOCK_MS[chain]));
-      if (block * BLOCK_MS[chain] > Date.now()) return;
+      if (block * BLOCK_MS[chain] > Date.now() || tx.ceiling < price()) return;
       tx.landedAt = block * BLOCK_MS[chain];
       tx.block = 1_000n + BigInt(block - started);
       tx.failed ||= short(node, tx.moves);
-      pay(node, tx, tx.gas * GAS_PRICE[chain]);
+      tx.price = price();
+      pay(node, tx, tx.gas * tx.price);
       mined++;
     }
   };
-  const { handlers: calls } = fakeChain(
-    Object.fromEntries(
+  const { handlers: calls } = fakeChain({
+    [MULTICALL3]: { abi: blockStateAbi as Abi, fns: { getBlockNumber: () => height(), getEthBalance: () => node.held.get(NATIVE)! } },
+    ...Object.fromEntries(
       tokens.map((t, i) => [
         t,
         {
@@ -163,7 +171,7 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
         },
       ]),
     ),
-  );
+  });
   const movesOf = (to: string, data: Hex | undefined, value: bigint): SentTx["moves"] => {
     if (!data || data === "0x") return [{ asset: NATIVE, amount: value, to: lower(to) }];
     const { args } = decodeFunctionData({ abi: erc20Abi, data }) as { args: readonly [string, bigint] };
@@ -177,12 +185,23 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
     const p = parseTransaction(raw);
     if (p.nonce! < mined) throw new RpcError("nonce too low");
     if (pool.has(p.nonce!)) throw new RpcError("replacement transaction underpriced");
+    // geth, core/txpool/validation.go (ValidateTransactionWithState, read 2026-12-29): the balance covers the value and the whole gas limit at
+    // the most it may cost, of this one and of every other that waits.
+    const ceiling = p.maxFeePerGas ?? p.gasPrice!;
+    const cost = (p.value ?? 0n) + p.gas! * ceiling;
+    const queued = [...pool].reduce((sum, [n, t]) => sum + (n >= mined ? t.cost : 0n), 0n);
+    const balance = node.held.get(NATIVE)!;
+    if (balance < queued + cost) {
+      node.unpaid++;
+      const why = `balance ${balance}, queued cost ${queued}, tx cost ${cost}, overshot ${queued + cost - balance}`;
+      throw new RpcError(`insufficient funds for gas * price + value: ${why}`);
+    }
     const tx = known ?? { hash, moves: movesOf(p.to!, p.data, p.value ?? 0n), nonce: p.nonce!, at: Date.now(), landedAt: null, failed: false };
     const fate = known ? "ok" : (o.fate?.(taken++, tx) ?? "ok");
     if (!known) node.sent.push(tx);
     if (fate === "dropped") return hash;
     tx.failed = fate === "reverted";
-    pool.set(p.nonce!, Object.assign(tx, { gas: p.data && p.data !== "0x" ? 46_000n : 21_000n, block: 0n }));
+    pool.set(p.nonce!, Object.assign(tx, { gas: p.data && p.data !== "0x" ? 46_000n : 21_000n, block: 0n, ceiling, cost, price: 0n }));
     if (fate === "lost") throw new RpcError("the answer was lost");
     return hash;
   };
@@ -197,8 +216,8 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
       else if (block !== "latest") next = [...pool.values()].filter((t) => t.landedAt !== null && t.block <= BigInt(String(block))).length;
       return toHex(next);
     },
-    eth_feeHistory: () => rpcFeeHistory(GAS_PRICE[chain], [0n, 1_000n, 2_000n]),
-    eth_gasPrice: () => toHex(GAS_PRICE[chain]),
+    eth_feeHistory: () => rpcFeeHistory(price(), [0n, 1_000n, 2_000n]),
+    eth_gasPrice: () => toHex(price()),
     eth_estimateGas: ([tx]) => {
       const t = tx as { to: string; data?: Hex; value?: Hex };
       if (short(node, movesOf(t.to, t.data, BigInt(t.value ?? "0x0")))) throw new RpcError("execution reverted: transfer amount exceeds balance", 3);
@@ -227,7 +246,7 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
         from: node.wallet,
         to: m!.asset === NATIVE ? m!.to : m!.asset,
         gasUsed: toHex(t.gas),
-        effectiveGasPrice: toHex(GAS_PRICE[chain]),
+        effectiveGasPrice: toHex(t.price),
         status: t.failed ? "0x0" : "0x1",
         logs: t.failed || m!.asset === NATIVE ? [] : [log],
       });
@@ -241,6 +260,8 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
     held: new Map([[NATIVE, E18], ...tokens.map((t): [string, bigint] => [t, HELD])]),
     received: new Map(),
     sent: [],
+    gasTimes: 1n,
+    unpaid: 0,
     answer: (method, params) => {
       settle();
       const f = answers[method];
@@ -419,6 +440,8 @@ function solanaNode(o: WorldOptions): FakeNode {
     held: new Map([[NATIVE, SOL], ...tokens.map((t): [string, bigint] => [t, HELD])]),
     received: new Map(),
     sent: [],
+    gasTimes: 1n,
+    unpaid: 0,
     answer: (method, params) => {
       settle();
       const f = answers[method];
@@ -606,7 +629,7 @@ export async function sendWorld(o: WorldOptions): Promise<SendWorld> {
         confirm: true,
         groupId: GROUP,
         ...body,
-      }),
+      }).finally(() => (node.gasTimes = o.gasRises ?? node.gasTimes)),
     );
   const finish: SendWorld["finish"] = async (maxMs = 600_000) => {
     await runUntil(() => sendGroupView(app.store, GROUP)?.state !== "sending", maxMs);
