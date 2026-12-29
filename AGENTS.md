@@ -73,6 +73,8 @@ Rules change only with the owner's decision: a new ADR, then the code, then this
   a measured fixture backs a fitted model.
 - The README's pictures are code (`scripts/diagrams`, one module each). A change to what they show (chains, key scopes, the steps and checks
   of a buy, the live switches) changes them in the same commit: `pnpm diagrams`, then look at both themes. CI fails when they are stale.
+- The changelog is written for the person who runs the engine: one line per notable change, what it means for them and what to do. How it is done inside
+  stays in the pull request. Anything about money, security or compatibility is always there.
 - Panel copy is short (one line where one line does): the owner prefers less text and a clear hierarchy.
 - No accent borders: a coloured bar on the left edge of a card, row or menu item is never used. Say "chosen" with a background or weight, "changed"
   or "wrong" with words, an icon or a badge.
