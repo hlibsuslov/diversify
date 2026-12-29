@@ -1,11 +1,24 @@
 # HANDOFF
 
-## 2026-12-29 15:40 — Removing an address cancels what is queued to it (Claude, fix/book-removal)
+## 2026-12-29 15:55 — Three follow-ups of send many: #175, #176, #177 (Claude, fix/book-removal)
 
-- Removing an address from the book cancels the withdrawals to it that aren't signed yet, in the same write (`removeFromBook`), and gives strategies back what they took.
-  The answer gained `cancelled` (how many); the command line says it. A withdrawal to an own wallet, or to an address confirmed by password for that send alone, stays.
-- Not cancelled there: a conversion or purchase that pays the address. The executor refuses it before signing, as before.
-- The panel doesn't show the number yet; the cancelled withdrawals are in Activity with the reason.
+- #175, `fix/live-only-fills`: what was confirmed live is never filled on paper. With live off, a one-time run's unsigned buys fail and their money is back in the pot. The
+  purchase after a bridge fails and the bridge asks the owner (`REQUOTE_REQUIRED`), who buys again (`POST /api/crosschain/bridges/:id/requote`) or keeps the USDC.
+- #176, `fix/evm-gas-before-sign`: a withdrawal on EVM is signed only while the coin covers its fee beside what is in flight (`nonceTurn`), else it fails by name and can be
+  retried. A close with a conversion sets a fee apart for what it sends on, or closes nothing (`fee_not_free`).
+- #177, `fix/book-removal`: removing an address from the book cancels the withdrawals to it that aren't signed yet (`removeFromBook`) and answers how many (`cancelled`). One
+  to an own wallet, or confirmed by password for that send alone, stays. A conversion or purchase that pays the address is refused before signing, as before.
+- Open, seen in a simulation: a purchase, its approval and a forward on EVM are still signed without that look at the coin. The answer there is another one: a purchase gives
+  its money back to the pot, a forward has to wait for coin.
+- Open, by reading the code: the last buys of a strategy that is closed with "invest" don't remember that they were confirmed live, so with live off they are filled on paper.
+- Open for the panel: a button that buys again after a bridge, and the number of cancelled withdrawals after an address is removed.
+
+## 2026-12-29 15:06 — A send of many assets in the mock panel (Claude, feat/send-many-ui)
+
+- #170 to #173 are in `main`. `pi` still runs v0.4.0: they arrive with the next release, which restarts the server and locks the vault.
+- The mock answers the three group routes and the `send_group` event: `?mock=live,send-many`, with `,send-fails` for an asset that isn't sent and `,send-serial` for one after another.
+- Next for the panel: `withdraw-dialog.tsx` still posts one withdrawal per asset; move it to the group request (`docs/design/send-many.md`, "What the panel shows"). The window also keeps its scroll between steps, so a long review opens the result below its headline.
+- Next for the engine: what was confirmed live is never filled on paper after a bridge or in a one-time run; EVM gas looked at before signing; removing an address stops its waiting withdrawals. Then the smallest live test: two cheap tokens and about 0.01 SOL to an own address, the same with BNB.
 
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
