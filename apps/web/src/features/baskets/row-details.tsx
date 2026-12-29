@@ -1,16 +1,14 @@
 import type { ReactNode } from "react";
 import { ArrowLeftRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { assetKindOf, CHAINS, MAX_ALTERNATIVES } from "@diversify/shared";
-import { Badge } from "@/components/ui/badge";
+import { CHAINS, MAX_ALTERNATIVES } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { ExpandableDetails } from "@/components/common/expandable-details";
-import { ChainIcon } from "@/components/common/chain-icon";
 import { noFillAdvice } from "@/components/common/liquidity-chip";
 import { chipModel, sizeText } from "@/components/common/liquidity-chip-model";
 import { chainShortName } from "@/features/wallets/chain-names";
 import { formatPct } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { isStock, PROVIDER_NAME } from "@/lib/stocks";
+import { isStock } from "@/lib/stocks";
 import { cn } from "@/lib/utils";
 import type { RowActions, RowFacts } from "./basket-row";
 import { Alternatives, CheckContractButton, detailsId, IssuerFallbacks, LiquidityAdviceLine, OtherNetworkButton, SLIDER_ROWS, WeightSlider } from "./row-parts";
@@ -42,28 +40,21 @@ function WhereBought({ editor, row, facts, actions }: DetailsProps) {
   const t = useT();
   const { chain, placed, placement } = facts;
   const buyUsd = editor.buyUsdOf(row);
-  const line = placementLine(placement, chain, row.token, t);
   const offHome = chain !== editor.form.chain && row.token.length >= 20;
   return (
-    <Block title={t("baskets.editor.whereBought")} className="rounded-xl bg-card p-3.5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <span className="inline-flex items-center gap-1.5 font-medium">
-          <ChainIcon chain={chain} size={18} />
-          {chainShortName(chain)}
-        </span>
-        {line && <span className={cn("text-xs", line.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{line.text}</span>}
-      </div>
+    <div className="flex min-w-0 flex-col gap-1">
       <BuyCost editor={editor} row={row} facts={facts} />
       {placed && (
         <ExpandableDetails
           summary={t(placement?.options.length === 1 ? "baskets.editor.routeDetails" : "baskets.editor.compareRoutes")}
-          summaryClassName="min-h-9 rounded-lg bg-muted/60 px-3 font-medium text-link hover:bg-muted"
+          summaryClassName="min-h-8 w-fit font-medium text-link hover:underline"
+          contentClassName="pt-0"
         >
-          <Comparison chain={chain} token={row.token} buyUsd={buyUsd} deposit={editor.deposit} onUse={actions.onUse} />
+          <Comparison compact chain={chain} token={row.token} buyUsd={buyUsd} deposit={editor.deposit} onUse={actions.onUse} />
         </ExpandableDetails>
       )}
       {offHome && <SameCompany token={{ chain, address: row.token }} home={editor.form.chain} buyUsd={buyUsd} onUse={actions.onUse} />}
-    </Block>
+    </div>
   );
 }
 
@@ -72,13 +63,25 @@ function BuyCost({ editor, row, facts }: Pick<DetailsProps, "editor" | "row" | "
   const t = useT();
   const { profile, advice, chain, meta, status } = facts;
   const cost = profile?.buyCostPct ?? null;
+  const line = placementLine(facts.placement, chain, row.token, t);
+  const usd = sizeText(editor.buyUsdOf(row));
   const noFill = profile ? noFillAdvice(profile, chipModel(profile), t) : null;
   return (
-    <Block title={t("liquidity.cost")} className="gap-1 [&>h4]:text-xs [&>h4]:font-normal [&>h4]:text-muted-foreground">
-      <p className="text-[0.8125rem] font-semibold tabular-nums">
-        {t("baskets.editor.thisBuy", { usd: sizeText(editor.buyUsdOf(row)), pct: cost === null ? "—" : formatPct(cost, { digits: cost < 1 ? 2 : 1 }) })}
-      </p>
-      {cost === null && status && <p className="text-xs text-muted-foreground">{status.label}</p>}
+    <div className="flex min-w-0 flex-col gap-1">
+      <h4 className="text-sm font-semibold tabular-nums">
+        {cost === null && editor.rows.length <= SLIDER_ROWS ? (
+          <>
+            <span className="@min-[720px]/ledger:hidden">{t("liquidity.cost")}</span>
+            <span className="hidden @min-[720px]/ledger:inline">{t("baskets.editor.aBuy", { usd })}</span>
+          </>
+        ) : (
+          t("liquidity.cost")
+        )}
+      </h4>
+      {cost !== null && <p className="text-[13px] tabular-nums">{t("baskets.editor.thisBuy", { usd, pct: formatPct(cost, { digits: cost < 1 ? 2 : 1 }) })}</p>}
+      {line && (line.text !== status?.label || !facts.placed) && (
+        <p className={cn("text-[13px]", line.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{line.text}</p>
+      )}
       {noFill && noFill.tone === "attention" && (
         <p className="text-xs">
           {noFill.meaning} {noFill.todo}
@@ -93,7 +96,7 @@ function BuyCost({ editor, row, facts }: Pick<DetailsProps, "editor" | "row" | "
           full={(row.alternatives ?? []).length >= MAX_ALTERNATIVES}
         />
       )}
-    </Block>
+    </div>
   );
 }
 
@@ -104,7 +107,7 @@ function Fallbacks({ editor, row, i, facts, actions }: DetailsProps) {
   const alternatives = row.alternatives ?? [];
   const full = alternatives.length >= MAX_ALTERNATIVES;
   return (
-    <Block title={t("baskets.editor.ifCantBuy", { name })} className="rounded-xl bg-card p-3.5">
+    <Block title={t("baskets.editor.ifCantBuy", { name })} className="gap-1">
       <p className="text-[13px] text-muted-foreground">{t("baskets.editor.fallbackNote", { chain: chainShortName(chain) })}</p>
       <div className="flex flex-wrap items-center gap-1.5">
         <Alternatives
@@ -123,7 +126,7 @@ function Fallbacks({ editor, row, i, facts, actions }: DetailsProps) {
             onAdd={(token) => editor.addAlternative(i, token)}
           />
         )}
-        <Button type="button" variant="secondary" size="default" disabled={full} onClick={actions.onAddAlternative}>
+        <Button type="button" variant="ghost" className="-ml-2.5 text-link" size="sm" disabled={full} onClick={actions.onAddAlternative}>
           <PlusIcon data-icon="inline-start" />
           {t("baskets.dialog.addAlternative")}
         </Button>
@@ -133,21 +136,13 @@ function Fallbacks({ editor, row, i, facts, actions }: DetailsProps) {
   );
 }
 
-/** What the token is, every flag in words, and the row's actions as buttons. */
+/** The full token name, its flags and the row actions. */
 function TokenBlock({ editor, i, facts, actions, removeLabel }: DetailsProps & { removeLabel: string }) {
   const t = useT();
   const { meta, chain, flags, name } = facts;
-  const kind = meta ? assetKindOf(meta) : null;
-  const who = meta ? [meta.stock?.ticker ?? meta.symbol, meta.name, meta.stock && PROVIDER_NAME[meta.stock.provider]].filter(Boolean) : [name];
   return (
     <Block title={t("baskets.editor.token")} className="col-span-full gap-1 [&>h4]:sr-only">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem]">
-        {kind && kind !== "crypto" && <Badge variant="info">{t(`baskets.finder.kindOne.${kind}`)}</Badge>}
-        <span className="min-w-0">
-          <span className="font-medium">{who[0]}</span>
-          {who.length > 1 && <span className="text-muted-foreground"> · {who.slice(1).join(" · ")}</span>}
-        </span>
-      </p>
+      {meta?.name && meta.name !== name && <p className="text-xs text-muted-foreground">{[meta.stock?.ticker, meta.name].filter(Boolean).join(" · ")}</p>}
       {flags.length > 0 && (
         <ul className="flex flex-col gap-0.5 text-xs">
           {flags.map((f) => (
@@ -195,7 +190,7 @@ export function RowDetails(props: DetailsProps & { removeLabel: string }) {
       id={detailsId(i)}
       aria-label={t("baskets.editor.details", { name: facts.name })}
       data-row-details={i}
-      className={cn("grid items-start gap-3 bg-muted/40 p-3 @min-[660px]/ledger:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @min-[660px]/ledger:px-5")}
+      className={cn("grid items-start gap-x-6 gap-y-2 bg-muted/40 p-3 @min-[660px]/ledger:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @min-[660px]/ledger:px-5")}
     >
       <div className={cn("col-span-full flex items-center gap-3", editor.rows.length <= SLIDER_ROWS && "@min-[720px]/ledger:hidden")}>
         <WeightSlider

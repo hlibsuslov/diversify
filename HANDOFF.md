@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-29 01:23 — Compact basket row details (Codex, feat/deposit-networks-ui)
+
+- Simplified the expanded basket row and its network comparison. Removed repeated fee messages, nested cards, dividers and status pill backgrounds. Kept the market warning, liquidity details and alternative controls.
+- Verified TSLAx at 360 and 1440 px, light and dark, clean console. Passed 46 Playwright cases, 56 unit tests, web typecheck and code rules. Ready for review on port 5214.
+
 ## 2026-12-29 01:15 — Accepted tokens checked on the server (Claude, feat/deposit-networks-ui)
 
 - Did the backend part of [deposit token choices](docs/design/deposit-tokens.md): a strategy on several networks can only be saved with USDT, USDC or "any token";
