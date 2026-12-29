@@ -12,8 +12,8 @@ import {
 } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import type { Store } from "../db/store.ts";
-import { addressBook, BOOK_KEY, inAddressBook } from "../engine/address-book.ts";
+import { publicExecution, type Store } from "../db/store.ts";
+import { addressBook, BOOK_KEY, inAddressBook, removeFromBook } from "../engine/address-book.ts";
 import { HttpError, requireAdmin, requireOwner, type ZodApi } from "./request.ts";
 import { toHttp } from "./routes-keys.ts";
 
@@ -79,21 +79,22 @@ export function registerBookRoutes(r: ZodApi, app: App): void {
     },
   );
 
-  r.delete("/api/address-book/:id", { schema: { params: z.object({ id: z.string() }), response: { 200: z.object({ ok: z.literal(true) }) } } }, async (req) => {
-    requireAdmin(req);
-    const book = addressBook(app.store);
-    const entry = book.find((e) => e.id === req.params.id);
-    if (!entry) throw new HttpError(404, "not_found", "Not in the address book");
-    const users = app.store
-      .listStrategies()
-      .filter((s) => s.lifecycle !== "archived")
-      .filter((s) => destinationAddresses(s.destination).some((a) => normalizeAsset(entry.chain, a) === entry.address));
-    if (users.length) throw new HttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
-    app.store.setKv(
-      BOOK_KEY,
-      book.filter((e) => e.id !== entry.id),
-    );
-    app.bus.log("warn", "address-book", `Address removed from the book: ${entry.label} ${entry.address}`);
-    return { ok: true as const };
-  });
+  r.delete(
+    "/api/address-book/:id",
+    { schema: { params: z.object({ id: z.string() }), response: { 200: z.object({ ok: z.literal(true), cancelled: z.number() }) } } },
+    async (req) => {
+      requireAdmin(req);
+      const entry = addressBook(app.store).find((e) => e.id === req.params.id);
+      if (!entry) throw new HttpError(404, "not_found", "Not in the address book");
+      const users = app.store
+        .listStrategies()
+        .filter((s) => s.lifecycle !== "archived")
+        .filter((s) => destinationAddresses(s.destination).some((a) => normalizeAsset(entry.chain, a) === entry.address));
+      if (users.length) throw new HttpError(409, "in_use", `Strategies forward to it: ${users.map((s) => s.name).join(", ")}`);
+      const cancelled = removeFromBook(app.store, entry);
+      app.bus.log("warn", "address-book", `Address removed from the book: ${entry.label} ${entry.address}`, { cancelled: cancelled.map((e) => e.id) });
+      for (const e of cancelled) app.bus.publish({ type: "execution", execution: publicExecution(e) });
+      return { ok: true as const, cancelled: cancelled.length };
+    },
+  );
 }

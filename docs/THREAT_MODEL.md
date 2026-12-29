@@ -121,7 +121,8 @@ can undo each other's work. A key without bounds reaches all of it, as before.
   chain, or an address the owner confirmed with the master password for that withdrawal alone. Checked when a strategy is saved (`strategy-rules.ts`), when a withdrawal is requested
   (`routes-trading.ts`) and again in the executor right before the transfer is built (`prepareTransfer`). A swap
   that pays a saved address directly is checked again right before signing. Adding an entry needs the master
-  password (`api/routes-book.ts`).
+  password (`api/routes-book.ts`). Removing one cancels the withdrawals to it that are not signed yet, except to an own wallet
+  or to an address confirmed for that withdrawal alone (`removeFromBook`).
 - **Sends by API keys** (`api/routes-send.ts`, `api/routes-convert.ts`, `engine/key-sends.ts`, ADR 0009): only a `full` key, only a
   wallet's free balance, only to an own wallet or the address book, never out of a non-custodial vault. A preview returns a
   confirmation bound by an HMAC to the key, amount, address, mode, fee ceiling and expiry; execute checks everything again in the

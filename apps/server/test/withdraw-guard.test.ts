@@ -826,3 +826,85 @@ describe("a send of several assets takes only the free balance", () => {
     expect(executions()).toBe(0);
   });
 });
+
+describe("taking an address out of the book", () => {
+  const NEW = "0x2222222222222222222222222222222222222222";
+  const REMOVED = "Cancelled: the recipient was removed from the address book";
+  const entryOf = async (address: string) =>
+    (await call<{ id: string; address: string }[]>("GET", "/api/address-book")).body.find((e) => e.address === address)!;
+  const remove = async (address: string) => call<{ ok: true; cancelled: number }>("DELETE", `/api/address-book/${(await entryOf(address)).id}`);
+  const add = (address: string) => call("POST", "/api/address-book", { chain: "mock", address, label: "Saved", password: PASSWORD });
+  const withdraw = async (amount: bigint, extra: Record<string, unknown> = {}) => {
+    const res = await call<Execution>("POST", "/api/withdraw", body(amount, extra));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.id;
+  };
+  const statusOf = (id: string) => app.store.getExecution(id)!.status;
+  const put = (id: string, status: string) => app.store.db.prepare("UPDATE executions SET status = ? WHERE id = ?").run(status, id);
+
+  it("cancels the withdrawals to it that aren't signed yet, says how many, and what they took of strategies is theirs again", async () => {
+    live();
+    app.chains.mock.injectDeposit(w.address, mETH, E18);
+    const taking = await withdraw(USD(5), { spendCommitted: { password: PASSWORD } });
+    expect(openSum()).toBe(USD(5));
+    const group = await call<SendGroup>("POST", "/api/withdraw/group", {
+      walletId: w.id,
+      to: COLD,
+      items: [
+        { asset: mETH, amount: "1000" },
+        { asset: NATIVE, amount: "1000" },
+      ],
+      confirm: true,
+      groupId: "send-to-cold",
+    });
+    const [held, quoted] = group.body.items.map((i) => i.executionId!) as [string, string];
+    put(held, "held");
+    put(quoted, "quoted");
+    const seen: string[] = [];
+    app.bus.subscribe((e) => void (e.type === "execution" && seen.push(e.execution.id)));
+
+    expect(await remove(COLD)).toEqual({ status: 200, body: { ok: true, cancelled: 3 } });
+    for (const id of [taking, held, quoted]) expect(app.store.getExecution(id)).toMatchObject({ status: "cancelled", error: REMOVED });
+    expect(openSum()).toBe(USD(6));
+    expect(seen.sort()).toEqual([taking, held, quoted].sort());
+    // Nobody finds one to send later, and the address is a new one again.
+    expect((await call<Err>("POST", "/api/withdraw", body(USD(1)))).body.error).toBe("not_in_address_book");
+  });
+
+  it("what is signed, sent or over stays as it is", async () => {
+    const states = ["simulated", "signed", "submitted", "confirmed", "failed"];
+    const ids: string[] = [];
+    for (const state of states) {
+      const id = await withdraw(USD(0.1));
+      put(id, state);
+      ids.push(id);
+    }
+    expect((await remove(COLD)).body).toEqual({ ok: true, cancelled: 0 });
+    expect(ids.map(statusOf)).toEqual(states);
+  });
+
+  it("what goes elsewhere stays: to another address, to the same one on another network", async () => {
+    await add(NEW);
+    const other = await withdraw(USD(1), { to: NEW });
+    const elsewhere = await withdraw(USD(1));
+    app.store.db.prepare("UPDATE executions SET chain = 'bsc' WHERE id = ?").run(elsewhere);
+    expect((await remove(COLD)).body.cancelled).toBe(0);
+    expect([other, elsewhere].map(statusOf)).toEqual(["pending", "pending"]);
+  });
+
+  it("one of the own wallets still gets what was sent to it", async () => {
+    const home = (await call<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "mock", label: "Home" })).body;
+    await add(home.address);
+    const id = await withdraw(USD(1), { to: home.address });
+    expect((await remove(home.address.toLowerCase())).body.cancelled).toBe(0);
+    expect(statusOf(id)).toBe("pending");
+  });
+
+  it("a send confirmed by password as a new address never needed the book; one that saved it, or came after, did", async () => {
+    const confirmed = await withdraw(USD(1), { to: NEW, confirmNewAddress: { password: PASSWORD } });
+    const saved = await withdraw(USD(1), { to: NEW, confirmNewAddress: { password: PASSWORD, saveAs: "New" } });
+    const after = await withdraw(USD(1), { to: NEW });
+    expect((await remove(NEW)).body.cancelled).toBe(2);
+    expect([confirmed, saved, after].map(statusOf)).toEqual(["pending", "cancelled", "cancelled"]);
+  });
+});

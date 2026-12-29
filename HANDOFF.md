@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 15:40 — Removing an address cancels what is queued to it (Claude, fix/book-removal)
+
+- Removing an address from the book cancels the withdrawals to it that aren't signed yet, in the same write (`removeFromBook`), and gives strategies back what they took.
+  The answer gained `cancelled` (how many); the command line says it. A withdrawal to an own wallet, or to an address confirmed by password for that send alone, stays.
+- Not cancelled there: a conversion or purchase that pays the address. The executor refuses it before signing, as before.
+- The panel doesn't show the number yet; the cancelled withdrawals are in Activity with the reason.
+
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
 - Fixed, failing tests first: with live trading switched off, what was confirmed live and not signed yet was filled on paper and shown as confirmed. Every withdrawal,

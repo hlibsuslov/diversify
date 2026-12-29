@@ -1,5 +1,6 @@
 import { normalizeAsset, type AddressBookEntry, type ChainKey } from "@diversify/shared";
-import type { Store } from "../db/store.ts";
+import type { ExecutionRow, Store } from "../db/store.ts";
+import { settleUnspent } from "./settlement.ts";
 
 export const BOOK_KEY = "addressBook";
 
@@ -27,4 +28,34 @@ export function isOwnWallet(store: Store, chain: ChainKey, address: string): boo
 /** Where a manual transfer may go: the owner's address book, or one of the server's own wallets. */
 export function isAllowedTransferDestination(store: Store, chain: ChainKey, address: string): boolean {
   return inAddressBook(store, chain, address) || isOwnWallet(store, chain, address);
+}
+
+/**
+ * Takes an address out of the book and cancels the withdrawals to it that are not signed yet, their money settled like any cancelled one's:
+ * the executor would refuse them later anyway, one by one. One that never needed the book stays: to an own wallet, or confirmed with the
+ * master password for that send alone (`confirmedTo`). Answers the cancelled ones.
+ */
+export function removeFromBook(store: Store, entry: AddressBookEntry): ExecutionRow[] {
+  const { chain, address } = entry;
+  return store.transaction(() => {
+    store.setKv(
+      BOOK_KEY,
+      addressBook(store).filter((e) => e.id !== entry.id),
+    );
+    if (isAllowedTransferDestination(store, chain, address)) return [];
+    const cancelled: ExecutionRow[] = [];
+    for (const e of store.executionsByStatus(["pending", "held", "quoted"])) {
+      if (e.kind !== "withdraw" || e.chain !== chain || !e.toAddress || normalizeAsset(chain, e.toAddress) !== address) continue;
+      if (e.params.confirmedTo === e.toAddress) continue;
+      const moved = store.transitionExecution(e.id, [e.status], {
+        status: "cancelled",
+        error: "Cancelled: the recipient was removed from the address book",
+        nextAttemptAt: 0,
+      });
+      if (!moved) continue;
+      settleUnspent(store, moved, "cancelled: the recipient was removed from the address book");
+      cancelled.push(moved);
+    }
+    return cancelled;
+  });
 }
