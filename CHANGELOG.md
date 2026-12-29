@@ -9,6 +9,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- Sending all of a wallet's SOL goes out: it was refused by the engine's own check before it was signed.
+
 ## [0.4.0] - 2026-12-29
 
 **In short**: the panel is new from Home to Settings, small buys are refused less often, and a strategy can take deposits on networks it doesn't buy on.
