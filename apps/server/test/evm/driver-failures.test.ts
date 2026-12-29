@@ -1,14 +1,15 @@
-import { decodeFunctionData, encodeErrorResult, pad, parseTransaction, toHex } from "viem";
+import { BaseError, decodeFunctionData, encodeErrorResult, pad, parseTransaction, toHex } from "viem";
 import type { Abi, Hex } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChainKey } from "@diversify/shared";
-import { FeeOverCeiling, type PreparedTx, type SignedTx, type SwapQuote } from "../../src/chains/types.ts";
-import { erc20Abi, swapRouter02Abi } from "../../src/chains/evm/abis.ts";
+import { CoinShort, FeeOverCeiling, type PreparedTx, type SignedTx, type SwapQuote } from "../../src/chains/types.ts";
+import { blockStateAbi, erc20Abi, swapRouter02Abi } from "../../src/chains/evm/abis.ts";
 import { createEvmClient } from "../../src/chains/evm/client.ts";
-import { errorText, isExecutionFailure, revertReason } from "../../src/chains/evm/errors.ts";
+import { errorText, isExecutionFailure, revertReason, rpcReason } from "../../src/chains/evm/errors.ts";
 import { EvmDriver } from "../../src/chains/evm/index.ts";
 import { diversifyVaultAbi } from "../../src/chains/evm/vault-abi.ts";
-import { HASH_A, RpcError, rpcFeeHistory, rpcReceipt, startFakeRpc } from "./fake-rpc.ts";
+import { fakeChain, MULTICALL3 } from "./fake-chain.ts";
+import { HASH_A, HttpFailure, RpcError, rpcFeeHistory, rpcReceipt, startFakeRpc } from "./fake-rpc.ts";
 import type { RpcHandler } from "./fake-rpc.ts";
 import { onFakeClock, startStallingRpc } from "./slow-rpc.ts";
 
@@ -201,6 +202,82 @@ describe("a fee ceiling (bridge transactions)", () => {
     expect(await driver.estimateApprovalFee("standard", 3)).toBe(3n * one);
     expect([driver.approvalsThrough("uniswap-v3"), driver.approvalsThrough("kyberswap"), driver.approvalsThrough("uniswap-api")]).toEqual([1, 1, 2]);
     expect(markets()).toBe(before + 1);
+  });
+});
+
+describe("a transaction behind others of the same wallet", () => {
+  const pays = (coin: bigint, heights: bigint[] = [100n]) => {
+    const { handlers } = fakeChain({
+      [MULTICALL3]: {
+        abi: blockStateAbi as Abi,
+        fns: { getBlockNumber: () => (heights.length > 1 ? heights.shift()! : heights[0]!), getEthBalance: () => coin },
+      },
+    });
+    return driverWith({ ...gasHandlers, ...handlers, eth_getTransactionCount: () => "0x0" });
+  };
+
+  it("is signed only when the coin covers its value and its whole gas limit at the ceiling beside the most the others may take", async () => {
+    const { driver } = await pays(E18);
+    const key = driver.parseSecret(KEY_HEX);
+    const cost = driver.maxCost(await driver.sign(transfer(OTHER, 5n), key));
+    const { gas, maxFeePerGas } = parseTransaction((await driver.sign(transfer(OTHER, 5n), key)).raw as Hex);
+    expect(cost).toBe(5n + gas! * maxFeePerGas!);
+    const beside = (others: bigint) => driver.sign(transfer(OTHER, 5n), key, { waiting: { cost: others } });
+    expect(driver.maxCost(await beside(E18 - cost))).toBe(cost);
+    await expect(beside(E18 - cost + 1n)).rejects.toMatchObject({ held: E18, fee: cost - 5n, constructor: CoinShort });
+  });
+
+  it("a node behind the wallet's last landed transaction is asked again, and its balance never decides", async () => {
+    const { driver } = await pays(E18, [98n, 99n, 100n]);
+    const key = driver.parseSecret(KEY_HEX);
+    await expect(driver.sign(transfer(OTHER, 1n), key, { waiting: { cost: 0n, atHeight: 100n } })).resolves.toMatchObject({ validity: { nonce: 0 } });
+    const stuck = await pays(E18, [99n]);
+    await expect(stuck.driver.sign(transfer(OTHER, 1n), key, { waiting: { cost: 0n, atHeight: 100n } })).rejects.toThrow("has not seen");
+  });
+});
+
+describe("what a send reads of its tokens", () => {
+  /** Enough for two requests: viem puts about 28 balance reads into one. */
+  const tokens = Array.from({ length: 40 }, (_, i) => `0x${(0xb000 + i).toString(16).padStart(40, "0")}`);
+  const node = (broken: string | null, answers: () => unknown) => {
+    const { handlers } = fakeChain(
+      Object.fromEntries(
+        tokens.map((t) => [
+          t,
+          {
+            abi: erc20Abi as Abi,
+            fns: {
+              balanceOf: () => {
+                if (t === broken) throw new RpcError("execution reverted", 3);
+                return 5n;
+              },
+            },
+          },
+        ]),
+      ),
+    );
+    const last = tokens.at(-1)!.slice(2);
+    return driverWith({
+      ...gasHandlers,
+      eth_getBalance: () => toHex(E18),
+      eth_call: (params) =>
+        String((params[0] as { data: string }).data).includes(last) ? (answers() ?? handlers.eth_call!(params)) : handlers.eth_call!(params),
+    });
+  };
+  const facts = (driver: EvmDriver, assets: string[]) => driver.transferFacts(KEY_ADDRESS, OTHER, assets, "standard");
+
+  it("a request for some of the balances that fails is a node that did not answer, not tokens that can't be sent", async () => {
+    const { driver } = await node(null, () => {
+      throw new HttpFailure({ status: 503, body: "overloaded" });
+    });
+    await expect(facts(driver, tokens)).rejects.toThrow(/503|HTTP/);
+  });
+
+  it("a token whose own contract refuses to tell its balance is named by itself, alone or among others", async () => {
+    const { driver } = await node(tokens[1]!, () => undefined);
+    const all = await facts(driver, tokens);
+    expect(all.flatMap((f) => (f.blocked ? [f.asset] : []))).toEqual([tokens[1]]);
+    expect((await facts(driver, [tokens[1]!]))[0]!.blocked).toMatchObject({ code: "not_transferable" });
   });
 });
 
@@ -578,6 +655,15 @@ describe("error classification (errors.ts)", () => {
         /overflow/,
       );
       expect(revertReason(await readReverting(undefined, erc20Abi, "decimals"))).toBe("execution reverted");
+    });
+
+    it("a contract's own words are one line of at most 300 characters, without control or invisible ones", async () => {
+      const words = `Send\u0000 to\r\n\u001b[31mme\u202e now ${"x".repeat(400)}`;
+      const shown = "Send to [31mme now ";
+      expect(revertReason(await readReverting(errorData(words), erc20Abi, "decimals"))).toBe(shown + "x".repeat(300 - shown.length));
+      // As the node repeats them in its own message.
+      const said = new BaseError("refused", { details: `execution reverted: a\u0007b\u2028c ${"y".repeat(400)}` });
+      expect(rpcReason(said)).toBe(`execution reverted: a b c ${"y".repeat(400)} (refused)`.slice(0, 300));
     });
 
     it("a custom error of the vault reads with its name and arguments, whether or not the read's ABI declares it", async () => {

@@ -1851,16 +1851,18 @@ describe("stock trading hours: stock legs buy during the US session, the rest of
 // =====================================================================================================================
 
 describe("paper and live on a real network's code path (Sepolia, answered by an in-memory simulator)", () => {
+  const SWITCHED_OFF = "Live trading is off, so this was not signed; nothing was sent";
   const paperNote = (id: string) => logged("executor.paper", id).map((ev) => ev.message.split(" — ")[0]);
 
   describe("when the environment does not allow live trading", () => {
     onApp({ testnet: true });
 
-    it("only paper-trades, even with the owner's switch on live: simulated, never signed", async () => {
+    it("only paper-trades, even with the owner's switch on live: simulated, never signed; what was confirmed live fails", async () => {
       const w = await wallet("sepolia");
       app.store.updateSettings({ tradingMode: "live" }); // e.g. left on from a run that allowed it
       const sign = vi.spyOn(testnet!, "sign");
-      const e = queue(w);
+      expect(await drive(queue(w).id)).toMatchObject({ status: "failed", error: SWITCHED_OFF, txs: [] });
+      const e = queue(w, { params: { runMode: "paper" } });
       const done = await drive(e.id);
       expect(done).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
       expect(done.actualOut).toBe(done.expectedOut);
@@ -1900,6 +1902,24 @@ describe("paper and live on a real network's code path (Sepolia, answered by an 
       expect(await drive(e.id)).toMatchObject({ status: "confirmed", mode: "paper", txs: [] });
       expect(sign).not.toHaveBeenCalled();
     });
+
+    it.each(["manual_buy", "withdraw"] as const)(
+      "a %s confirmed live is never filled on paper after live was switched off; it can be retried",
+      async (kind) => {
+        const w = await wallet("sepolia");
+        live();
+        const e = queue(w, { kind, mode: "live", ...(kind === "withdraw" ? { assetOut: null, toAddress: COLD } : {}) });
+        paper();
+        const before = await testnet!.getBalance(w.address, NATIVE);
+        expect(await drive(e.id)).toMatchObject({ status: "failed", mode: "live", error: SWITCHED_OFF, actualOut: null, txs: [] });
+        expect(paperNote(e.id)).toEqual([]);
+        expect(await testnet!.getBalance(w.address, NATIVE)).toBe(before);
+        live();
+        addToBook("sepolia", COLD);
+        expect((await call("POST", `/api/executions/${e.id}/retry`)).status).toBe(200);
+        expect(await drive(e.id)).toMatchObject({ status: "confirmed", mode: "live", txs: [expect.objectContaining({ state: "confirmed" })] });
+      },
+    );
 
     it.each(["manual_buy", "withdraw"] as const)("a %s queued before the mode was stored fails instead of signing live", async (kind) => {
       const w = await wallet("sepolia");

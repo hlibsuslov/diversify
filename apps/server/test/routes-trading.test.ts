@@ -1174,6 +1174,7 @@ describe("transfers between the owner's wallets an agent asks for", () => {
     const sent = withdrawalsOf(from.id);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ toAddress: to.address, amountIn: (E18 / 2n).toString() });
+    expect(sent[0]!.params.ownersSend).toBeUndefined(); // the wallet is not shared for it (ADR 0035)
     expect((await call("POST", `/api/transfer-requests/${asked.body.id}/approve`, {})).status).toBe(409);
   });
 

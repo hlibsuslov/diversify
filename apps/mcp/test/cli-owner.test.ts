@@ -9,7 +9,7 @@ import type { ConfigFiles } from "../src/cli/credentials.ts";
 import { ownerCommands, valueText } from "../src/cli/owner-commands.ts";
 import { allCommands, runCli, type CliIo } from "../src/cli/run.ts";
 import { createTools } from "../src/tools.ts";
-import { fakeApi } from "./helpers.ts";
+import { fakeApi, USDC } from "./helpers.ts";
 
 const PASSWORD = "canary-password-never-printed";
 const TOKEN = "canary-session-never-printed";
@@ -246,6 +246,18 @@ describe("the owner's commands", () => {
       },
     ]);
     expect((await cli([...send, "--yes"], money)).writes).toHaveLength(1);
+  });
+  it("several assets go in one request: all of one that has no amount, the amount of the other", async () => {
+    const many = ["withdraw-many", "--wallet-id", "5b1e0000-0000-4000-8000-0000000000a1", "--to", TO, "--assets", USDC, "--assets", "native=0.25"];
+    const engine = { ...money, "POST /api/withdraw/group": { body: { groupId: "g1", state: "sending" } } };
+    expect(await cli(many, engine)).toMatchObject({ code: 3, writes: [] });
+    const items = [
+      { asset: USDC, amount: "max" },
+      { asset: "native", amount: "250000000000000000" },
+    ];
+    expect((await cli([...many, "--yes", "--idempotency-key", "send-one-1"], engine)).writes).toMatchObject([
+      { path: "/api/withdraw/group", body: { to: TO, items, confirm: true, groupId: "send-one-1" } },
+    ]);
   });
   it("a new address takes the master password: asked for, piped in, never on the command line", async () => {
     const fresh = [...send, "--new-address", "--save-as", "Cold"];

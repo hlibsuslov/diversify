@@ -48,6 +48,22 @@ export interface Sweep {
   coin: bigint;
 }
 
+/** One asset of a send, as the chain tells it. Fees are of a transaction of its own, as in `TransferFee`, without the rent. */
+export interface TransferFacts extends TransferFee {
+  asset: string;
+  /** What a transfer can send of it (Solana: what its associated token account holds). */
+  balance: bigint;
+  /** Why no transfer of it to this recipient goes through, whatever the amount. */
+  blocked: { code: "frozen" | "transfer_hook" | "not_transferable"; detail: string } | null;
+  /**
+   * What the token keeps of what arrives; null: nothing. Token-2022 says it in the mint ("changing" while two rates are set and which one
+   * applies depends on the epoch); an EVM contract may keep a part and says so nowhere ("unknown").
+   */
+  withheld: { bps: number; max: bigint } | "changing" | "unknown" | null;
+  /** The rent of the recipient's token account this transfer opens; 0 when there is one. */
+  rent: bigint;
+}
+
 export interface ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind;
@@ -96,6 +112,15 @@ export interface ChainDriver {
   parallelBuys?(assetIn: string): number;
   /** Tokens one transaction may send to one recipient (ADR 0015); 0 or absent: each goes in a transaction of its own. */
   readonly sweepMax?: number;
+  /**
+   * Transfers of one send that may wait on the chain together, each on the nonce after the one before it (ADR 0035). Absent on chains
+   * without nonces, where `sweepMax` puts several into one transaction.
+   */
+  readonly queuedTransfers?: number;
+  /** With `queuedTransfers`: the most of its sender's coin a signed transaction may take, its value included. */
+  maxCost?(signed: SignedTx): bigint;
+  /** The part of a transaction's fee that does not depend on what it does (Solana, per signature): transfers that share one pay it once. */
+  readonly baseFee?: bigint;
   /**
    * One transaction, all or nothing, that sends each of `items` (different tokens) to `to`, opening its accounts where needed. An item it
    * can't carry is named in `alone`; one that only found no room is in neither list and goes with a later one.
@@ -169,8 +194,11 @@ export interface ChainDriver {
    */
   buildInstructions?(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx>;
 
-  /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
-  simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult>;
+  /**
+   * Dry run against current chain state (eth_call/estimateGas, simulateTransaction), at the fee level it will be signed at: a Solana wallet
+   * that sends all of its SOL is refused when the dry run pays less than the signed one would, as what it leaves is under the rent minimum.
+   */
+  simulate(tx: PreparedTx, wallet: string, opts?: FeeOptions & ReadOptions): Promise<SimulationResult>;
   /** Sign locally. Returns the hash before broadcast so the engine can persist it (idempotent recovery). */
   sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx>;
   /**
@@ -223,6 +251,12 @@ export interface ChainDriver {
    * depend on the amount, so drivers probe it with a 1-unit transfer.
    */
   estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee>;
+  /**
+   * What a send of `assets` (the coin included) from `wallet` to `to` has to know, read for all of them in as few requests as the chain
+   * allows and in the order asked: one request per asset is what makes a send of many slow (ADR 0035). `atHeight`: a node that has not
+   * seen that height yet is not believed.
+   */
+  transferFacts(wallet: string, to: string, assets: readonly string[], level: FeeLevel, opts?: { atHeight?: bigint }): Promise<TransferFacts[]>;
   /**
    * Solana only: the wallet's token accounts, both token programs (SPL Token and Token-2022), with what decides whether one can be
    * closed. Read from the chain every call.
@@ -320,6 +354,12 @@ export interface SignOptions extends FeeOptions, ReadOptions {
    * again to sign, so it may have moved since the cost was checked: over this nothing is signed.
    */
   maxFee?: bigint;
+  /**
+   * EVM only: refuse (CoinShort) unless the sender's coin covers this transaction at its ceiling price beside `cost`, the most its transactions
+   * that still wait may take (maxCost). A node refuses one it isn't covered for, however often it is sent, and its nonce is taken by then.
+   * `atHeight`: never judged by a node behind it, which would count coin that is spent.
+   */
+  waiting?: { cost: bigint; atHeight?: bigint };
   /** Called once everything is read, right before the key signs; throws to refuse. For a switch turned off while the chain answered. */
   beforeSign?: () => void;
 }
@@ -569,6 +609,17 @@ export interface ProgramInstruction {
 /** sign() refused: the fee market is too close to SignOptions.maxFee. Nothing was signed; it can be tried again. */
 export class FeeOverCeiling extends Error {}
 
+/** sign() refused: the sender's coin doesn't cover SignOptions.waiting and this transaction, whose network fee may be `fee`. Nothing was signed. */
+export class CoinShort extends Error {
+  readonly held: bigint;
+  readonly fee: bigint;
+  constructor(held: bigint, fee: bigint) {
+    super("The wallet's coin does not cover this transaction and the ones before it");
+    this.held = held;
+    this.fee = fee;
+  }
+}
+
 export interface PreparedTx {
   /** What the tx does, for logs and UI ("approve", "swap", "transfer"). */
   label: string;
@@ -704,7 +755,16 @@ export interface BroadcastResult {
 
 export type TxStatus =
   | { state: "pending" }
-  | { state: "confirmed"; fee: bigint; height: bigint; amountOut: bigint | null /** As `watch.also`, in its order. */; alsoOut?: (bigint | null)[] }
+  | {
+      state: "confirmed";
+      fee: bigint;
+      height: bigint;
+      amountOut: bigint | null;
+      /** As `watch.also`, in its order. */
+      alsoOut?: (bigint | null)[];
+      /** With `watch.also`: the part of `fee` that was rent of an account opened for `watch.asset`, then for each of `also`. */
+      rents?: bigint[];
+    }
   | {
       state: "failed";
       fee: bigint | null;

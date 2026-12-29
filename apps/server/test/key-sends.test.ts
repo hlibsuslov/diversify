@@ -22,6 +22,7 @@ import { createApp, type App } from "../src/app.ts";
 import { MOCK_TOKENS } from "../src/chains/mock/driver.ts";
 import { loadConfig } from "../src/config.ts";
 import { keySendLimit, keySendOf } from "../src/engine/key-sends.ts";
+import { isOwnersSend } from "../src/engine/wallet-work.ts";
 
 // ADR 0009: a `full` API key sends a wallet's free balance to the owner's wallets or the address book, previewed first, within the
 // owner's daily cap; everything else that decides where money goes stays the owner's.
@@ -118,6 +119,9 @@ describe("who may do what", () => {
   /** Every route that decides where money goes or who gets in: no key, whatever its scope. */
   const OWNER_ONLY: [string, string][] = [
     ["POST", "/api/withdraw"],
+    ["POST", "/api/withdraw/group"],
+    ["POST", "/api/withdraw/group/estimate"],
+    ["GET", "/api/withdraw/group/x"],
     ["POST", "/api/wallets/x/withdraw-estimate"],
     ["POST", "/api/wallets/x/close-token-accounts"],
     ["DELETE", "/api/wallets/x"],
@@ -356,6 +360,8 @@ describe("execute", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ repeated: false, execution: { kind: "withdraw", amountIn: USD(100).toString(), toAddress: COLD } });
     expect(res.body.limit.usedUsd).toBeGreaterThan(100);
+    // Only what the owner sends may share the wallet (ADR 0035).
+    expect(isOwnersSend(app.store.getExecution(res.body.execution.id)!)).toBe(false);
     const [e] = events("withdraw.apikey");
     expect(e).toMatchObject({
       level: "warn",

@@ -2,7 +2,7 @@ import { BaseError, createPublicClient, defineChain, fallback, http, TimeoutErro
 import type { Chain, Transport } from "viem";
 import type { EvmChainKey } from "./dexes.ts";
 
-const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
+export const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
 
 /**
  * Own minimal chain definitions instead of `import { mainnet, ... } from "viem/chains"`: that barrel loads ~800 chain

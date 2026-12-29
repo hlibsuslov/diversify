@@ -14,6 +14,7 @@ import { formatFeeUsd, shortMiddle } from "@/lib/format";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { serverText } from "@/lib/i18n/server-text";
 import { Notice } from "@/components/common/notice";
+import { StepActions } from "./send-step-actions";
 import type { Destination } from "./send-recipient";
 import { canRetry, feeText, sendMood, transferOutcome, transferPhase, type Planned, type TransferOutcome, type TransferPhase } from "./send-model";
 
@@ -106,7 +107,7 @@ export function SendResult({
   const single = sent.length === 1 ? sent[0] : undefined;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-3">
       <div aria-live="polite">
         <Notice
           tone={tone}
@@ -121,22 +122,22 @@ export function SendResult({
         )}
       </div>
 
-      <dl className="flex flex-col divide-y rounded-xl border bg-card text-sm">
+      <dl className="flex flex-col gap-1.5 text-sm">
         {dest && (
-          <div className="flex items-start justify-between gap-4 px-4 py-3">
+          <div className="flex items-start justify-between gap-4">
             <dt className="text-muted-foreground">{t("wallets.transfer.recipient")}</dt>
-            <dd className="min-w-0 text-right">
-              <span className="block font-medium">{dest.label}</span>
-              <span className="font-mono text-xs text-muted-foreground">{shortMiddle(dest.address, 6, 6)}</span>
+            <dd className="min-w-0 text-right wrap-anywhere">
+              <span className="font-medium">{dest.label}</span>
+              <span className="ml-2 inline-block font-mono text-xs text-muted-foreground">{shortMiddle(dest.address, 6, 6)}</span>
             </dd>
           </div>
         )}
-        <div className="flex items-center justify-between gap-4 px-4 py-3">
+        <div className="flex items-center justify-between gap-4">
           <dt className="text-muted-foreground">{t("wallets.transfer.network")}</dt>
           <dd>{chain.name}</dd>
         </div>
         {feeNative !== null && (
-          <div className="flex items-start justify-between gap-4 px-4 py-3">
+          <div className="flex items-start justify-between gap-4">
             <dt className="text-muted-foreground">{t("wallets.transfer.feePaid")}</dt>
             <dd className="text-right tabular-nums">
               {feeText(feeNative, chain.nativeDecimals)} {chain.nativeSymbol}
@@ -146,33 +147,39 @@ export function SendResult({
         )}
       </dl>
 
-      <ul className="flex flex-col divide-y" aria-label={t("wallets.transfer.progress")}>
+      {/* What the keyboard reaches scrolls clear of the fixed strip below. */}
+      <ul className="flex flex-col divide-y border-t [&_:is(a,button,summary)]:scroll-mb-20" aria-label={t("wallets.transfer.progress")}>
         {sent.map((s, i) => {
           const ex = current[i] ?? s.queued;
           const phase = phases[i] ?? "queued";
           const amount = BigInt(ex.amountIn);
           return (
-            <li key={ex.id} data-phase={phase} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
-              <div className="flex min-w-0 items-center gap-2">
+            <li key={ex.id} data-phase={phase} className="flex flex-col gap-1 py-1">
+              <div className="flex min-h-10 min-w-0 items-center gap-2">
                 <TokenIcon chain={wallet.chain} asset={s.asset} symbol={s.symbol} size="sm" />
-                <span className="min-w-0 flex-1 truncate font-medium tabular-nums">
+                <span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium tabular-nums">
                   {formatUnits(amount, s.decimals, 6)} {s.symbol}
                 </span>
-                <FinancialStatus state={PHASE_STATE[phase]} className="shrink-0 text-xs">
+                <FinancialStatus state={PHASE_STATE[phase]} className="max-w-[45%] shrink-0 text-xs [&>span]:whitespace-normal [&>span]:wrap-anywhere">
                   {t(PHASE_LABEL[phase])}
                 </FinancialStatus>
+                {ex.txHash && ex.chain !== "mock" && (
+                  <Button asChild variant="ghost" size="icon" className="-mr-2 shrink-0 text-link">
+                    <a
+                      href={explorerUrl(ex.chain, "tx", ex.txHash)}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      aria-label={`${t("wallets.transfer.viewExplorer")} · ${s.symbol}`}
+                      title={t("wallets.transfer.viewExplorer")}
+                    >
+                      <ArrowUpRightIcon aria-hidden="true" />
+                    </a>
+                  </Button>
+                )}
               </div>
               {amount < s.amount && <p className="text-xs text-muted-foreground">{t("wallets.transfer.sentMinusFee")}</p>}
-              {(ex.txHash || canRetry(ex) || ex.error) && (
+              {(canRetry(ex) || ex.error) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  {ex.txHash && ex.chain !== "mock" && (
-                    <Button asChild variant="link" size="sm" className="h-auto p-0 text-xs">
-                      <a href={explorerUrl(ex.chain, "tx", ex.txHash)} target="_blank" rel="noreferrer noopener">
-                        {t("wallets.transfer.viewExplorer")}
-                        <ArrowUpRightIcon data-icon="inline-end" />
-                      </a>
-                    </Button>
-                  )}
                   {canRetry(ex) && (
                     <Button
                       variant="outline"
@@ -203,14 +210,14 @@ export function SendResult({
           {t("wallets.transfer.someNotQueued")} {error}
         </FieldError>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button asChild variant="outline">
+      <StepActions>
+        <Button asChild variant="outline" className="max-sm:text-center max-sm:leading-tight max-sm:whitespace-normal">
           <Link to="/activity?type=withdraw" onClick={onClose}>
             {t("wallets.transfer.openActivity")}
           </Link>
         </Button>
         <Button onClick={onClose}>{t("common.done")}</Button>
-      </div>
+      </StepActions>
     </div>
   );
 }

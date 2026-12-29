@@ -792,7 +792,11 @@ describe("control tool handlers", () => {
     const ok = await tool("set_strategy_enabled").call({ strategyId: "s1", enabled: true }, ctx);
     expect(calls[0]?.body).toEqual({ enabled: true });
     expect(ok.isError).toBeUndefined();
-    expect(textOf(ok)).toBe(noted("Strategy «Weekly blue chips» [id s1] is now ENABLED. The engine is in LIVE mode: this strategy can now spend real funds."));
+    expect(textOf(ok)).toBe(
+      noted(
+        "Strategy «Weekly blue chips» [id s1] is now ENABLED. Its wallet is w1; what it buys stays there. The engine is in LIVE mode: this strategy can now spend real funds.",
+      ),
+    );
 
     status = 403;
     const denied = await tool("set_strategy_enabled").call({ strategyId: "s1", enabled: false }, ctx);

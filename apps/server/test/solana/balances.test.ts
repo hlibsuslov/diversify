@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractDeposits, receivedAmount, type ParsedTransaction } from "../../src/chains/solana/balances.ts";
+import { extractDeposits, openedRent, receivedAmount, WSOL_MINT, type ParsedTransaction } from "../../src/chains/solana/balances.ts";
 import { addr, JUP, parsedTx, sig, TOKEN_PROGRAM, USDC } from "./helpers.ts";
 
 const WALLET = addr(1);
@@ -147,6 +147,38 @@ describe("extractDeposits", () => {
   it("is deterministic: the same transaction always yields the same deposit ids", () => {
     const tx = asTx({ slot: 9, signers: [SENDER], others: [WALLET], pre: [1, 1], post: [1, 8] });
     expect(extractDeposits(sig(13), tx, WALLET)).toEqual(extractDeposits(sig(13), tx, WALLET));
+  });
+});
+
+describe("openedRent", () => {
+  const RENT = 2_039_280;
+  const [THEIRS, NEW_ATA, WSOL_ATA] = [addr(20), addr(21), addr(22)];
+  const send = (dust: number) =>
+    asTx({
+      slot: 102,
+      signers: [WALLET],
+      others: [WALLET_ATA, NEW_ATA, WSOL_ATA, OTHER_ATA],
+      pre: [sol(1), RENT, dust, 0, RENT],
+      post: [sol(1) - 5_000 - (RENT - dust) - RENT, RENT, RENT, RENT + 700, RENT],
+      preTokens: [
+        { accountIndex: 1, mint: USDC, owner: WALLET, amount: 500 },
+        { accountIndex: 4, mint: JUP, owner: THEIRS, amount: 9 },
+      ],
+      postTokens: [
+        { accountIndex: 1, mint: USDC, owner: WALLET, amount: 400 },
+        { accountIndex: 2, mint: USDC, owner: THEIRS, amount: 100 },
+        { accountIndex: 3, mint: WSOL_MINT, owner: THEIRS, amount: 700 },
+        { accountIndex: 4, mint: JUP, owner: THEIRS, amount: 10 },
+      ],
+    }).meta!;
+
+  it("the coin put into an account that was not there: not one that was, nor the wrapped SOL that was sent into it", () => {
+    expect([USDC, WSOL_MINT, JUP].map((mint) => openedRent(send(0), THEIRS, mint))).toEqual([BigInt(RENT), BigInt(RENT), 0n]);
+    expect(openedRent(send(0), WALLET, USDC)).toBe(0n);
+  });
+
+  it("coin that lay at its address before came off the price", () => {
+    expect(openedRent(send(1_000), THEIRS, USDC)).toBe(BigInt(RENT - 1_000));
   });
 });
 
