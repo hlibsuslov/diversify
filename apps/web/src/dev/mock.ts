@@ -133,6 +133,7 @@ import { MockChecks } from "./mock-checks";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
+import { fillSendWallets, sendPlanner } from "./mock-send";
 import { createActivityMock } from "./mock-activity";
 import { applyBasketScenario } from "./mock-baskets";
 import { buildMockAssetHistory, buildMockPortfolio } from "./mock-portfolio";
@@ -208,6 +209,8 @@ function syncRpcHosts() {
 applyBasketScenario(flags, db);
 if (showcase) applyShowcase(db);
 if (flags.has("live")) db.settings.tradingMode = "live";
+if (flags.has("send-many")) fillSendWallets(db);
+const planSend = flags.has("send-many") ? sendPlanner(flags) : null;
 const scene = moveScene(flags);
 if (scene && !empty) applyMoveScene(db, scene);
 if (flags.has("small")) {
@@ -353,10 +356,11 @@ function settle(ex: Execution, to: Execution["status"], delay = 1400, error?: st
     ex.status = to;
     ex.updatedAt = new Date().toISOString();
     if (error) ex.error = error;
+    if (to === "submitted") ex.txHash = `0x${seed.hex(64)}`;
     if (to === "confirmed") {
       // A close returns the rent: that is its output, as measured on the receipt.
       ex.actualOut = ex.kind === "close_accounts" ? ex.amountIn : ex.expectedOut;
-      ex.txHash = `0x${seed.hex(64)}`;
+      ex.txHash ??= `0x${seed.hex(64)}`;
       ex.feeUsd = 1.42;
       closing.get(ex.id)?.();
     }
@@ -395,8 +399,15 @@ function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "w
   db.executions.unshift(ex);
   emit({ type: "execution", execution: { ...ex } });
   if (ex.status === "pending") {
+    const plan = ex.kind === "withdraw" ? planSend?.(ex) : undefined;
     if (failWith) settle(ex, "failed", 1400, failWith);
-    else settle(ex, "confirmed");
+    else if (plan?.fails) {
+      ex.fundsStatus = "NOT_SENT";
+      settle(ex, "failed", plan.sentIn, "The recipient's token account is frozen; nothing was sent");
+    } else if (plan) {
+      settle(ex, "submitted", plan.sentIn);
+      settle(ex, "confirmed", plan.endsIn);
+    } else settle(ex, "confirmed");
   }
   return ex;
 }
