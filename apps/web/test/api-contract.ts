@@ -142,6 +142,10 @@ import {
   WithdrawEstimate,
   WithdrawEstimateQuery,
   ErrorReport,
+  SendGroup,
+  SendGroupEstimate,
+  SendGroupEstimateRequest,
+  SendGroupRequest,
 } from "@diversify/shared";
 import { z } from "zod";
 import { LANE_STUCK_PAID_TX } from "../src/dev/mock-data.ts";
@@ -214,6 +218,14 @@ async function convertSetup(s: Seed, call: MockCall) {
 const solanaWallet = (s: Seed) => pick(s.wallets, "Solana wallet with a key", (w) => w.chain === "solana" && w.hasKey);
 const keyWallet = (s: Seed) => pick(s.wallets, "Ethereum wallet with a key", (w) => w.chain === "ethereum" && w.hasKey);
 const fundedStrategy = (s: Seed) => pick(s.strategies, "strategy with money in its pot", (st) => (st.state.potUsd ?? 0) > 0);
+/** A token and the coin of the sender, all that is free of each, to a saved address. */
+const groupSend = (s: Seed) => {
+  const w = keyWallet(s);
+  const to = pick(s.book, "Ethereum address book entry", (e) => e.chain === w.chain).address;
+  const items = [ethToken(s).address, NATIVE].map((asset) => ({ asset, amount: "max" }));
+  return { walletId: w.id, to, items, groupId: "contract-group", confirm: true };
+};
+
 const ethToken = (s: Seed) => pick(s.tokens, "Ethereum token", (t) => t.chain === "ethereum");
 const strategyInput = (s: Strategy) => StrategyInput.parse(s);
 const basketInput = (b: Basket) => BasketInput.parse(b);
@@ -641,6 +653,41 @@ export const ROUTES: Record<string, RouteContract> = {
         { path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: "10000000000000000", to, confirm: true } },
         { path: "/withdraw", body: { walletId: w.id, asset: NATIVE, amount: freeCoin.toString(), to, confirm: true } },
       ];
+    },
+  },
+  "POST /withdraw/group/estimate": {
+    declared: "SendGroupEstimate",
+    schema: SendGroupEstimate,
+    input: SendGroupEstimateRequest,
+    samples: (s) => {
+      const { walletId, to, items } = groupSend(s);
+      return [
+        { path: "/withdraw/group/estimate", body: { walletId, to, items } },
+        // More of the coin than is free, and of a token than the wallet holds: refused by name in the answer.
+        { path: "/withdraw/group/estimate", body: { walletId, to, items: items.map(({ asset }) => ({ asset, amount: `1${"0".repeat(30)}` })) } },
+      ];
+    },
+  },
+  "POST /withdraw/group": {
+    declared: "SendGroup",
+    schema: SendGroup,
+    input: SendGroupRequest,
+    samples: (s) => {
+      const body = groupSend(s);
+      // The same request again returns the same group.
+      return [
+        { path: "/withdraw/group", body },
+        { path: "/withdraw/group", body },
+      ];
+    },
+  },
+  "GET /withdraw/group/:groupId": {
+    declared: "SendGroup",
+    schema: SendGroup,
+    samples: async (s, call) => {
+      const body = groupSend(s);
+      await call("POST", "/withdraw/group", body);
+      return [{ path: `/withdraw/group/${body.groupId}` }];
     },
   },
   "GET /wallets/:id/withdraw-estimate": {
