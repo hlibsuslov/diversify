@@ -169,8 +169,11 @@ export interface ChainDriver {
    */
   buildInstructions?(wallet: string, label: string, instructions: ProgramInstruction[], spend?: { mint: string; amount: bigint }): Promise<PreparedTx>;
 
-  /** Dry run against current chain state (eth_call/estimateGas, simulateTransaction). */
-  simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult>;
+  /**
+   * Dry run against current chain state (eth_call/estimateGas, simulateTransaction), at the fee level it will be signed at: a Solana wallet
+   * that sends all of its SOL is refused when the dry run pays less than the signed one would, as what it leaves is under the rent minimum.
+   */
+  simulate(tx: PreparedTx, wallet: string, opts?: FeeOptions & ReadOptions): Promise<SimulationResult>;
   /** Sign locally. Returns the hash before broadcast so the engine can persist it (idempotent recovery). */
   sign(tx: PreparedTx, key: SecretKey, opts?: SignOptions): Promise<SignedTx>;
   /**

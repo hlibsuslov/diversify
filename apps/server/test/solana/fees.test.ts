@@ -7,10 +7,11 @@ import {
   getTransactionMessageComputeUnitPrice,
 } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NATIVE } from "@diversify/shared";
 import type { FeeLevel, PreparedTx, SwapQuote } from "../../src/chains/types.ts";
 import { receivedAmount, WSOL_MINT } from "../../src/chains/solana/balances.ts";
 import { generateSolanaKey } from "../../src/chains/solana/keys.ts";
-import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
+import { addr, driver, JUP, json, mockNetwork, parsedTx, rpcContext, simulation, TOKEN_PROGRAM, USDC, WSOL } from "./helpers.ts";
 import { jupiterLikeTx } from "./helpers.ts";
 
 afterEach(() => {
@@ -379,5 +380,33 @@ describe("Jupiter request spacing", () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("sending all of the wallet's SOL", () => {
+  const BALANCE = 40_699_364n;
+  /** Mainnet's answer on 2026-12-29 to the transfer of all but 5,020 lamports: refused with the base fee alone, which leaves 20. */
+  const network = () =>
+    mockNetwork({
+      rpc: {
+        getLatestBlockhash: () => rpcContext({ blockhash: addr(7), lastValidBlockHeight: 1_000 }),
+        getFeeForMessage: () => rpcContext(5_000),
+        simulateTransaction: ([raw]) => {
+          const message = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(String(raw))).messageBytes);
+          if (!("instructions" in message)) throw new Error("unknown message version");
+          const data = message.instructions.map((i) => Buffer.from(i.data ?? []));
+          const priority = data.some((d) => d[0] === 3 && d.length === 9) ? 20n : 0n;
+          const left = BALANCE - data.find((d) => d.length === 12)!.readBigUInt64LE(4) - 5_000n - priority;
+          return simulation(left === 0n || left >= 890_880n ? {} : { err: { InsufficientFundsForRent: { account_index: 0 } } });
+        },
+      },
+    });
+
+  it("is simulated with the fee it will be signed with, which leaves nothing on the account", async () => {
+    network();
+    const d = driver();
+    const [tx] = await d.buildTransfer(addr(9), NATIVE, addr(10), BALANCE - 5_020n);
+    expect(await d.simulate(tx!, addr(9), { feeLevel: "standard" })).toMatchObject({ ok: true });
+    expect(await d.simulate(tx!, addr(9), { feeLevel: "economy" })).toMatchObject({ ok: false });
   });
 });
