@@ -12,7 +12,7 @@ import {
   type PegPrice,
 } from "@diversify/shared";
 import { relayStable } from "../chains/relay/contracts.ts";
-import { RELEASED_LANE, type Store, type StrategyRow } from "../db/store.ts";
+import { type CreditRow, RELEASED_LANE, type Store, type StrategyRow } from "../db/store.ts";
 import { isRelayChain } from "./bridge-relay.ts";
 import { owedGroups, type Group } from "./lane-waits.ts";
 import { strategyChains } from "./lanes.ts";
@@ -82,6 +82,25 @@ interface Pick {
   sum: bigint;
 }
 
+/** Whether a credit is the only one of its kind, which the books find by where it came from: it is never cut or joined to another. */
+export const isSingle = (store: Store, id: string): boolean =>
+  store.db
+    .prepare(
+      `SELECT 1 FROM credits c WHERE c.id = ? AND (c.source_execution_id IS NOT NULL OR c.converted_from IS NOT NULL OR c.transferred_from IS NOT NULL
+       OR EXISTS (SELECT 1 FROM key_funding k WHERE k.credit_id = c.id))`,
+    )
+    .get(id) !== undefined;
+
+/** Whether the deposit's one part for `lane` exists and is no longer open to join, so no more of the deposit can be owed to that lane. */
+export const isShut = (store: Store, c: CreditRow, lane: ChainKey): boolean =>
+  c.depositId !== null &&
+  store.db
+    .prepare(
+      `SELECT 1 FROM credits c WHERE c.deposit_id = ? AND c.strategy_id = ? AND c.reserved_for_lane = ?
+       AND (c.batch_id IS NOT NULL OR c.reserved_for IS NOT NULL OR c.wallet_id != ? OR c.asset != ?)`,
+    )
+    .get(c.depositId, c.strategyId, lane, c.walletId, c.asset) !== undefined;
+
 /**
  * Up to `target` of a group's credits, in the group's units, no more. A credit that is the only one of its kind (a refund, a withdrawal's
  * change, a conversion's output, what an API key put in) is taken whole or not at all: the books find it by where it came from.
@@ -89,17 +108,9 @@ interface Pick {
  * part for that lane is no longer open to join (a deposit has one credit per lane).
  */
 function pickUpTo(store: Store, g: Group, target: bigint, pointAt?: ChainKey): Pick {
-  const single = store.db.prepare(
-    `SELECT 1 FROM credits c WHERE c.id = ? AND (c.source_execution_id IS NOT NULL OR c.converted_from IS NOT NULL OR c.transferred_from IS NOT NULL
-     OR EXISTS (SELECT 1 FROM key_funding k WHERE k.credit_id = c.id))`,
-  );
-  const shut = store.db.prepare(
-    `SELECT 1 FROM credits c WHERE c.deposit_id = ? AND c.strategy_id = ? AND c.reserved_for_lane = ?
-     AND (c.batch_id IS NOT NULL OR c.reserved_for IS NOT NULL OR c.wallet_id != ? OR c.asset != ?)`,
-  );
   const rows = g.credits
-    .map((c) => ({ c, amount: BigInt(c.amount), single: single.get(c.id) !== undefined }))
-    .filter((r) => !pointAt || (!r.single && !(r.c.depositId && shut.get(r.c.depositId, r.c.strategyId, pointAt, r.c.walletId, r.c.asset))));
+    .map((c) => ({ c, amount: BigInt(c.amount), single: isSingle(store, c.id) }))
+    .filter((r) => !pointAt || (!r.single && !isShut(store, r.c, pointAt)));
   const out: Pick = { whole: [], part: null, sum: 0n };
   // Those that can't be split first, while there is most room for them.
   for (const r of [...rows.filter((x) => x.single), ...rows.filter((x) => !x.single)]) {
@@ -113,9 +124,9 @@ function pickUpTo(store: Store, g: Group, target: bigint, pointAt?: ChainKey): P
   return out;
 }
 
-/** Takes `amount` off an open credit owed to `lane` and writes it as a credit of its own beside it, under `as`. */
-function splitOff(store: Store, id: string, amount: bigint, lane: ChainKey, as: string): void {
-  const row = store.db.prepare("SELECT amount FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?").get(id, lane) as
+/** Takes `amount` off an open credit reserved as `lane` (null: its own lane's) and writes it as a credit of its own beside it, under `as`. */
+function splitOff(store: Store, id: string, amount: bigint, lane: string | null, as: string): void {
+  const row = store.db.prepare("SELECT amount FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for_lane IS ?").get(id, lane) as
     | { amount: string }
     | undefined;
   if (!row || BigInt(row.amount) <= amount) throw new Error(CHANGED);
@@ -138,12 +149,12 @@ function giveBack(store: Store, pick: Pick, toChain: ChainKey): void {
 }
 
 /**
- * Makes one credit, or `part` of it, owed to `to` instead of `from`. A deposit has one credit per lane, so where it already has an
+ * Makes one credit, or `part` of it, owed to `to` instead of `from` (as stored: null or `released:` is its own lane's). A deposit has one credit per lane, so where it already has an
  * open one for `to` the money joins that one; nothing but the lane it is owed to changes.
  */
-function pointAt(store: Store, id: string, part: bigint | null, from: ChainKey, to: ChainKey): void {
+export function pointAt(store: Store, id: string, part: bigint | null, from: string | null, to: ChainKey): void {
   const c = store.db
-    .prepare("SELECT amount, deposit_id, strategy_id FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for IS NULL AND reserved_for_lane = ?")
+    .prepare("SELECT amount, deposit_id, strategy_id FROM credits WHERE id = ? AND batch_id IS NULL AND reserved_for IS NULL AND reserved_for_lane IS ?")
     .get(id, from) as { amount: string; deposit_id: string | null; strategy_id: string } | undefined;
   if (!c || (part !== null && BigInt(c.amount) <= part)) throw new Error(CHANGED);
   const joins = c.deposit_id
@@ -158,7 +169,7 @@ function pointAt(store: Store, id: string, part: bigint | null, from: ChainKey, 
       splitOff(store, id, part, from, to);
       return;
     }
-    const moved = store.db.prepare("UPDATE credits SET reserved_for_lane = ? WHERE id = ? AND batch_id IS NULL AND reserved_for_lane = ?").run(to, id, from);
+    const moved = store.db.prepare("UPDATE credits SET reserved_for_lane = ? WHERE id = ? AND batch_id IS NULL AND reserved_for_lane IS ?").run(to, id, from);
     if (moved.changes !== 1) throw new Error(CHANGED);
     return;
   }

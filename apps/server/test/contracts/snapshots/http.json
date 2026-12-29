@@ -209,6 +209,19 @@
    "read": true
   },
   {
+   "route": "GET /api/analytics/daily",
+   "response": {
+    "200": "GET /api/analytics/daily 200"
+   },
+   "keys": [
+    "read",
+    "control",
+    "admin",
+    "full"
+   ],
+   "read": true
+  },
+  {
    "route": "GET /api/api-keys",
    "response": {
     "200": "GET /api/api-keys 200"
@@ -6851,6 +6864,63 @@
     "daily",
     "strategies",
     "totals"
+   ],
+   "type": "object"
+  },
+  "GET /api/analytics/daily 200": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "days": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "buys": {
+        "type": "number"
+       },
+       "day": {
+        "type": "string"
+       },
+       "deposits": {
+        "type": "number"
+       },
+       "depositsUsd": {
+        "type": "number"
+       },
+       "failed": {
+        "type": "number"
+       },
+       "feesUsd": {
+        "type": "number"
+       },
+       "volumeUsd": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "day",
+       "buys",
+       "volumeUsd",
+       "feesUsd",
+       "failed",
+       "deposits",
+       "depositsUsd"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "mode": {
+     "enum": [
+      "live",
+      "paper"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "mode",
+    "days"
    ],
    "type": "object"
   },
@@ -18437,6 +18507,22 @@
       ],
       "default": null
      },
+     "depositChains": {
+      "default": [],
+      "items": {
+       "enum": [
+        "ethereum",
+        "bsc",
+        "solana",
+        "sepolia",
+        "bsc-testnet",
+        "solana-devnet",
+        "mock"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
      "destination": {
       "default": {
        "mode": "hold"
@@ -19669,6 +19755,7 @@
      "pricingPolicy",
      "dex",
      "destination",
+     "depositChains",
      "id",
      "lifecycle",
      "closedAt",
@@ -19782,6 +19869,22 @@
       }
      ],
      "default": null
+    },
+    "depositChains": {
+     "default": [],
+     "items": {
+      "enum": [
+       "ethereum",
+       "bsc",
+       "solana",
+       "sepolia",
+       "bsc-testnet",
+       "solana-devnet",
+       "mock"
+      ],
+      "type": "string"
+     },
+     "type": "array"
     },
     "destination": {
      "default": {
@@ -21015,6 +21118,7 @@
     "pricingPolicy",
     "dex",
     "destination",
+    "depositChains",
     "id",
     "lifecycle",
     "closedAt",
@@ -36021,6 +36125,22 @@
      ],
      "default": null
     },
+    "depositChains": {
+     "items": {
+      "enum": [
+       "ethereum",
+       "bsc",
+       "solana",
+       "sepolia",
+       "bsc-testnet",
+       "solana-devnet",
+       "mock"
+      ],
+      "type": "string"
+     },
+     "maxItems": 8,
+     "type": "array"
+    },
     "destination": {
      "default": {
       "mode": "hold"
@@ -36137,6 +36257,25 @@
     "laneTransfers": {
      "default": false,
      "type": "boolean"
+    },
+    "laneWallets": {
+     "additionalProperties": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "propertyNames": {
+      "enum": [
+       "ethereum",
+       "bsc",
+       "solana",
+       "sepolia",
+       "bsc-testnet",
+       "solana-devnet",
+       "mock"
+      ],
+      "type": "string"
+     },
+     "type": "object"
     },
     "maxAssetsPerBuy": {
      "anyOf": [
@@ -36841,6 +36980,22 @@
         }
        ],
        "default": null
+      },
+      "depositChains": {
+       "default": [],
+       "items": {
+        "enum": [
+         "ethereum",
+         "bsc",
+         "solana",
+         "sepolia",
+         "bsc-testnet",
+         "solana-devnet",
+         "mock"
+        ],
+        "type": "string"
+       },
+       "type": "array"
       },
       "destination": {
        "default": {
@@ -38074,6 +38229,7 @@
       "pricingPolicy",
       "dex",
       "destination",
+      "depositChains",
       "id",
       "lifecycle",
       "closedAt",
@@ -42698,6 +42854,22 @@
      ],
      "default": null
     },
+    "depositChains": {
+     "items": {
+      "enum": [
+       "ethereum",
+       "bsc",
+       "solana",
+       "sepolia",
+       "bsc-testnet",
+       "solana-devnet",
+       "mock"
+      ],
+      "type": "string"
+     },
+     "maxItems": 8,
+     "type": "array"
+    },
     "destination": {
      "default": {
       "mode": "hold"
@@ -42810,6 +42982,25 @@
      "maximum": 12,
      "minimum": 0,
      "type": "integer"
+    },
+    "laneWallets": {
+     "additionalProperties": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "propertyNames": {
+      "enum": [
+       "ethereum",
+       "bsc",
+       "solana",
+       "sepolia",
+       "bsc-testnet",
+       "solana-devnet",
+       "mock"
+      ],
+      "type": "string"
+     },
+     "type": "object"
     },
     "maxAssetsPerBuy": {
      "anyOf": [

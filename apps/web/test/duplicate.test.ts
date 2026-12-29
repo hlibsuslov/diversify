@@ -20,7 +20,7 @@ const settings: StrategyInput = {
   name: "Weekly",
   enabled: true,
   walletId: "w_shared",
-  triggerAssets: ["native", USDC],
+  triggerAssets: [USDC],
   percentBps: 2500,
   allocation: { mode: "rotation", period: "month", basketIds: ["b_a", "b_b"], anchor: "2026-03-02T00:00:00.000Z" },
   rebalance: "drift",
@@ -47,6 +47,7 @@ const settings: StrategyInput = {
   stockRules: { tradingHours: "any", maxPremiumPct: 3, closedMarket: "last_close", maxLastClosePremiumPct: null },
   pricingPolicy: "TWENTY_FOUR_SEVEN_VERIFIED",
   dex: "uniswap-v3",
+  depositChains: ["bsc"],
   destination: { mode: "forward", address: EVM, delivery: "direct_or_defer", family: { solana: SOL } },
 };
 
@@ -88,6 +89,11 @@ describe("duplicating a strategy", () => {
       if (NOT_SENT.includes(key)) continue;
       expect(sent[key], key).toEqual(key in CHANGED ? CHANGED[key as keyof typeof CHANGED] : (settings as Record<string, unknown>)[key]);
     }
+  });
+
+  it("keeps the chain's coin among what pays, which only a strategy without other deposit chains can have", () => {
+    const { input } = buildInput(copyStrategyDraft(original({ triggerAssets: ["native", USDC], depositChains: [] }), "c"), families);
+    expect(input?.triggerAssets).toEqual(["native", USDC]);
   });
 
   it("keeps a limit on the last close, the one setting only another pricing policy has", () => {

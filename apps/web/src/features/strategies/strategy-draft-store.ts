@@ -9,9 +9,12 @@ import { draftFromStrategy, emptyDraft, type StrategyDraft } from "./strategy-dr
  * only has as today's default, so a draft does not turn stale at midnight.
  */
 export function strategyBase(s: Strategy): string {
-  const { forwardEvm, forwardSolana, laneTransfers: _createOnly, onClose: _noControl, ...d } = draftFromStrategy(s);
-  // The other families' addresses are in it only when there are some, so a strategy saved before them keeps its fingerprint (and its drafts).
-  const others = forwardEvm || forwardSolana ? { forwardEvm, forwardSolana } : {};
+  const { forwardEvm, forwardSolana, depositChains, depositWalletIds: _unsaved, laneTransfers: _createOnly, onClose: _noControl, ...d } = draftFromStrategy(s);
+  // The other families' addresses and the deposit chains are in it only when there are some, so a strategy saved before them keeps its fingerprint (and its drafts).
+  const others = {
+    ...((forwardEvm || forwardSolana) && { forwardEvm, forwardSolana }),
+    ...(depositChains.length > 0 && { depositChains }),
+  };
   // The same for the fields of a calendar.
   const base: Partial<StrategyDraft> = { ...d };
   if (s.schedule.mode !== "calendar") for (const field of CALENDAR_FIELDS) delete base[field];

@@ -698,6 +698,7 @@ Delete a basket. Delete a basket. It asks for consent.
 
 Create a strategy (always disabled). Create an auto-buy strategy. It asks nothing. For people also `new-strategy`.
 
+- `--lane-wallets <json>`: Which free wallet to use on a chain the strategy has none on yet.
 - `--name <text>` (required): Strategy name, up to 80 characters.
 - `--wallet-id <text>`: Deposit wallet the strategy runs on.
 - `--trigger-assets <a,b,…>`: What pays for the buys.
@@ -728,12 +729,14 @@ Create a strategy (always disabled). Create an auto-buy strategy. It asks nothin
 - `--pricing-policy <STRICT_MARKET_HOURS|EXTENDED_HOURS|ADAPTIVE|TWENTY_FOUR_SEVEN_VERIFIED|ANY_TIME_DEX>`: When and against which price tokenized stocks are bought; crypto legs are unaffected.
 - `--dex <auto|uniswap-v2|uniswap-v3|pancake-v2|pancake-v3|jupiter|mock>`: "auto" (default, best quote across the chain's DEXes) or one DEX id.
 - `--destination <json>`: {"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with).
+- `--deposit-chains <a,b,…>`: Chains the strategy also takes USDT and USDC on, besides those its baskets buy on.
 
 ### update-strategy
 
 Update a strategy. Change a strategy's configuration. It asks for consent. For people also `edit-strategy`.
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
+- `--lane-wallets <json>`: Which free wallet to use on a chain the strategy has none on yet.
 - `--name <text>`: Strategy name, up to 80 characters.
 - `--wallet-id <text>`: Deposit wallet the strategy runs on.
 - `--trigger-assets <a,b,…>`: What pays for the buys.
@@ -764,6 +767,7 @@ Update a strategy. Change a strategy's configuration. It asks for consent. For p
 - `--pricing-policy <STRICT_MARKET_HOURS|EXTENDED_HOURS|ADAPTIVE|TWENTY_FOUR_SEVEN_VERIFIED|ANY_TIME_DEX>`: When and against which price tokenized stocks are bought; crypto legs are unaffected.
 - `--dex <auto|uniswap-v2|uniswap-v3|pancake-v2|pancake-v3|jupiter|mock>`: "auto" (default, best quote across the chain's DEXes) or one DEX id.
 - `--destination <json>`: {"mode":"hold"} keeps bought tokens in the wallet (default, the only value an agent key may create with).
+- `--deposit-chains <a,b,…>`: Chains the strategy also takes USDT and USDC on, besides those its baskets buy on.
 
 ### delete-strategy
 

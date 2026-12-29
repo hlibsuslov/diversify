@@ -1,6 +1,6 @@
 import type { ChainKey } from "@diversify/shared";
 import type { TokenRef } from "./market-store.ts";
-import { CONFIRMED_BUYS, type Store } from "./store.ts";
+import { BOUGHT_AT, CONFIRMED_BUYS, type Store } from "./store.ts";
 
 export interface BoughtToken extends TokenRef {
   /** UTC day of its first confirmed buy. */
@@ -22,7 +22,7 @@ export class PriceDaysStore {
   bought(): BoughtToken[] {
     return this.store.db
       .prepare(
-        `SELECT chain, asset_out AS address, substr(MIN(created_at), 1, 10) AS since FROM ${CONFIRMED_BUYS} AND asset_out IS NOT NULL
+        `SELECT chain, asset_out AS address, substr(MIN(${BOUGHT_AT}), 1, 10) AS since FROM ${CONFIRMED_BUYS} AND asset_out IS NOT NULL
          GROUP BY chain, asset_out ORDER BY chain, asset_out`,
       )
       .all()

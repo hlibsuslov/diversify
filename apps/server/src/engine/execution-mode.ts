@@ -1,4 +1,4 @@
-import type { BasketItem, ExecutionMode, FeePolicy, MaxAssetsPerBuy } from "@diversify/shared";
+import { SMALL_CHANGE_USD, type BasketItem, type ExecutionMode, type FeePolicy, type MaxAssetsPerBuy } from "@diversify/shared";
 
 /**
  * How a strategy's execution mode and its "most tokens per batch" turn into planning rules (see ExecutionMode in @diversify/shared).
@@ -27,11 +27,18 @@ export const planFeePct = (s: ModeSettings): number => (s.executionMode === "eco
 
 /**
  * "auto" counts a buy as worth making when its network fee is at most this part of the limit the mode plans with (ADR 0024: a buy of
- * $0.04 is a transaction, a quote and a rate-limit slot for very little). The limit itself is not changed: a pot that can't make one
- * such buy still buys one token within it.
+ * $0.04 is a transaction, a quote and a rate-limit slot for very little), or, where the fee is a cent or less, when the buy is at least
+ * WORTH_BUY_USD and within the limit (ADR 0034: a quarter then saves fractions of a cent and leaves most of the basket out). The limit
+ * itself is not changed: a pot that can't make one such buy still buys one token within it.
  */
 const WORTH_FEE_SHARE = 4;
-export const worthFeePct = (s: ModeSettings): number => planFeePct(s) / WORTH_FEE_SHARE;
+const WORTH_BUY_USD = 0.1;
+export function worthFeePct(s: ModeSettings, feeUsd: number): number {
+  const plan = planFeePct(s);
+  const share = plan / WORTH_FEE_SHARE;
+  if (!(feeUsd <= SMALL_CHANGE_USD)) return share;
+  return Math.min(plan, Math.max(share, (100 * feeUsd) / WORTH_BUY_USD));
+}
 
 interface FeeSettings extends ModeSettings {
   feePolicy?: FeePolicy | undefined;

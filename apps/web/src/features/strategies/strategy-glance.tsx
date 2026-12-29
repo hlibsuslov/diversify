@@ -116,7 +116,9 @@ function WaitingReason({ reason }: { reason: string }) {
  * The pot: what it holds, and, when the strategy has an amount the pot must reach, a bar with what is still missing. Then when the
  * next buy happens. No bar and no percentage without a real target.
  */
-export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; large?: boolean }) {
+export function PotGlance({ strategy: s, variant = "compact" }: { strategy: Strategy; variant?: "large" | "compact" | "dense" | "list" }) {
+  const large = variant === "large";
+  const narrow = variant === "dense";
   const t = useT();
   const pot = s.state.potUsd ?? 0;
   const target = potTarget(s);
@@ -127,12 +129,24 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
     <div
       className={cn(
         "flex min-w-0 flex-col gap-2",
-        !large && "relative rounded-lg bg-muted/55 px-3.5 py-3 md:pb-4 xl:pb-3 xl:min-h-[4.25rem] xl:grid xl:grid-cols-[auto_1fr] xl:items-center xl:gap-x-3",
+        !large && "relative rounded-lg bg-muted/55 px-3.5 py-3 md:pb-4",
+        narrow && "gap-1.5 px-3 py-2.5 md:pb-3.5",
+        variant === "list" && "max-lg:gap-1.5 max-lg:bg-transparent max-lg:px-0 max-lg:pt-0 max-md:pb-0",
+        !large && !narrow && "xl:pb-3 xl:min-h-[4.25rem] xl:grid xl:grid-cols-[auto_1fr] xl:items-center xl:gap-x-3",
       )}
     >
       {large && <Heading>{t("strategies.status.pot")}</Heading>}
       <p className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-        <span className={cn("leading-none font-semibold tracking-tight", large ? "text-3xl" : "text-2xl")}>{formatUsd(pot)}</span>
+        <span
+          className={cn(
+            "leading-none font-semibold tracking-tight",
+            large ? "text-3xl" : "text-2xl",
+            narrow && "text-xl",
+            variant === "list" && "max-xl:text-xl",
+          )}
+        >
+          {formatUsd(pot)}
+        </span>
         {target !== null && <span className="text-sm text-muted-foreground">{t("strategies.status.ofTarget", { target: formatUsd(target) })}</span>}
         {!large && <span className="text-xs text-muted-foreground">{t("home.brief.inPot")}</span>}
       </p>
@@ -144,7 +158,11 @@ export function PotGlance({ strategy: s, large = false }: { strategy: Strategy; 
         />
       )}
       <div
-        className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground", !large && "text-xs xl:justify-end")}
+        className={cn(
+          "flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted-foreground",
+          !large && "text-xs",
+          !large && !narrow && "xl:justify-end",
+        )}
       >
         {next && (
           <span className="flex min-w-0 items-center gap-1.5">

@@ -76,6 +76,16 @@ export const ENGINE: ServerTextTable = [
   ["The active basket no longer exists", "Кошика стратегії вже немає. Виберіть інший.", "The strategy's basket no longer exists. Pick another one."],
   ["The active basket has no tokens on {chain}", "У кошику немає токенів мережі {chain}", "The basket has no tokens on {chain}"],
   [
+    "{pot:say} on {chain} waits: this strategy only takes deposits there, and its moves between chains are off",
+    "{pot} у мережі {chain} чекають: перекази між мережами вимкнено",
+    "{pot} on {chain} waits: moves between chains are off",
+  ],
+  [
+    "{pot:say} on {chain} is about to be set aside for the chains this strategy buys on",
+    "{pot} у мережі {chain} готуються до переказу",
+    "{pot} on {chain} is about to be moved",
+  ],
+  [
     "No basket of this strategy has tokens on {chain}: {pot:say} stays on this wallet until it is withdrawn or a basket buys here again",
     "У кошиках стратегії немає токенів мережі {chain}: {pot} лишаються на цьому гаманці, їх можна вивести",
     "No basket has tokens on {chain}: {pot} stays on this wallet and can be withdrawn",
@@ -1435,7 +1445,7 @@ export const ENGINE: ServerTextTable = [
     "Money for the other tokens is saved up.",
   ],
   [
-    '"auto" counts buys of {min:usd} or more, whose fee is a quarter of the limit; the tokens left out go first in the next batches.',
+    '"auto" counts buys of {min:usd} or more, the smallest worth making at this fee; the tokens left out go first in the next batches.',
     "«Авто» купує частинами від {min}; решта токенів піде першою наступного разу.",
     "Auto buys in parts of {min} or more; the other tokens go first next time.",
   ],

@@ -20,16 +20,23 @@ const serverAnswers = () =>
     () => false,
   );
 
+let loading = 0;
+/** Files of pages and blocks on their way: the opening picture waits for them (opening.ts). */
+export const pageFilesLoading = (): number => loading;
+
 /**
  * Loads a page's file. A tab opened before an upgrade asks for one that is gone: the server is there, the file isn't, and a reload brings
  * the new names. With the server away a reload would lose the page that is open: the error is shown in its place (PageBoundary).
  */
 export async function pageFile<T>(load: () => Promise<T>): Promise<T> {
+  loading++;
   try {
     return await load();
   } catch (error) {
     if (!(await serverAnswers()) || hasUnsavedChanges() || !reloadOnce(window.sessionStorage, Date.now())) throw error;
     window.location.reload();
     return new Promise<T>(() => undefined); // The old page stays until the new one is there.
+  } finally {
+    loading--;
   }
 }

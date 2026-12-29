@@ -65,7 +65,8 @@ const GAS_AT_MEASURE = {
 
 /** The chains the model has routes between: those whose network fees were measured. */
 type RelayChain = keyof typeof GAS_AT_MEASURE;
-const RELAY_CHAINS = Object.keys(GAS_AT_MEASURE) as RelayChain[];
+/** The chains money moves between. */
+export const RELAY_CHAINS = Object.keys(GAS_AT_MEASURE) as RelayChain[];
 const isRelayChain = (chain: ChainKey): chain is RelayChain => chain in GAS_AT_MEASURE;
 
 /** Relay's execution fee, on every quote (docs.relay.link/references/api/api_core_concepts/fees, read 2026-12-24). */

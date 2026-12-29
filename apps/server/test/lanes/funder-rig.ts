@@ -4,7 +4,8 @@ import { RELAY_CHAIN_INFO, RELAY_EVM_DEPOSITORY, RELAY_EVM_ROUTERS, relayStable,
 import type { RelayQuoteResult } from "../../src/chains/relay/client.ts";
 import type { RelayQuote, RelayStatusAnswer } from "../../src/chains/relay/schema.ts";
 import { policyHashOf, type LaneQuoter } from "../../src/engine/lane-funder.ts";
-import { insertLaneApproval, lanesHashOf } from "../../src/db/bridge-store.ts";
+import { insertLaneApproval } from "../../src/db/bridge-store.ts";
+import { lanesHashNow } from "../../src/engine/lanes.ts";
 import type { Store } from "../../src/db/store.ts";
 import type { WalletRow } from "../../src/db/store.ts";
 import { cloneQuote, fixture, reseal } from "../relay/fixtures.ts";
@@ -158,7 +159,7 @@ export function approveLanes(store: Store, strategyId: string): void {
   const s = store.getStrategy(strategyId)!;
   insertLaneApproval(store, {
     strategyId,
-    lanesHash: lanesHashOf(store.lanesOf(s).map((l) => l.chain)),
+    lanesHash: lanesHashNow(store, s),
     policyHash: policyHashOf(store.getSettings().crossChain, "live"),
     opId: "test",
     approvedBy: "owner",

@@ -42,6 +42,7 @@ export function useResolveTransfer() {
       Promise.all([
         qc.invalidateQueries({ queryKey: qk.bridges }),
         qc.invalidateQueries({ queryKey: qk.depositsAll }),
+        qc.invalidateQueries({ queryKey: qk.analyticsDaily }),
         qc.invalidateQueries({ queryKey: qk.wallets }),
         qc.invalidateQueries({ queryKey: qk.strategies }),
         qc.invalidateQueries({ queryKey: qk.overview }),

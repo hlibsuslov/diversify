@@ -12,6 +12,7 @@ import {
   type Basket,
   type ChainKey,
   type Strategy,
+  type StrategyInput,
   type Wallet,
   laneShares,
 } from "@diversify/shared";
@@ -100,6 +101,38 @@ function basketTokenRefs(d: StrategyDraft, baskets: Basket[]): { chain: ChainKey
     .flatMap((b) => b.items.filter((i) => i.token !== CASH).map((i) => ({ chain: itemChain(i, b), address: i.token })));
   return [...new Map(refs.map((r) => [`${r.chain}:${r.address}`, r])).values()];
 }
+
+/** The free wallets a draft names for its deposit chains, by chain; those it has a wallet on already keep it. */
+function namedWallets(d: StrategyDraft, wallets: Wallet[], lanes: Strategy["lanes"]): Partial<Record<ChainKey, string>> | null {
+  const named = wallets.filter((w) => d.depositWalletIds.includes(w.id) && d.depositChains.includes(w.chain) && !lanes.some((l) => l.chain === w.chain));
+  return named.length > 0 ? Object.fromEntries(named.map((w) => [w.chain, w.id])) : null;
+}
+
+/**
+ * What a save asks the owner first, and does after: a one-chain strategy that gains a chain needs someone to carry money there. Null:
+ * nothing to do. "cancelled": the owner closed the question, and nothing is saved.
+ */
+async function beforeSave(
+  saved: Strategy | undefined,
+  input: Pick<StrategyInput, "allocation" | "depositChains">,
+  baskets: Basket[],
+  secondChain: ReturnType<typeof useSecondChain>,
+): Promise<AfterSave | null | "cancelled"> {
+  if (!saved) return null;
+  if (input.depositChains?.some((c) => !saved.depositChains.includes(c))) return secondChain.carry(saved);
+  const { allocation } = input;
+  if (!gainsChain(saved, baskets, { strategy: { chain: saved.chain, allocation }, baskets })) return null;
+  const ids = allocation.mode === "basket" ? [allocation.basketId] : allocation.basketIds;
+  const basket = baskets.find((b) => ids.includes(b.id) && laneShares(b).some((x) => x.chain !== saved.chain));
+  return basket ? ((await secondChain.ask([{ strategy: saved, basket }])) ?? "cancelled") : null;
+}
+
+/** Whether a new strategy starts with its moves between chains on. An edit never carries the switch, and one chain has nothing to move. */
+const startsMoving = (d: StrategyDraft, baskets: Basket[]): boolean => d.depositChains.length > 0 || (d.laneTransfers && spansChains(baskets, d));
+
+/** The saved strategy's chains that only take deposits, given the chains its active basket has tokens on. */
+const depositOnlyOf = (s: Strategy, basket: Basket | null | undefined, tokens: ReadonlyMap<ChainKey, number>): ChainKey[] =>
+  basket ? s.depositChains.filter((c) => !tokens.has(c)) : [];
 
 interface Proposal extends SuggestedSetting {
   before: StrategyDraft[keyof StrategyDraft];
@@ -223,6 +256,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     enabled,
     addressMode: ownAddress ? "new" : "existing",
     newChain: newChainOf(draft),
+    depositChains: draft.depositChains.filter((c) => c !== chain),
     ...(!saved && !triggersTouched && defaultTriggers(chain)),
   };
   const depositWallet = live ? wallets.find((w) => w.id === live.walletId) : undefined;
@@ -313,7 +347,11 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const goneErrors: DraftErrors = {};
   if (!saved && form.allocMode === "basket" && gone(form.basketId)) goneErrors.basketId = t("strategies.errors.basketGone");
   if (!saved && form.allocMode === "rotation" && form.rotationBasketIds.some(gone)) goneErrors.rotationBasketIds = t("strategies.errors.basketGone");
-  const found: DraftErrors = { ...buildInput({ ...form, enabled, name }, families).errors, ...forwardErrors, ...goneErrors };
+  const found: DraftErrors = {
+    ...buildInput({ ...form, enabled, name }, families, { chain, baskets: chainBaskets, saved }).errors,
+    ...forwardErrors,
+    ...goneErrors,
+  };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -370,7 +408,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (submitting.current) return;
     setFormError(null);
     setAttempted(true);
-    const { input } = buildInput({ ...form, enabled, name }, families);
+    const { input } = buildInput({ ...form, enabled, name }, families, { chain, baskets: chainBaskets, saved });
     if (!input || forwardBlocked || Object.keys(goneErrors).length > 0) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       const first = firstInvalidSettingsSection(found);
@@ -381,14 +419,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     submitting.current = true;
     try {
       // A second chain reaching a one-chain strategy: who carries money there is stored before the change is.
-      const next = saved && { chain: saved.chain, allocation: input.allocation };
-      let after: AfterSave | null = null;
-      if (saved && next && gainsChain(saved, baskets, { strategy: next, baskets })) {
-        const ids = next.allocation.mode === "basket" ? [next.allocation.basketId] : next.allocation.basketIds;
-        const basket = baskets.find((b) => ids.includes(b.id) && laneShares(b).some((x) => x.chain !== saved.chain));
-        after = basket ? await secondChain.ask([{ strategy: saved, basket }]) : null;
-        if (basket && !after) return;
-      }
+      const after = await beforeSave(saved, input, baskets, secondChain);
+      if (after === "cancelled") return;
       // The server picks the address in the same step that creates the strategy. A wallet chosen by hand is shared only when the form
       // showed that another strategy has it.
       const { walletId, ...rest } = input;
@@ -397,9 +429,12 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
         : ownAddress
           ? {}
           : { walletId, shareWallet: (wallets.find((w) => w.id === walletId)?.use?.strategies.length ?? 1) > 0 };
-      // Only a new strategy takes the switch with it; an edit never carries it. One chain has nothing to move.
-      const moves = !saved && form.laneTransfers && spansChains(baskets, form);
-      const result = await save.mutateAsync({ id: saved?.id, input: { ...rest, ...wallet, ...(moves && { laneTransfers: true }) } });
+      const moves = !saved && startsMoving(form, baskets);
+      const laneWallets = namedWallets(form, wallets, saved?.lanes ?? []);
+      const result = await save.mutateAsync({
+        id: saved?.id,
+        input: { ...rest, ...wallet, ...(moves && { laneTransfers: true }), ...(laneWallets && { laneWallets }) },
+      });
       await after?.(result);
       // Applied: the draft is done with. A failed save keeps it.
       autosave.clear();
@@ -672,6 +707,8 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
                   minDepositUsd={current.minDepositUsd}
                   percentBps={current.percentBps}
                   moves={current.laneTransfers !== false}
+                  depositOnly={depositOnlyOf(current, activeBasket, laneTokens)}
+                  basket={activeBasket}
                 />
               ) : depositWallet ? (
                 <DepositAddress

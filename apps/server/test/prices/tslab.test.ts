@@ -86,7 +86,7 @@ const live = ({ batch = recorded.batch, pools = recorded.pools as unknown[] | nu
   });
 const market = () => app.store.getToken("bsc", TSLAB)!.market!;
 const refresh = () => app.catalog.refreshMarket("bsc", [TSLAB], { background: true });
-const myStrategy = async () => (await analytics(app, "all", true)).strategies.find((s) => s.strategyId === sid)!;
+const myStrategy = () => analytics(app, "all", true).strategies.find((s) => s.strategyId === sid)!;
 const quoteOf = (expectedOut: bigint, over: Partial<SwapQuote> = {}) =>
   ({
     dex: "pancake-v3",
@@ -125,7 +125,8 @@ describe("TSLAB at $2,725,687", () => {
     sharePrice(393.15);
     buy();
     live();
-    const s = await myStrategy();
+    await refresh();
+    const s = myStrategy();
     expect(s.currentValueUsd).toBeCloseTo(0.818, 2);
     expect(Math.abs(s.pnlPct!)).toBeLessThan(3);
     expect(s.holdings[0]).toMatchObject({ symbol: "TSLAB", priceBasis: "market", weightBps: 10_000 });
@@ -144,8 +145,8 @@ describe("TSLAB at $2,725,687", () => {
     live({ pools: recorded.batch });
     await refresh();
     expect(market()).toMatchObject({ priceUsd: null, liquidityUsd: null, volume24hUsd: null, priceCheck: { status: "unproven", seenUsd: 2_725_687.54 } });
-    expect((await myStrategy()).holdings[0]).toMatchObject({ priceBasis: "share" });
-    expect((await myStrategy()).currentValueUsd).toBeCloseTo(0.817, 2);
+    expect(myStrategy().holdings[0]).toMatchObject({ priceBasis: "share" });
+    expect(myStrategy().currentValueUsd).toBeCloseTo(0.817, 2);
     expect(portfolio(app, { mode: "live" }).assets[0]).toMatchObject({ stale: false, indirect: true });
     expect(await app.prices.limitValueUsd("bsc", TSLAB, 10n ** 18n)).toBeNull();
     expect(await app.prices.amountForUsd("bsc", TSLAB, 10)).toBeNull();
@@ -189,7 +190,7 @@ describe("TSLAB at $2,725,687", () => {
   it("with no source at all there is no value and no profit, never a wrong one", async () => {
     buy();
     live({ pools: recorded.batch });
-    const s = await myStrategy();
+    const s = myStrategy();
     expect(s).toMatchObject({ currentValueUsd: null, pnlUsd: null, pnlPct: null });
     expect(s.holdings[0]).toMatchObject({ valueUsd: null, priceBasis: null });
   });
@@ -323,7 +324,7 @@ describe("migration v30", () => {
     const path = join(dir, "old.sqlite");
     const old = openDb(path);
     old.exec(
-      "DROP TABLE price_witnesses; DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; ALTER TABLE bridge_ops DROP COLUMN arrival_erased; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; PRAGMA user_version = 29",
+      "DROP TABLE price_witnesses; DROP INDEX wallets_hd; ALTER TABLE wallets DROP COLUMN removed_at; ALTER TABLE strategies DROP COLUMN removed_at; ALTER TABLE baskets DROP COLUMN removed_at; DROP TABLE erased_deposits; ALTER TABLE bridge_ops DROP COLUMN arrival_erased; CREATE UNIQUE INDEX wallets_hd ON wallets (chain, hd_index) WHERE hd_index IS NOT NULL; ALTER TABLE api_keys DROP COLUMN strategies; ALTER TABLE api_keys DROP COLUMN daily_buy_usd; ALTER TABLE api_keys DROP COLUMN daily_send_usd; ALTER TABLE api_keys DROP COLUMN expires_at; ALTER TABLE api_keys DROP COLUMN remote; DROP INDEX executions_bought; ALTER TABLE executions DROP COLUMN confirmed_at; PRAGMA user_version = 29",
     );
     const quote = {
       priceUsd: 393.15,

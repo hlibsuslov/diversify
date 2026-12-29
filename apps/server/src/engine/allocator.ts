@@ -88,7 +88,7 @@ export interface SplitInput {
    */
   later?: ReadonlySet<string>;
   /**
-   * "auto" only (ADR 0024): the smallest leg worth making, where a buy's network fee is a quarter of the fee limit, and the same per token.
+   * "auto" only (ADR 0024, 0034): the smallest leg worth making (execution-mode.ts worthFeePct), and the same per token.
    * The legs are counted against it. A batch that can't make one such leg buys one token, at the usual minimum.
    */
   worth?: { minLegUsd: number; needs?: ReadonlyMap<string, LegNeed> } | undefined;
@@ -268,6 +268,27 @@ function flagSmall(legs: Leg[], batch: number | null, min: number | null, input:
 }
 
 /**
+ * Hold mode with a shared fee budget: the legs left out keep their money, which pays for nothing now. So the largest legs whose fees
+ * together stay within `feePct` of what they spend are bought (larger legs have more room, so it is the longest such run from the
+ * largest) and the rest is kept.
+ */
+export function keepToBudget(input: SplitInput, legs: Leg[], legFeeUsd: number, feePct: number): { input: SplitInput; legs: Leg[] } {
+  const buyable = legs.filter((l) => !l.small).sort((a, b) => b.shareBps - a.shareBps);
+  let n = 0;
+  let spent = 0;
+  for (const l of buyable) {
+    const legUsd = (l.shareBps / 10_000) * (input.batchUsd ?? 0);
+    if ((n + 1) * legFeeUsd > (feePct / 100) * (spent + legUsd) + 1e-12) break;
+    n++;
+    spent += legUsd;
+  }
+  if (n === 0) return { input, legs: legs.map((l) => ({ ...l, small: true as const })) };
+  if (n === buyable.length) return { input, legs };
+  const fitted = { ...input, maxLegs: n };
+  return { input: fitted, legs: splitBatch(fitted) };
+}
+
+/**
  * What an item of a logical basket holds: its own token and its alternatives counted together, under the item's token. The
  * alternatives are the owner's choice of other representations of the same thing, so the weight of the item counts them all.
  */
@@ -317,11 +338,15 @@ export function batchesToTarget(input: SplitInput, limit = 1_000): number | null
   const batch = input.batchUsd;
   if (batch === null || !(batch > 0)) return null;
   const held = new Map(input.holdingsUsd ?? []);
+  let owedUsd = input.owedUsd;
   for (let n = 0; n <= limit; n++) {
     if (onTarget(input.items, held)) return n;
-    const legs = splitBatch({ ...input, holdingsUsd: held });
+    const next = { ...input, holdingsUsd: held, owedUsd };
+    const legs = splitBatch(next);
     if (!legs.length) return null; // a batch below the smallest leg buys nothing, now or later
     for (const leg of legs) held.set(leg.token, (held.get(leg.token) ?? 0) + (leg.shareBps / 10_000) * batch);
+    // The ledger gives the tokens this batch left out their turn, as after a real one.
+    if (owedUsd) owedUsd = owedAfter(next, legs, owedUsd);
   }
   return null;
 }
@@ -362,10 +387,10 @@ export interface SplitRow {
 }
 
 /** The next batch's split shown per token: the basket's tokens in basket order, then what is held outside the basket. */
-export function nextSplit(input: SplitInput): { rows: SplitRow[]; heldUsd: number; batchesToTarget: number | null } {
+export function nextSplit(input: SplitInput, legs = splitBatch(input)): { rows: SplitRow[]; heldUsd: number; batchesToTarget: number | null } {
   const holdings = input.holdingsUsd ?? new Map<string, number>();
   const heldUsd = heldTotal(input.items, holdings);
-  const shares = new Map(splitBatch(input).map((l) => [l.token, l.shareBps]));
+  const shares = new Map(legs.map((l) => [l.token, l.small ? 0 : l.shareBps]));
   const listed = new Set(input.items.map((i) => i.token));
   const row = (token: string, targetWeightBps: number, inBasket: boolean): SplitRow => {
     const valueUsd = holdings.get(token) ?? 0;

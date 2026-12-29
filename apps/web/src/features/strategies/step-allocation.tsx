@@ -107,9 +107,11 @@ export function StepAllocation({ draft, errors, chain, baskets, onChange, sends 
                 legendLimit={6}
               />
             )}
-            {sends && !(creating && draft.laneTransfers) && <SendRows basket={selected} minDepositUsd={minDepositValue(draft)} />}
+            {sends && !(creating && (draft.laneTransfers || draft.depositChains.length > 0)) && (
+              <SendRows basket={selected} minDepositUsd={minDepositValue(draft)} />
+            )}
             {creating && <BasketSameCompany basket={selected} batchUsd={SEND_SIZE} />}
-            {creating && selected && laneShares(selected).length > 1 && (
+            {creating && selected && laneShares(selected).length > 1 && draft.depositChains.length === 0 && (
               <MoveForMe basket={selected} checked={draft.laneTransfers} onChange={(laneTransfers) => onChange({ laneTransfers })} />
             )}
           </div>

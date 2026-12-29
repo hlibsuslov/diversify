@@ -24,7 +24,7 @@ export interface Gaining {
 }
 
 /** What to do once the save is through: `turnedOff` is the server's list of strategies whose moves the edit switched off. */
-export type AfterSave = (saved: Pick<Strategy, "movesTurnedOff">) => Promise<void>;
+export type AfterSave = (saved: Pick<Strategy, "movesTurnedOff"> & { laneTransfers?: boolean }) => Promise<void>;
 
 /**
  * The one question before a save gives a strategy its second chain: who carries money there. `ask` resolves null on Cancel, so the
@@ -67,6 +67,13 @@ export function useSecondChain() {
       off([...failed, ...turnedOff.filter((s) => !known.has(s.strategyId)).map((s) => s.name)]);
     };
   }
+
+  /** After a save that added a deposit chain: its money is moved, as the form said, so the switch goes on. */
+  const carry =
+    (s: Pick<Strategy, "id" | "name">): AfterSave =>
+    async (saved) => {
+      if (!saved.laneTransfers) await toggle.mutateAsync({ id: s.id, on: true }).catch(() => off([s.name]));
+    };
 
   const first = asked?.[0];
   const chains = first ? [...new Set(first.basket.items.flatMap((i) => (i.chain && i.chain !== first.basket.chain ? [i.chain] : [])))] : [];
@@ -114,5 +121,5 @@ export function useSecondChain() {
       )}
     </AlertDialog>
   );
-  return { ask, dialog };
+  return { ask, carry, dialog };
 }

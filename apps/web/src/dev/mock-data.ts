@@ -1331,6 +1331,7 @@ export function buildStrategies(): Strategy[] {
     maxPriceImpactBps: 300,
     retryMinutes: 30,
     gasWaitHours: 0,
+    depositChains: [] as ChainKey[],
     minLiquidityUsd: null,
     dex: "auto" as const,
     destination: { mode: "hold" as const },

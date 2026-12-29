@@ -440,16 +440,19 @@ export function dropStaleLaneApprovals(store: Pick<Store, "db">, cc: CrossChainS
   store.db.prepare("DELETE FROM lane_approvals WHERE policy_hash != ?").run(policyHashOf(cc, "live"));
 }
 
-/** The strategy's lane set changed: its approvals of any other set go (ADR 0005), so an old set's approval never revives. */
-export function dropOtherLaneSets(store: Pick<Store, "db">, strategyId: string): void {
-  const chains = (store.db.prepare("SELECT chain FROM strategy_lanes WHERE strategy_id = ?").all(strategyId) as { chain: ChainKey }[]).map((r) => r.chain);
-  store.db.prepare("DELETE FROM lane_approvals WHERE strategy_id = ? AND lanes_hash != ?").run(strategyId, lanesHashOf(chains));
+/** The strategy's lane set changed: its approvals of any other set go (ADR 0005), so an old one never revives. Null: a lane was added, so all of them go. */
+export function dropOtherLaneSets(store: Pick<Store, "db">, strategyId: string, lanesHash: string | null): void {
+  store.db.prepare("DELETE FROM lane_approvals WHERE strategy_id = ? AND lanes_hash IS NOT ?").run(strategyId, lanesHash);
 }
 
-/** A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted. A chain added or removed asks the owner again. */
-export function lanesHashOf(chains: readonly ChainKey[]): string {
+/**
+ * A strategy's set of lanes as an approval names it (ADR 0005): its chains, sorted, and those of them it only takes deposits on (ADR 0031). A
+ * chain added or removed asks the owner again, and so does one that starts to buy: money was only ever moved away from it.
+ */
+export function lanesHashOf(chains: readonly ChainKey[], notBuying: readonly ChainKey[] = []): string {
+  const sorted = (list: readonly ChainKey[]) => [...new Set(list)].sort();
   return createHash("sha256")
-    .update(JSON.stringify([...new Set(chains)].sort()))
+    .update(JSON.stringify(notBuying.length > 0 ? { chains: sorted(chains), notBuying: sorted(notBuying) } : sorted(chains)))
     .digest("hex");
 }
 

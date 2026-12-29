@@ -27,7 +27,6 @@ import {
   getBridgeOp,
   hasInFlight,
   hasLaneApproval,
-  lanesHashOf,
   policyHashOf,
   insertBridgeOp,
   transitionBridgeOp,
@@ -44,6 +43,7 @@ import type { EventBus } from "../db/events.ts";
 import { isRelayChain, LANE_SEND_MARGIN_SEC, payoutCeiling } from "./bridge-relay.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { bridgeClaims, laneClaims } from "./lane-claims.ts";
+import { lanesHashNow } from "./lanes.ts";
 import { neverLanded } from "./landing.ts";
 import { hasMoveGas, laneBalance } from "./lane-gas.ts";
 import { HELD_NOTE, ignoreLanePayout, releaseHeldDeposits } from "./lane-holds.ts";
@@ -1337,7 +1337,7 @@ export class BridgeEngine {
     if (strategy && signing) {
       if (!strategy.laneTransfers) return "moves between chains are off for this strategy";
       // Read now, not from the plan: limits changed or a lane added after the transfer was made need the owner's approval again.
-      const lanesHash = lanesHashOf(this.store.lanesOf(strategy).map((l) => l.chain));
+      const lanesHash = lanesHashNow(this.store, strategy);
       if (op.mode !== "paper" && !hasLaneApproval(this.store, strategy.id, lanesHash, policyHashOf(cc, "live")))
         return "waits for the owner's approval of this strategy's transfers";
     }

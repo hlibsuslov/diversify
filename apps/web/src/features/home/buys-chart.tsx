@@ -4,16 +4,18 @@ import { ChartColumnIcon } from "lucide-react";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/states";
-import { useAnalytics } from "@/hooks/use-analytics";
+import { useAnalyticsDaily } from "@/hooks/use-analytics";
 import { formatDay, formatDecimal, formatInt } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { daysWithBuys, periodDays } from "./home-stats-model";
 import { Widget, WidgetEmpty } from "./widget-parts";
 
-/** Buys per day for the last 30 days, from the same analytics call the status numbers use. */
+/** Buys per day for the last 30 days, from the same answer the status numbers use. */
 export default function BuysChart() {
   const t = useT();
-  const analytics = useAnalytics("30d", true);
-  const daily = analytics.data?.daily;
+  const analytics = useAnalyticsDaily();
+  const days = analytics.data?.days;
+  const daily = useMemo(() => days && daysWithBuys(days, periodDays(days, "30", Date.now())), [days]);
   const total = useMemo(() => (daily ?? []).reduce((n, d) => n + d.buys, 0), [daily]);
   const config = { buys: { label: t("home.chart.buys"), color: "var(--chart-1)" } } satisfies ChartConfig;
   const title = t("home.widget.buysChart.name");

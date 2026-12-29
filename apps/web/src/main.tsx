@@ -2,6 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@/index.css";
 import { App } from "@/App";
+import { openingOver } from "@/lib/opening";
+import { queryClient } from "@/lib/query-client";
 
 async function start() {
   // Dev-only: VITE_MOCK=1 swaps the network for an in-memory API. The branch is
@@ -19,19 +21,13 @@ async function start() {
   );
 }
 
-/** Keep the mascot up long enough to be seen, then fade it out. */
-const SPLASH_MIN_MS = 2000;
-
-function hideSplash() {
+/** The mascot stays until the page has its first data, then fades out. */
+async function hideSplash() {
   const boot = document.getElementById("boot");
   if (!boot) return;
-  window.setTimeout(
-    () => {
-      boot.classList.add("hide");
-      window.setTimeout(() => boot.remove(), 400);
-    },
-    Math.max(0, SPLASH_MIN_MS - performance.now()),
-  );
+  await openingOver(queryClient);
+  boot.classList.add("hide");
+  window.setTimeout(() => boot.remove(), 400);
 }
 
 void start().finally(hideSplash);

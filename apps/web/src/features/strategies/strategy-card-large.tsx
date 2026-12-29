@@ -148,7 +148,7 @@ export function StrategyCardLarge({ solo, strategy: s, baskets, wallet, walletLa
         <>
           <div className="grid gap-x-10 gap-y-6 [&_h3]:font-semibold [&_h3]:text-foreground @2xl:grid-cols-2 @5xl:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-5">
-              <PotGlance strategy={s} large />
+              <PotGlance strategy={s} variant="large" />
               <DepositBlock strategy={s} wallet={wallet} walletLabel={walletLabel} sharedWith={sharedWith} />
             </div>
             <div className="flex min-w-0 flex-col gap-3">
@@ -164,7 +164,7 @@ export function StrategyCardLarge({ solo, strategy: s, baskets, wallet, walletLa
           <BasketMix strategy={s} baskets={baskets} limit={4} />
           {/* Two columns: the pot and the deposit address share the second one. Three: each takes its own. */}
           <div className="flex min-w-0 flex-col gap-7 @5xl:contents">
-            <PotGlance strategy={s} large />
+            <PotGlance strategy={s} variant="large" />
             <DepositBlock strategy={s} wallet={wallet} walletLabel={walletLabel} sharedWith={sharedWith} />
           </div>
           <StrategyRules strategy={s} className="@lg:col-span-2 @5xl:col-span-3 @5xl:grid-cols-4 @5xl:border-t @5xl:pt-6" />

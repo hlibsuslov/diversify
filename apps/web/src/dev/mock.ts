@@ -11,6 +11,8 @@
  * showcase: the account of the README's pictures, with the icons asked for over the network as in the real panel, see mock-showcase.ts)
  */
 import {
+  type Analytics,
+  type AnalyticsDaily,
   catalogAssets,
   catalogRow,
   AvailabilityCheckRequest,
@@ -2375,24 +2377,27 @@ route("GET", "/strategies/:id/basket-changes", ({ params }) => {
   return db.basketChanges.filter((c) => ids.includes(c.basketId));
 });
 /**
- * The lanes of a strategy as the server derives them: its own wallet on every chain its baskets touch, the primary one first; none
+ * The lanes of a strategy as the server derives them: its own wallet on every chain its baskets touch or it takes deposits on, the primary one first; none
  * when it runs on one chain. A lane that exists is kept; a new EVM lane takes the primary's address, a Solana one its own.
  */
-function lanesOf(s: Strategy, primary: Wallet): StrategyLane[] {
+function lanesOf(s: Strategy, primary: Wallet, named: Partial<Record<ChainKey, string>> = {}): StrategyLane[] {
   const ids = s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds;
   const chains = new Set<ChainKey>([primary.chain]);
   for (const b of db.baskets.filter((x) => ids.includes(x.id))) for (const chain of basketChains(b)) chains.add(chain);
+  for (const chain of s.depositChains) chains.add(chain);
   if (chains.size === 1) return [];
   return [...chains].map((chain) => {
     if (chain === primary.chain) return { chain, walletId: primary.id, address: primary.address };
     const kept = s.lanes?.find((l) => l.chain === chain);
     if (kept) return kept;
+    const chosen = db.wallets.find((w) => w.id === named[chain]);
+    if (chosen) return { chain, walletId: chosen.id, address: chosen.address };
     const index = Math.max(0, ...db.wallets.filter((w) => w.chain === chain).map((w) => hdIndexOf(w.derivationPath))) + 1;
     const solana = CHAINS[chain].kind === "solana";
     const wallet: Wallet = {
       id: seed.newId("w"),
       chain,
-      address: solana ? `${seed.hex(8)}Lane${seed.hex(30)}`.slice(0, 44) : primary.address,
+      address: solana ? `${seed.hex(8)}Lane${seed.hex(30)}`.slice(0, 44) : CHAINS[primary.chain].kind === "evm" ? primary.address : `0x${seed.hex(40)}`,
       label: s.name,
       role: "deposit",
       hasKey: true,
@@ -2422,7 +2427,7 @@ function assertDeliveryFamilies(home: ChainKey, allocation: Strategy["allocation
       );
 }
 
-const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
+const saveStrategy = (existing: Strategy | undefined, { laneWallets, ...body }: Json): Strategy => {
   const w = find(db.wallets, body.walletId, "Wallet");
   // Same rule as the server: a strategy's pot and trades belong to the address it runs on.
   if (existing && existing.walletId !== w.id && (existing.state.pot.length > 0 || db.executions.some((e) => e.strategyId === existing.id)))
@@ -2453,6 +2458,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     executionMode: body.executionMode ?? existing?.executionMode ?? "adaptive",
     feePolicy: body.feePolicy ?? existing?.feePolicy ?? "individual",
     gasWaitHours: body.gasWaitHours ?? existing?.gasWaitHours ?? 0,
+    depositChains: ((body.depositChains ?? existing?.depositChains ?? []) as ChainKey[]).filter((c) => c !== w.chain),
     maxLegFeePct: body.maxLegFeePct ?? existing?.maxLegFeePct ?? null,
     catchUpBps,
     rebalance: rebalanceOf(catchUpBps),
@@ -2460,7 +2466,7 @@ const saveStrategy = (existing: Strategy | undefined, body: Json): Strategy => {
     updatedAt: now,
     state,
   } as Strategy;
-  next.lanes = lanesOf(next, w);
+  next.lanes = lanesOf(next, w, laneWallets);
   if (existing) db.strategies[db.strategies.indexOf(existing)] = next;
   else db.strategies.push(next);
   return withState(next);
@@ -2838,9 +2844,22 @@ route("POST", "/trade/execute", ({ body }) => {
 });
 
 // Analytics, events, keys
+const analyticsOf = (range: Analytics["range"]) => {
+  const seeded = seed.buildAnalytics(range, db.strategies, db.baskets, db.tokens);
+  return showcase ? showcaseAnalytics(seeded) : seeded;
+};
+route("GET", "/analytics/daily", (): AnalyticsDaily => {
+  const none = { deposits: 0, depositsUsd: 0 };
+  const days = new Map(empty ? [] : analyticsOf("all").daily.map((d) => [d.day, { ...d, ...none }]));
+  for (const d of db.deposits.filter((x) => x.status !== "ignored" && !x.lane && (showcase || !x.simulated))) {
+    const day = d.detectedAt.slice(0, 10);
+    const row = days.get(day) ?? { day, buys: 0, volumeUsd: 0, feesUsd: 0, failed: 0, ...none };
+    days.set(day, { ...row, deposits: row.deposits + 1, depositsUsd: row.depositsUsd + (d.usdValue ?? 0) });
+  }
+  return { mode: showcase ? "paper" : "live", days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) };
+});
 route("GET", "/analytics", ({ query: q }) => {
-  const seeded = seed.buildAnalytics((q.get("range") as "7d") ?? "30d", db.strategies, db.baskets, db.tokens);
-  const analytics = showcase ? showcaseAnalytics(seeded) : seeded;
+  const analytics = analyticsOf((q.get("range") as "7d") ?? "30d");
   // Nothing was ever bought on an empty account: zero days, no rate, like the server.
   const data = empty
     ? {
@@ -3311,7 +3330,9 @@ const json = (data: unknown, status = 200) =>
  * the mark as it does when the server cannot be reached; anything else gets a coloured initials badge.
  */
 function mockIcon(chain: ChainKey, asset: string): string {
-  const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (tokenOf(chain, asset)?.symbol ?? "?");
+  // The small demo catalog omits some of the networks' built-in deposit tokens.
+  const stable = CHAIN_STABLES[chain].find((s) => s.address === asset);
+  const symbol = asset === NATIVE ? CHAINS[chain].nativeSymbol : (stable?.symbol ?? tokenOf(chain, asset)?.symbol ?? "?");
   // "no-logo": the server has no icon for it, so the initials show.
   if (tokenOf(chain, asset)?.tags.includes("no-logo") || (asset === NATIVE && fallbackIconLoader(symbol))) return "data:,";
   const mark = mockMark(asset, symbol);

@@ -506,6 +506,9 @@ export const EVENTS: ServerTextTable = [
     "A vault for {owner} on {chain} is prepared: {address}",
   ],
 
+  // ---- Slow reads
+  ["GET {route} took {ms:num} ms", "Повільна відповідь: GET {route}, {ms} мс", "Slow answer: GET {route}, {ms} ms"],
+
   // ---- API keys
   [
     "API key ({scope}) {method} {path}: {status}",
@@ -627,9 +630,14 @@ export const EVENTS: ServerTextTable = [
     "Another program or a second server already reads this bot's messages. Turn it off, or make a separate bot.",
   ],
   [
-    "'{strategy}' now buys on several chains: its moves between chains were turned off; the owner can turn them on",
+    "{strategy}: money on a chain it only takes deposits on is set aside for the chains it buys on",
+    "{strategy}: депозит чекає на переказ у мережі, де стратегія купує",
+    "{strategy}: a deposit is set aside for the networks it buys on",
+  ],
+  [
+    "'{strategy}' is now on several chains: its moves between chains were turned off; the owner can turn them on",
     "«{strategy}» тепер купує в кількох мережах, тому перекази між мережами вимкнено. Увімкнути їх можна в налаштуваннях стратегії.",
-    "{strategy} now buys on several chains, so its moves between chains are off. You can turn them on in its settings.",
+    "{strategy} is now on several chains, so its moves between chains are off. You can turn them on in its settings.",
   ],
   [", moves between chains on", ", перекази між мережами увімкнено"],
   ["{strategy}: money set aside for another chain is spent where it is", "{strategy}: гроші, відкладені для іншої мережі, витратимо там, де вони є"],

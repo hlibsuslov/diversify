@@ -1,4 +1,4 @@
-import { BasketChange, DEFAULT_EXECUTION_MODE, Strategy, StrategyCreate, StrategyInput } from "@diversify/shared";
+import { BasketChange, DEFAULT_EXECUTION_MODE, Strategy, StrategyCreate, type StrategyInput, StrategyUpdate } from "@diversify/shared";
 import { z } from "zod";
 import type { App } from "../app.ts";
 import type { StrategyRow } from "../db/store.ts";
@@ -41,17 +41,28 @@ import { registerBasketRoutes } from "./routes-baskets.ts";
 const Ok = z.object({ ok: z.literal(true) });
 const IdParam = z.object({ id: z.string() });
 
-/** An edit that doesn't name the execution mode, the retry time or the wait for a cheaper network fee leaves them as they are. */
-const keptUnnamed = (body: Partial<Pick<StrategyRow, "executionMode" | "retryMinutes" | "gasWaitHours">>, existing: StrategyRow) => ({
+/** An edit that doesn't name the execution mode, the retry time, the wait for a cheaper network fee or the deposit chains leaves them as they are. */
+const keptUnnamed = (body: Partial<Pick<StrategyUpdate, "executionMode" | "retryMinutes" | "gasWaitHours" | "depositChains">>, existing: StrategyRow) => ({
   executionMode: body.executionMode ?? existing.executionMode,
   retryMinutes: body.retryMinutes ?? existing.retryMinutes,
   gasWaitHours: body.gasWaitHours ?? existing.gasWaitHours,
+  depositChains: body.depositChains ?? existing.depositChains,
 });
 
 /**
  * Strategies (when and how to buy), and the routes around them in the order they are registered: baskets (routes-baskets.ts), a deposit's
  * split, closing, replanning, pricing, the pot's money, the batch before it happens, gas and analytics.
  */
+/** What an edit asks for, with what it leaves out as the strategy has it. */
+function editOf(sent: StrategyInput, existing: StrategyRow): StrategyInput {
+  const kept = { ...sent, ...keptUnnamed(sent, existing) };
+  // A client that sends the strategy back with only the older stock rules changed (tradingHours, closedMarket) means those: the policy
+  // it echoes is the old one, so it is read from the rules. A policy that differs from the saved one is the client's choice and wins.
+  const rulesEdited = sent.stockRules.tradingHours !== existing.stockRules.tradingHours || sent.stockRules.closedMarket !== existing.stockRules.closedMarket;
+  const { pricingPolicy: echoed, ...unpolicied } = kept;
+  return rulesEdited && echoed === existing.pricingPolicy ? unpolicied : kept;
+}
+
 export function registerStrategyRoutes(r: ZodApi, app: App): void {
   registerBasketRoutes(r, app);
 
@@ -78,15 +89,15 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       // A new strategy starts on the adaptive mode and on the owner's default pricing policy (Settings › Buying; ANY_TIME_DEX until
       // changed) unless it asks for others (older ones keep what they always did). The default is filled in before the checks, so a
       // default that needs a premium limit is refused without one like a named policy is.
-      const { laneTransfers, shareWallet, ...given } = req.body;
+      const { laneTransfers, shareWallet, laneWallets, ...given } = req.body;
       if (laneTransfers) requireOwner(req, "creating a strategy with moves between chains on");
       const body = namesPolicy.has(req) ? given : { ...given, pricingPolicy: app.store.getSettings().defaultPricingPolicy };
-      const { facts, assertDestination } = await saveFacts(app, req, strategyChains(app.store, { chain: chainFor(app, body), allocation: body.allocation }));
+      const { facts, assertDestination } = await saveFacts(app, req, strategyChains(app.store, { ...body, chain: chainFor(app, body) }));
       // Nothing waits from here to the commit: the wallet that is free now is still free when it is leased.
       const chain = validateStrategy(app, body);
       assertDestination(chain, { mode: "hold" }, body.destination);
       const s = creationByKey(app, req, () => {
-        const walletId = body.walletId ?? freeWallet(app, chain, body.allocation, facts);
+        const walletId = body.walletId ?? freeWallet(app, chain, body, facts);
         if (shareWallet === false && openLeases(app.store.db, walletId).length > 0)
           throw new HttpError(409, "wallet_in_use", "Another strategy has this wallet now", "Leave the choice to the engine, or share the wallet.");
         const saved = app.store.saveStrategy(
@@ -96,7 +107,7 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
           laneTransfers,
           facts.from.get(chain),
         );
-        ensureLanes(app, saved, facts);
+        ensureLanes(app, saved, facts, laneWallets);
         assertNotOverAllocated(app, saved);
         return saved;
       });
@@ -109,8 +120,9 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     },
   );
 
-  r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyInput, response: { 200: Strategy } } }, async (req) => {
+  r.put("/api/strategies/:id", { schema: { params: IdParam, body: StrategyUpdate, response: { 200: Strategy } } }, async (req) => {
     requireAdmin(req);
+    const { laneWallets, ...sent } = req.body;
     const editable = (): StrategyRow => {
       const s = strategyOr404(app, req.params.id);
       if (isClosed(s)) throw new HttpError(409, "strategy_closed", "This strategy is closed: it can't be changed", "Create a new strategy.");
@@ -118,17 +130,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     };
     const seen = editable();
     const leased = [seen.chain, ...app.store.lanesOf(seen).map((l) => l.chain)];
-    const wanted = strategyChains(app.store, { chain: chainFor(app, req.body), allocation: req.body.allocation });
+    const wanted = strategyChains(app.store, { ...sent, chain: chainFor(app, sent), depositChains: sent.depositChains ?? seen.depositChains });
     const added = wanted.filter((c) => req.body.walletId !== seen.walletId || !leased.includes(c));
     const { facts, assertDestination } = await saveFacts(app, req, added);
     // Read again: it may have been closed or edited while the network answered. Nothing waits from here to the commit.
     const existing = editable();
-    // A client that sends the strategy back with only the older stock rules changed (tradingHours, closedMarket) means those: the policy
-    // it echoes is the old one, so it is read from the rules. A policy that differs from the saved one is the client's choice and wins.
-    const rulesEdited =
-      req.body.stockRules.tradingHours !== existing.stockRules.tradingHours || req.body.stockRules.closedMarket !== existing.stockRules.closedMarket;
-    const { pricingPolicy: echoed, ...unpolicied } = req.body;
-    const body: StrategyInput = rulesEdited && echoed === existing.pricingPolicy ? unpolicied : req.body;
+    const body = editOf(sent, existing);
     const chain = validateStrategy(app, body, existing);
     assertDestination(chain, existing.destination, body.destination);
     // Where a strategy's buys are paid from decides who sends to a forward destination: moving it to another wallet is the owner's call too.
@@ -146,13 +153,12 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
     // An edit that names neither the catch-up speed nor its older form leaves the split as it is.
     const speed = body.catchUpBps === undefined && body.rebalance === undefined ? { catchUpBps: existing.catchUpBps } : {};
     const before = configVersion(app.store, existing).fingerprint;
-    const mode = keptUnnamed(req.body, existing);
     // Its lanes follow the wallet it started on: a strategy with lanes keeps it, like one with history.
     if (body.walletId !== existing.walletId && app.store.lanesOf(existing).length > 0)
       throw new HttpError(
         409,
         "wallet_locked",
-        "This strategy has a wallet on each chain of its basket, so it can't move to another address",
+        "This strategy has a wallet on each of its chains, so it can't move to another address",
         "Create a new strategy for that address.",
       );
     let movesOff = false;
@@ -160,8 +166,8 @@ export function registerStrategyRoutes(r: ZodApi, app: App): void {
       editable();
       const chainsBefore = strategyChains(app.store, existing);
       const promised = promisedBy(app, existing);
-      const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed, ...mode }), undefined, facts.from.get(chain));
-      ensureLanes(app, saved, facts);
+      const saved = app.store.saveStrategy(req.params.id, chain, normalize(chain, { ...body, ...speed }), undefined, facts.from.get(chain));
+      ensureLanes(app, saved, facts, laneWallets);
       assertNotOverAllocated(app, saved, promised);
       if (saved.enabled && !existing.enabled) expectPickUp(app.store, saved.id);
       movesOff = movesOffOnNewChain(app.store, saved.id, chainsBefore);

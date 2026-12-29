@@ -1,5 +1,5 @@
 {
- "version": 34,
+ "version": 35,
  "schema": [
   {
    "type": "index",
@@ -119,7 +119,7 @@
   {
    "type": "index",
    "name": "executions_bought",
-   "sql": "CREATE INDEX executions_bought ON executions (created_at, next_attempt_at, mode, kind, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, json_extract(params, '$.cash'), json_extract(params, '$.convertFor'), status) WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')"
+   "sql": "CREATE INDEX executions_bought ON executions (COALESCE(confirmed_at, created_at), next_attempt_at, mode, kind, strategy_id, wallet_id, chain, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, json_extract(params, '$.cash'), json_extract(params, '$.convertFor'), status) WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')"
   },
   {
    "type": "index",
@@ -309,7 +309,7 @@
   {
    "type": "table",
    "name": "executions",
-   "sql": "CREATE TABLE executions ( id TEXT PRIMARY KEY, kind TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, chain TEXT NOT NULL, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, deposit_id TEXT REFERENCES deposits(id) ON DELETE SET NULL, strategy_id TEXT REFERENCES strategies(id) ON DELETE SET NULL, parent_id TEXT REFERENCES executions(id) ON DELETE SET NULL, asset_in TEXT NOT NULL, asset_out TEXT, amount_in TEXT NOT NULL, expected_out TEXT, min_out TEXT, actual_out TEXT, to_address TEXT, dex TEXT, route TEXT, price_impact_bps INTEGER, usd_value REAL, params TEXT, quote TEXT, txs TEXT NOT NULL DEFAULT '[]', tx_hash TEXT, fee_native TEXT, fee_usd REAL, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL, delivery TEXT, not_before TEXT)"
+   "sql": "CREATE TABLE executions ( id TEXT PRIMARY KEY, kind TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, chain TEXT NOT NULL, wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, deposit_id TEXT REFERENCES deposits(id) ON DELETE SET NULL, strategy_id TEXT REFERENCES strategies(id) ON DELETE SET NULL, parent_id TEXT REFERENCES executions(id) ON DELETE SET NULL, asset_in TEXT NOT NULL, asset_out TEXT, amount_in TEXT NOT NULL, expected_out TEXT, min_out TEXT, actual_out TEXT, to_address TEXT, dex TEXT, route TEXT, price_impact_bps INTEGER, usd_value REAL, params TEXT, quote TEXT, txs TEXT NOT NULL DEFAULT '[]', tx_hash TEXT, fee_native TEXT, fee_usd REAL, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL , batch_id TEXT REFERENCES batches(id) ON DELETE SET NULL, delivery TEXT, not_before TEXT, confirmed_at TEXT)"
   },
   {
    "type": "table",

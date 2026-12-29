@@ -1,5 +1,3 @@
-import { LayoutGridIcon, Grid3x3Icon, ListIcon } from "lucide-react";
-import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { useState, type ReactNode } from "react";
 import { CHAINS, type ChainKey, type Wallet } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
@@ -8,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { PAGE } from "@/components/layout/frame";
 import { PageTitle } from "@/components/layout/sub-nav";
+import { LayoutPicker, useCardLayout } from "@/components/common/layout-picker";
 import { SectionHead } from "@/components/common/section";
 import { ErrorPage, ErrorState } from "@/components/common/states";
 import { useAddressBook } from "@/hooks/use-address-book";
@@ -41,47 +40,6 @@ function usableChains(enabled: ChainKey[] | null, wallets: Wallet[]): ChainKey[]
   const real = (k: ChainKey) => CHAINS[k].kind !== "mock";
   const keys = enabled ?? (wallets.length > 0 ? ORDERED_CHAIN_KEYS.filter((k) => wallets.some((w) => w.chain === k)) : MAINNET_KEYS);
   return keys.filter(real);
-}
-
-const layouts = { cards: LayoutGridIcon, dense: Grid3x3Icon, list: ListIcon };
-type Layout = keyof typeof layouts;
-const layoutKey = "diversify-wallet-layout";
-function initialLayout(): Layout {
-  try {
-    const value = localStorage.getItem(layoutKey);
-    return value === "dense" || value === "list" ? value : "cards";
-  } catch {
-    return "cards";
-  }
-}
-function LayoutPicker({ value, onChange }: { value: Layout; onChange: (v: Layout) => void }) {
-  const t = useT();
-  return (
-    <SegmentedControl
-      aria-label={t("wallets.receive.layout")}
-      size="default"
-      value={value}
-      onValueChange={(next) => {
-        if (!Object.hasOwn(layouts, next)) return;
-        onChange(next as Layout);
-        try {
-          localStorage.setItem(layoutKey, next);
-        } catch {
-          /* Browser storage may be disabled. */
-        }
-      }}
-    >
-      {(Object.keys(layouts) as Layout[]).map((key) => {
-        const Icon = layouts[key];
-        const label = t(`wallets.receive.${key}`);
-        return (
-          <SegmentedControlItem key={key} value={key} title={label} aria-label={label} className="px-2">
-            <Icon />
-          </SegmentedControlItem>
-        );
-      })}
-    </SegmentedControl>
-  );
 }
 
 /** One kind of wallet on the page: a heading with its count and what it means, then the cards. */
@@ -134,7 +92,7 @@ export default function WalletsPage() {
   const [reclaiming, setReclaiming] = useState<Wallet | null>(null);
   const [attaching, setAttaching] = useState<Wallet | null>(null);
   const [revealing, setRevealing] = useState<Wallet | null>(null);
-  const [layout, setLayout] = useState(initialLayout);
+  const [layout, setLayout] = useCardLayout("wallet");
   const [showEmpty, setShowEmpty] = useState(false);
 
   const enabled = overview.data ? ORDERED_CHAIN_KEYS.filter((k) => overview.data.chains.some((c) => c.key === k && c.enabled)) : null;
@@ -215,7 +173,7 @@ export default function WalletsPage() {
                 description={t("wallets.page.allDesc")}
                 action={
                   <div className="flex flex-wrap items-center gap-2">
-                    <LayoutPicker value={layout} onChange={setLayout} />{" "}
+                    <LayoutPicker label={t("wallets.receive.layout")} value={layout} onChange={setLayout} />
                     <CreateWalletDialog
                       trigger={
                         <Button variant="outline" size="default">

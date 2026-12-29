@@ -79,9 +79,9 @@ interface Answer {
   lines: string[];
 }
 
-/** `diversify` without a command, in a terminal: a prompt that stays, its transcript in the scrollback (docs/design/cli.md, "Interactive"). */
+/** `diversify` without a command, in a terminal: the whole window, with a prompt that stays (docs/design/cli.md, "Interactive"). */
 export async function runInteractive(commands: Command[], io: CliIo, tty: Tty, open?: { watch: string | null }): Promise<number> {
-  return new App(commands, io, tty).run(open);
+  return new App(commands, io, tty, open === undefined).run(open);
 }
 
 class App {
@@ -89,6 +89,7 @@ class App {
   readonly #io: CliIo;
   readonly #tty: Tty;
   readonly #screen: Screen;
+  readonly #full: boolean;
   readonly #t: Theme;
   readonly #stack: Layer[] = [];
   #ahead: Key[] = [];
@@ -122,12 +123,13 @@ class App {
   /** Names for completion, read once a while. */
   readonly #names = new Map<string, { at: number; found: Choice[] | null }>();
 
-  constructor(commands: Command[], io: CliIo, tty: Tty) {
+  constructor(commands: Command[], io: CliIo, tty: Tty, full: boolean) {
     this.#commands = commands;
+    this.#full = full;
     this.#io = io;
     this.#tty = tty;
-    this.#screen = new Screen(tty);
     this.#t = theme(io.env);
+    this.#screen = new Screen(tty, full ? { more: (n) => this.#t.dim(`  ↓ ${n} more lines · PgDn`) } : null);
     this.#mascot = director(this.#t.motion);
     this.#typed = this.#readHistory();
     this.#accepted = [...this.#typed];
@@ -142,7 +144,7 @@ class App {
       if (open) return await this.#onlyWatch(open.watch);
       await this.#start();
       for (;;) {
-        const line = await this.#show(prompt(this.#promptHost()));
+        const line = await this.#show({ ...prompt(this.#promptHost()), scrolls: true });
         if (line === null) return EXIT.ok;
         if ((await this.#line(line)) === "leave") return EXIT.ok;
       }
@@ -152,8 +154,7 @@ class App {
       offResize();
       this.#following?.abort();
       // Said last, with nothing on the screen any more to redraw.
-      if (this.#said.length > 0) this.#screen.draw({ lines: [] }, this.#said.splice(0));
-      this.#screen.close();
+      this.#screen.close(this.#said.splice(0));
     }
   }
 
@@ -162,6 +163,7 @@ class App {
   #key(k: Key): void {
     if (this.#home?.mood === "hello") this.#home.mood = null;
     const top = this.#stack.at(-1);
+    if (this.#scrolled(k, top)) return;
     // Typed while something else is under way: kept for the next line, as a shell does.
     if (!top || (top.waiting && !(k.name === "escape" || k.ctrl || k.name === "return"))) this.#ahead.push(k);
     if (!top) return;
@@ -171,6 +173,23 @@ class App {
       top.end(ended.done);
     }
     this.#draw();
+  }
+
+  /** Whether the key only moved what was said. A question and a long text have PgUp and PgDn for themselves. */
+  #scrolled(k: Key, top: Layer | undefined): boolean {
+    const wheel = k.name === "wheelup" ? 1 : k.name === "wheeldown" ? -1 : 0;
+    if (wheel !== 0 && this.#screen.away) {
+      for (let i = 0; i < 3; i++) top?.widget.key({ ...k, name: wheel > 0 ? "up" : "down" });
+    } else if (wheel !== 0) this.#screen.scroll(wheel * 3);
+    else if ((k.name === "pageup" || k.name === "pagedown") && (top?.widget.scrolls || top?.waiting)) {
+      this.#screen.scroll((k.name === "pageup" ? 1 : -1) * Math.max(1, this.#screen.height - 8));
+    } else {
+      // Whoever types wants to see the line and its answer.
+      this.#screen.scroll(-Infinity);
+      return false;
+    }
+    this.#draw();
+    return true;
   }
 
   /** The widget that has the keys, under the greeting while nothing was asked yet and both fit. */
@@ -185,6 +204,7 @@ class App {
       if (act.mood === "hello" && act.ms >= lengthOf("hello")!) this.#home.mood = null;
       const above = header(this.#t, this.#state, this.#sum, columns, act);
       const { lines, cursor } = widget.view(columns, rows - above.length - 1);
+      if (this.#full && above.length + lines.length < rows) return { lines, cursor, above };
       // A box begins at once, everything else with an empty line of its own.
       if (lines[0]) above.push("");
       if (above.length + lines.length < rows) return { lines: [...above, ...lines], ...(cursor && { cursor: { ...cursor, row: cursor.row + above.length } }) };
@@ -772,7 +792,7 @@ class App {
         if (this.#last) void this.#page(this.#last.title, this.#last.lines);
       },
       redraw: () => {
-        this.#screen.clear();
+        this.#screen.repaint();
         this.#draw();
       },
       suspend: () => {

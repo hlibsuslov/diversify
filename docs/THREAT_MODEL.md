@@ -240,7 +240,8 @@ taxes or freezes transfers, will be bought if the user chose it.
   `/api/icons/:chain/:address` only). Which source speaks for a token is fixed by the source, never by the token: the
   issuer's own metadata (xStocks, Ondo), then curated lists (Jupiter verified, Uniswap, PancakeSwap), then CoinGecko's image
   for a ranked coin and the Trust Wallet repository; the same asset on another chain is found by CoinGecko id or by issuer
-  plus underlying stock, never by symbol or name, because any token can call itself USDC. A logo a project reports about
+  plus underlying stock, never by symbol or name, because any token can call itself USDC. A stock still without a logo takes the
+  one Ondo or xStocks published for its own token of the same share (`sameShare`, over tokens the issuers' lists made stocks). A logo a project reports about
   itself (DexScreener) or a token read from the chain is not served. Otherwise the server draws an SVG from a fixed
   template whose only variable part is the ticker's first two ASCII letters or digits, escaped on top of that.
 - **Logo fetching** (`safeFetchImage`): https only, no credentials in the URL, at most 2 redirects (each re-checked), 512 KB,

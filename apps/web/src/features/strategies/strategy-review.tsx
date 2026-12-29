@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { CHAINS } from "@diversify/shared";
 import { Button } from "@/components/ui/button";
 import { useAddressBook } from "@/hooks/use-address-book";
+import { chainShortName } from "@/features/wallets/chain-names";
 import { shortMiddle } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -34,12 +35,13 @@ export function StrategyReview({
   draft,
   errors,
   wallets,
+  usesLanes,
   baskets,
   chain,
   families,
   stocks,
   onOpen,
-}: StrategyFieldsProps & { onOpen: (key: StrategySettingsSection) => void }) {
+}: StrategyFieldsProps & { usesLanes: boolean; onOpen: (key: StrategySettingsSection) => void }) {
   const t = useT();
   const book = useAddressBook();
   const named = (address: string) => book.data?.find((a) => a.address.toLowerCase() === address.toLowerCase())?.label ?? shortMiddle(address, 6, 5);
@@ -68,8 +70,10 @@ export function StrategyReview({
       target: "source",
       covers: ["source"],
       title: title("source"),
-      value: chain && Number.isFinite(pct) ? depositWords(chain, pct, triggerAssets(draft)) : "",
-      detail: address,
+      value: chain && Number.isFinite(pct) ? depositWords(chain, pct, triggerAssets(draft), usesLanes) : "",
+      detail: [address, draft.depositChains.length > 0 && t("strategies.source.alsoOn", { chains: draft.depositChains.map(chainShortName).join(", ") })]
+        .filter(Boolean)
+        .join(" · "),
     },
     {
       target: "allocation",
@@ -77,7 +81,12 @@ export function StrategyReview({
       title: title("allocation"),
       value: buys,
       ...(spansChains(baskets, draft) && {
-        detail: draft.laneTransfers ? t("strategies.send.moved") : <SendRows basket={sendBasket} minDepositUsd={minDepositValue(draft)} />,
+        detail:
+          draft.laneTransfers || draft.depositChains.length > 0 ? (
+            t("strategies.send.moved")
+          ) : (
+            <SendRows basket={sendBasket} minDepositUsd={minDepositValue(draft)} />
+          ),
       }),
     },
     {

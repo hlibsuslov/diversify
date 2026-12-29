@@ -11,6 +11,8 @@ export interface Widget<T> {
   key(k: Key): { done: T } | undefined;
   /** Takes what was typed before it appeared. A question whose answer changes something never does. */
   ahead?: boolean;
+  /** PgUp and PgDn move what was said above it: it has no pages of its own. */
+  scrolls?: boolean;
   /** What the mascot does over it, when nothing more important is to be said. */
   mascot?: () => Mood | undefined;
 }

@@ -1,5 +1,6 @@
 import {
   addressFamily,
+  CHAIN_STABLES,
   CHAINS,
   type ChainKey,
   destinationAddresses,
@@ -14,6 +15,7 @@ import { isAddress } from "viem";
 import { isValidSolanaAddress } from "../chains/solana/keys.ts";
 import type { FastifyRequest } from "fastify";
 import type { App } from "../app.ts";
+import { dropOtherLaneSets } from "../db/bridge-store.ts";
 import type { StrategyRow } from "../db/store.ts";
 import { assertNotLookalike, HttpError, isOwner, requireOwner } from "./request.ts";
 import { recipientsNow } from "./funding.ts";
@@ -22,10 +24,11 @@ import { assertInAddressBook } from "./routes-book.ts";
 import { basketTokens, type OverAllocation, overAllocations } from "../engine/planner.ts";
 import { inAddressBook } from "../engine/address-book.ts";
 import { openLeases } from "../db/lease-store.ts";
-import { ensureLaneWallets } from "../engine/lane-wallets.ts";
+import { ensureLaneWallets, type NamedWallets } from "../engine/lane-wallets.ts";
+import { isRelayChain } from "../engine/bridge-relay.ts";
 import { leaseFacts, type LeaseFacts, takeWallet } from "../engine/wallet-pool.ts";
 import { toHttp } from "./routes-keys.ts";
-import { strategyChains } from "../engine/lanes.ts";
+import { buyingChains, lanesHashNow, strategyChains } from "../engine/lanes.ts";
 import { sameDestination } from "../engine/delivery.ts";
 
 /** What a strategy has to meet before it is saved, and what goes with saving one: its wallet, its lanes, its share of the deposits. */
@@ -112,7 +115,7 @@ function assertSpareFamilies(app: App, d: Forward, chains: ChainKey[]): void {
 export function assertDeliveryFamilies(app: App, s: Pick<StrategyRow, "chain" | "allocation" | "destination">): void {
   const d = s.destination;
   if (d.mode !== "forward") return;
-  const chains = strategyChains(app.store, s);
+  const chains = buyingChains(app.store, s);
   const home = addressFamily(s.chain);
   if (home && d.family?.[home] !== undefined)
     throw new HttpError(400, "bad_destination", "The strategy's own address is `address`: `family` lists the other chain families only");
@@ -195,6 +198,39 @@ function assertPremiumLimit(input: Pick<StrategyInput, "pricingPolicy" | "stockR
     );
 }
 
+/** A chain that only takes deposits passes its money on, so both ends of the way have to be chains money moves between. */
+function assertDepositChains(app: App, input: StrategyDraft, chain: ChainKey): void {
+  const also = input.depositChains ?? [];
+  if (also.length === 0) return;
+  for (const c of new Set([chain, ...also])) {
+    if (!isRelayChain(c)) throw new HttpError(400, "bad_deposit_chain", `Money can't move between ${CHAINS[c].name} and other chains`);
+    if (!app.chains.enabled(c)) throw new HttpError(400, "chain_disabled", `${CHAINS[c].name} is disabled on this server (DIVERSIFY_CHAINS)`);
+  }
+}
+
+/**
+ * A strategy on several chains is credited in USDT and USDC only (planner.ts, creditLanes): any other token on its list would be taken
+ * nowhere, so it is refused here. One that already had such a list before this was checked can still be edited, as long as the list stays
+ * and no deposit chain is added.
+ */
+function assertPaidInWhatMoves(app: App, input: StrategyDraft, chain: ChainKey, existing?: StrategyRow): void {
+  const also = input.depositChains ?? [];
+  const had = existing !== undefined && app.store.lanesOf(existing).length > 0;
+  if (!had && strategyChains(app.store, { chain, allocation: input.allocation, depositChains: also }).length <= 1) return;
+  const listed = (on: ChainKey, assets: string[]) => assets.map((t) => (t === "*" ? t : normalizeAsset(on, t)));
+  const triggers = listed(chain, input.triggerAssets);
+  const stables = CHAIN_STABLES[chain].map((x) => normalizeAsset(chain, x.address));
+  if (triggers.every((t) => t === "*" || stables.includes(t))) return;
+  const kept = had && [...triggers].sort().join() === listed(existing.chain, existing.triggerAssets).sort().join();
+  if (!kept || also.some((c) => !existing.depositChains.includes(c)))
+    throw new HttpError(
+      400,
+      "bad_trigger",
+      "A strategy that takes deposits on several chains is paid in USDT and USDC only",
+      "Leave only USDT and USDC in what pays for the buys, or keep the strategy on one chain.",
+    );
+}
+
 export function validateStrategy(app: App, input: StrategyDraft, existing?: StrategyRow): ChainKey {
   const chain = chainFor(app, input);
   if (input.walletId !== undefined) assertWallet(app, input.walletId, existing);
@@ -202,6 +238,8 @@ export function validateStrategy(app: App, input: StrategyDraft, existing?: Stra
   assertBaskets(app, input, chain, existing);
   for (const t of input.triggerAssets)
     if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
+  assertDepositChains(app, input, chain);
+  assertPaidInWhatMoves(app, input, chain, existing);
   if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
     throw new HttpError(400, "bad_destination", "Invalid destination address");
   if (input.destination.mode === "forward") assertInAddressBook(app.store, chain, input.destination.address);
@@ -254,6 +292,7 @@ export async function saveFacts(app: App, req: FastifyRequest, chains: readonly 
 export const normalize = (chain: ChainKey, s: StrategyInput): StrategyInput => ({
   ...s,
   triggerAssets: s.triggerAssets.map((t) => (t === "*" ? t : normalizeAsset(chain, t))),
+  depositChains: [...new Set(s.depositChains)].filter((c) => c !== chain),
 });
 
 /** What a strategy takes too much of before an edit, and its basket then: a token that leaves it is a coin the strategy takes from now on. */
@@ -285,26 +324,28 @@ export const overAllocated = (o: OverAllocation) =>
   );
 
 /**
- * Gives a strategy with a basket on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
+ * Gives a strategy on several chains its wallets, one per chain (engine/lane-wallets.ts). Throws an HttpError;
  * call it inside the transaction that saves what made the strategy multi-chain, so a refusal leaves nothing half done.
  */
-export function ensureLanes(app: App, s: StrategyRow, facts: LeaseFacts): void {
+export function ensureLanes(app: App, s: StrategyRow, facts: LeaseFacts, named: NamedWallets = {}): void {
   const lanes = app.store.lanesOf(s).length;
-  if (strategyChains(app.store, s).length <= 1 && lanes === 0) return;
+  if (strategyChains(app.store, s).length <= 1 && lanes === 0 && Object.keys(named).length === 0) return;
   try {
-    ensureLaneWallets(app, s, facts);
+    ensureLaneWallets(app, s, facts, named);
   } catch (err) {
     throw toHttp(err);
   }
+  // Which of its lanes buy may have changed with no lane added: an approval of the lanes as they were ends here, for good.
+  dropOtherLaneSets(app.store, s.id, lanesHashNow(app.store, s));
 }
 
 /** The wallet the pool gives a new strategy (engine/wallet-pool.ts), called in the transaction that creates it. */
-export function freeWallet(app: App, chain: ChainKey, allocation: StrategyInput["allocation"], facts: LeaseFacts): string {
+export function freeWallet(app: App, chain: ChainKey, s: Pick<StrategyInput, "allocation" | "depositChains">, facts: LeaseFacts): string {
   try {
     return takeWallet(
       app,
       chain,
-      strategyChains(app.store, { chain, allocation }).filter((c) => c !== chain),
+      strategyChains(app.store, { chain, allocation: s.allocation, depositChains: s.depositChains }).filter((c) => c !== chain),
       facts,
     ).id;
   } catch (err) {
@@ -313,16 +354,11 @@ export function freeWallet(app: App, chain: ChainKey, allocation: StrategyInput[
 }
 
 export const logMovesOff = (app: App, req: FastifyRequest, s: StrategyRow): void =>
-  app.bus.log(
-    "warn",
-    "strategy.lane_transfers",
-    `'${s.name}' now buys on several chains: its moves between chains were turned off; the owner can turn them on`,
-    {
-      by: req.principal?.address ?? "local",
-      ip: req.ip,
-      strategyId: s.id,
-      before: true,
-      after: false,
-      reason: "second_chain",
-    },
-  );
+  app.bus.log("warn", "strategy.lane_transfers", `'${s.name}' is now on several chains: its moves between chains were turned off; the owner can turn them on`, {
+    by: req.principal?.address ?? "local",
+    ip: req.ip,
+    strategyId: s.id,
+    before: true,
+    after: false,
+    reason: "second_chain",
+  });

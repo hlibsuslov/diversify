@@ -33,6 +33,7 @@ describe("the strategy payload", () => {
         },
         "catchUpBps": 0,
         "dailyCapUsd": null,
+        "depositChains": [],
         "destination": {
           "address": "0x5ad3b8e1c72f94a06db3e5c1f8a790d24b6c3e1f",
           "delivery": "direct_or_forward",
@@ -115,6 +116,7 @@ describe("the strategy payload", () => {
         },
         "catchUpBps": 0,
         "dailyCapUsd": null,
+        "depositChains": [],
         "destination": {
           "address": "0x1111111111111111111111111111111111111111",
           "delivery": "direct_or_defer",
@@ -197,6 +199,7 @@ describe("the strategy payload", () => {
         },
         "catchUpBps": 5000,
         "dailyCapUsd": 1000,
+        "depositChains": [],
         "destination": {
           "mode": "hold",
         },
@@ -267,6 +270,7 @@ describe("the strategy payload", () => {
         },
         "catchUpBps": 0,
         "dailyCapUsd": null,
+        "depositChains": [],
         "destination": {
           "mode": "hold",
         },
@@ -324,6 +328,7 @@ describe("the strategy payload", () => {
           },
           "catchUpBps": 0,
           "dailyCapUsd": null,
+          "depositChains": [],
           "destination": {
             "mode": "hold",
           },
@@ -373,6 +378,7 @@ describe("the strategy payload", () => {
           },
           "catchUpBps": 10000,
           "dailyCapUsd": null,
+          "depositChains": [],
           "destination": {
             "address": "0x5aD3b8E1c72F94a06dB3e5C1f8A790d24B6c3E1f",
             "delivery": "forward",
@@ -421,6 +427,7 @@ describe("the strategy payload", () => {
           },
           "catchUpBps": 3000,
           "dailyCapUsd": null,
+          "depositChains": [],
           "destination": {
             "mode": "hold",
           },
@@ -471,6 +478,7 @@ describe("the strategy payload", () => {
           },
           "catchUpBps": 10000,
           "dailyCapUsd": null,
+          "depositChains": [],
           "destination": {
             "mode": "hold",
           },
@@ -525,6 +533,7 @@ describe("the strategy payload", () => {
           },
           "catchUpBps": 10000,
           "dailyCapUsd": 200,
+          "depositChains": [],
           "destination": {
             "mode": "hold",
           },

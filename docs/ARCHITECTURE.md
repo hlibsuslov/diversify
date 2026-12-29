@@ -147,7 +147,8 @@ Moving USDC between chains (the read-only route planner, and bridge operations t
 layer on top of the drivers: its switch is on by default since ADR 0005, each transfer needs the owner's approval, one persisted state machine per transfer. See [CROSS_CHAIN.md](CROSS_CHAIN.md).
 A basket spread over several chains (one strategy, a wallet and a pot per chain, USDT or USDC moved between them in batches) is described
 in [CHAIN_LANES.md](CHAIN_LANES.md): its transfers are on by default, and the first live one waits for the owner's approval
-([ADR 0005](adr/0005-lane-transfers-on-by-default.md)).
+([ADR 0005](adr/0005-lane-transfers-on-by-default.md)). A strategy may also take deposits on a chain it buys nothing on
+([ADR 0031](adr/0031-deposits-on-chains-the-basket-does-not-buy-on.md)).
 
 Drivers must:
 - return deterministic deposit ids (tx hash + log index) for the same scan range;
@@ -381,7 +382,7 @@ their share (`owed:<strategy>`) and go first next time; a buy sent back to the p
 out of a batch that buys anything at all, sized back to the reserve plus the fees of the swaps planned; its own fee
 counts against the limit, and it never shrinks a leg below the smallest. "auto" also remembers what a token got beyond its share
 (below zero in the ledger), so the weights come back (ADR 0016), and with the catch-up off counts only buys worth making: a network fee of at most a quarter
-of the limit, or one token from a pot that pays for none of those (ADR 0024). A strategy with `gasWaitHours` lets a batch due on its
+of the limit, or of at most $0.01 within it, or one token from a pot that pays for none of those (ADR 0024, 0034). A strategy with `gasWaitHours` lets a batch due on its
 schedule wait up to 12 hours while Ethereum's base fee is above its 7-day median (`engine/gas-wait.ts`, ADR 0025; off by default). With `maxAssetsPerBuy` "all", or a number in the adaptive
 or economy execution mode (`engine/execution-mode.ts`), a leg below the smallest is held instead of dropped: the batch keeps every
 token's weighted share, buys the legs worth their fee and leaves the others' money in the pot reserved for their token

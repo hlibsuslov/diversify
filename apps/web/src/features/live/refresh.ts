@@ -18,6 +18,8 @@ export const AFTER_EXECUTION: readonly Stale[] = [
 ];
 export const AFTER_DEPOSIT: readonly Stale[] = [
   { queryKey: qk.depositsAll },
+  // Home's sum of deposits. Not all the analytics: a deposit changes nothing that was bought.
+  { queryKey: qk.analyticsDaily },
   { queryKey: qk.activityFeedAll },
   { queryKey: qk.overview },
   { queryKey: qk.wallets },

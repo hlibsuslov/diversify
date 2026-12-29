@@ -1,5 +1,9 @@
 import {
+  type Basket,
+  isMultiChain,
+  normalizeAsset,
   CATCH_UP_PRESETS,
+  CHAIN_STABLES,
   DEFAULT_PRICING_POLICY,
   defaultTriggerAssets,
   legacyHoursOf,
@@ -94,6 +98,10 @@ export interface StrategyDraft extends CalendarDraft {
   /** How long a batch may wait for a cheaper network fee on Ethereum, hours; 0: it never waits. The switch sets 12. */
   gasWaitHours: number;
   dex: "auto" | DexId;
+  /** Chains that also take deposits, besides those the baskets buy on (ADR 0031). */
+  depositChains: ChainKey[];
+  /** Free wallets the owner named for them, one per chain at most; a chain without one gets the engine's pick. */
+  depositWalletIds: string[];
   destMode: "hold" | "forward";
   forwardTo: string;
   /** The addresses of the chain families other than the strategy's own, for a basket across chains (`forwardTo` is the own family's). */
@@ -180,6 +188,8 @@ export const emptyDraft = (walletId = ""): StrategyDraft => ({
   retryMinutes: "30",
   gasWaitHours: 0,
   dex: "auto",
+  depositChains: [],
+  depositWalletIds: [],
   destMode: "hold",
   forwardTo: "",
   forwardEvm: "",
@@ -253,6 +263,7 @@ export function draftFromStrategy(s: Strategy): StrategyDraft {
     retryMinutes: String(s.retryMinutes),
     gasWaitHours: s.gasWaitHours ?? 0,
     dex: s.dex,
+    depositChains: s.depositChains ?? [],
     destMode: s.destination.mode,
     forwardTo: s.destination.mode === "forward" ? s.destination.address : "",
     forwardEvm: (s.destination.mode === "forward" && s.destination.family?.evm) || "",
@@ -272,6 +283,13 @@ export const percentValue = (draft: StrategyDraft): number => (draft.percent.tri
 export function triggerAssets(d: StrategyDraft): string[] {
   const native = d.triggerNative ? [NATIVE] : [];
   return d.triggerMode === "any" ? ["*", ...native] : [...native, ...d.triggerTokens];
+}
+
+/** The engine keeps existing lanes and looks at every basket in a rotation, even before its turn. */
+export function usesDepositLanes(draft: StrategyDraft, baskets: readonly Basket[], saved?: Strategy): boolean {
+  if (saved?.lanes.length || draft.depositChains.length > 0) return true;
+  const ids = draft.allocMode === "basket" ? [draft.basketId] : draft.rotationBasketIds;
+  return baskets.some((basket) => ids.includes(basket.id) && isMultiChain(basket));
 }
 
 function allocationOf(d: StrategyDraft): Allocation {
@@ -299,6 +317,33 @@ export function scheduleOf(d: StrategyDraft): Schedule {
 export const familyField = (f: Pick<DeliveryFamily, "family" | "own">): "forwardTo" | "forwardEvm" | "forwardSolana" =>
   f.own ? "forwardTo" : f.family === "evm" ? "forwardEvm" : "forwardSolana";
 
+interface DepositContext {
+  chain: ChainKey | undefined;
+  baskets: readonly Basket[];
+  saved: Strategy | undefined;
+}
+
+/** Keep an existing lane strategy editable if the owner changed unrelated settings. */
+function checkLaneTokens(d: StrategyDraft, context?: DepositContext): boolean {
+  if (d.depositChains.length > 0) return true;
+  if (!context || !usesDepositLanes(d, context.baskets, context.saved)) return false;
+  const saved = context.saved;
+  if (!saved?.lanes.length) return true;
+  const prior = triggersOf(saved.triggerAssets);
+  return d.triggerMode !== prior.triggerMode || d.triggerNative !== prior.triggerNative || d.triggerTokens.join() !== prior.triggerTokens.join();
+}
+
+/** What is wrong with the coins it is paid in, or null. */
+function triggersError(d: StrategyDraft, context?: DepositContext): string | null {
+  if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) return tNow("strategies.errors.triggers");
+  if (!checkLaneTokens(d, context)) return null;
+  // An existing wallet's chain lives outside its draft. The editor supplies it once the wallet loads.
+  const chains = context?.chain ? [context.chain] : (Object.keys(CHAIN_STABLES) as ChainKey[]);
+  const matches = (chain: ChainKey) => triggerAssets(d).every((a) => a === "*" || CHAIN_STABLES[chain].some((s) => s.address === normalizeAsset(chain, a)));
+  if (!chains.some(matches)) return tNow("strategies.errors.depositTriggers");
+  return null;
+}
+
 /** Stand-in for the wallet the server will pick while the draft is validated; the caller leaves it out of the request. */
 export const NEW_ADDRESS_WALLET = "new-address";
 
@@ -307,7 +352,11 @@ export const NEW_ADDRESS_WALLET = "new-address";
  * buy on; a forwarding strategy needs an address for each and sends the other families' in `destination.family`.
  * With a new address the share is 100% (everything sent there belongs to the strategy) and `walletId` is NEW_ADDRESS_WALLET.
  */
-export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[] = []): { input: StrategyInput | null; errors: DraftErrors } {
+export function buildInput(
+  d: StrategyDraft,
+  families: readonly DeliveryFamily[] = [],
+  context?: DepositContext,
+): { input: StrategyInput | null; errors: DraftErrors } {
   const errors: DraftErrors = {};
   const ownAddress = d.addressMode === "new";
   const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
@@ -355,7 +404,8 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
-  if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) errors.triggerMode = tNow("strategies.errors.triggers");
+  const triggers = triggersError(d, context);
+  if (triggers) errors.triggerMode = triggers;
   if (d.allocMode === "basket" && !d.basketId) errors.basketId = tNow("strategies.errors.basket");
   if (d.allocMode === "rotation") {
     if (d.rotationBasketIds.length < 2) errors.rotationBasketIds = tNow("strategies.errors.rotationMin");
@@ -405,6 +455,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
     gasWaitHours: d.gasWaitHours,
     minLiquidityUsd: usd.minLiquidityUsd,
     dex: d.dex,
+    depositChains: d.depositChains,
     onClose: d.onClose,
     destination:
       d.destMode === "hold"
