@@ -253,6 +253,74 @@ describe("on an EVM chain, gas costs three times as much by the time the vault i
   });
 });
 
+describe("what stops a send in the middle", () => {
+  const TOKENS = 20;
+  /** Sixteen are out on Ethereum, which has just made a block: four tokens and the coin wait for places. */
+  const sixteenOut = async () => {
+    await world({ chain: "ethereum", tokens: TOKENS });
+    const { body } = await w.send();
+    await w.runUntil(() => w.node.sent.length === 16);
+    await w.runUntil(() => rowsNow().every((e) => e.status !== "simulated" && e.status !== "quoted"));
+    expect(w.node.sent).toHaveLength(16);
+    return { group: body, sign: vi.spyOn(w.app.chains.get("ethereum"), "sign") };
+  };
+  const rowsNow = () => groupRows(w.app.store, GROUP);
+  const cancel = async (id: string) => (await ask("POST", `/api/executions/${id}/cancel`)).status;
+
+  it("a cancel ends every asset not signed yet; what is signed lands", async () => {
+    const { sign } = await sixteenOut();
+    const waiting = rowsNow().filter((e) => e.txs.length === 0);
+    expect(waiting).toHaveLength(5);
+    for (const e of rowsNow()) expect(await cancel(e.id), e.status).toBe(e.txs.length === 0 ? 200 : 409);
+    const g = await w.finish();
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 16, failed: 5 } });
+    expect(sign).not.toHaveBeenCalled();
+    expect(w.node.sent).toHaveLength(16);
+    expect(rowsNow().flatMap((e) => (e.status === "cancelled" ? [e.id] : []))).toEqual(waiting.map((e) => e.id));
+  });
+
+  it("a cancel while some are being signed says which it could not stop: those go, and no other", async () => {
+    await world({ chain: "bsc", tokens: TOKENS });
+    await w.send();
+    await w.runUntil(() => rowsNow().filter((e) => e.txs.length > 0).length === 6 && rowsNow().some((e) => e.status === "simulated"));
+    // All at once: one after another, the clock would run between them.
+    const answers = Promise.all(rowsNow().map(async (e) => ({ id: e.id, status: (await w.inject("POST", `/api/executions/${e.id}/cancel`)).status })));
+    let over = false;
+    void answers.then(() => (over = true));
+    await w.runUntil(() => over);
+    const stopped = (await answers).flatMap((a) => (a.status === 200 ? [a.id] : []));
+    expect(stopped.length).toBeGreaterThanOrEqual(TOKENS + 1 - 6 - 4);
+    await w.finish();
+    for (const e of rowsNow()) {
+      expect(e.status).toBe(stopped.includes(e.id) ? "cancelled" : "confirmed");
+      expect(e.txs).toHaveLength(stopped.includes(e.id) ? 0 : 1);
+    }
+  });
+
+  it("a locked vault holds what is not signed, and it goes on when it is unlocked", async () => {
+    const { sign } = await sixteenOut();
+    await ask("POST", "/api/vault/lock");
+    await w.runUntil(() => false, 60_000);
+    expect(sign).not.toHaveBeenCalled();
+    expect(rowsNow().filter((e) => e.status === "confirmed")).toHaveLength(16);
+    await ask("POST", "/api/vault/unlock", { password: "correct horse battery staple" });
+    allArrived(await w.finish());
+  });
+
+  it("a disabled wallet ends what is not signed", async () => {
+    const { sign } = await sixteenOut();
+    w.app.store.updateWallet(w.wallet.id, { enabled: false });
+    expect(await w.finish()).toMatchObject({ state: "partial", counts: { confirmed: 16, failed: 5 } });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("the emergency stop does not: the owner can move money out while it is on", async () => {
+    await sixteenOut();
+    w.app.store.updateSettings({ killSwitch: true });
+    allArrived(await w.finish());
+  });
+});
+
 describe("on Solana", () => {
   it("six tokens to a transaction, the coin after them, and nothing stays on the wallet", async () => {
     await world({ chain: "solana", tokens: 8 });

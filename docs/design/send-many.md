@@ -50,9 +50,11 @@ on. After: the group with the coin, `test/send-group-speed.test.ts`. Seconds unt
 2. **Solana**: up to 6 tokens a transaction, up to 4 transactions in flight. **EVM**: one transaction per asset on consecutive nonces, up to 16 in flight,
    sent without waiting for each other. A nonce is given only after the one before it is stored and marked as sent.
 3. The coin goes last: on EVM right behind the tokens (the nonces keep the order), on Solana when they are over. "Max" leaves nothing on Solana; on EVM the
-   difference between the fees set apart (1.3 times the highest fee) and the fees paid stays on the wallet.
+   difference between the fees set apart (1.3 times the highest fee) and the fees paid stays on the wallet. When gas rose beyond that before the signatures,
+   the coin waits for the tokens and less of it goes; a token whose gas no longer fits fails by name.
 4. Nothing else changes: an asset is an execution, stored before it is sent, sent again as the same bytes, replaced only with the proof that it never
    landed. A shared transaction that fails moved nothing; its assets are then sent one by one. Buys, bridges and top-ups of the wallet wait for the group.
+5. A cancel, live trading off, a locked vault or a disabled wallet stops what is not signed yet; the emergency stop doesn't stop the owner's own withdrawals.
 
 ## Contract
 
