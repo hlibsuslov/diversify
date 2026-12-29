@@ -8,11 +8,11 @@ import { qk } from "@/lib/query-keys";
 export type ConvertRequestInput = z.input<typeof ConvertRequest>;
 
 /** What the wallet holds that no strategy's pot owns and nothing in flight holds: the balances that can be converted. */
-export function useWalletResiduals(walletId: string | undefined) {
+export function useWalletResiduals(walletId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: [...qk.balances(walletId ?? ""), "residuals"],
     queryFn: () => api.get<WalletResiduals>(`/wallets/${walletId}/residuals`),
-    enabled: Boolean(walletId),
+    enabled: enabled && Boolean(walletId),
     staleTime: 15_000,
   });
 }
