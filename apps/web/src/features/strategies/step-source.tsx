@@ -19,6 +19,7 @@ import { TriggerAssetsField } from "./trigger-assets-field";
 
 interface Props {
   draft: StrategyDraft;
+  usesLanes: boolean;
   errors: DraftErrors;
   chain: ChainKey | undefined;
   wallets: Wallet[];
@@ -42,6 +43,7 @@ interface Props {
  */
 export function StepSource({
   draft,
+  usesLanes,
   errors,
   chain,
   wallets,
@@ -205,7 +207,7 @@ export function StepSource({
           {total > 100 && <Notice tone="warning" title={t("strategies.source.overbooked", { pct: formatPct(total, { digits: 1 }) })} />}
         </Reveal>
       )}
-      <TriggerAssetsField chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
+      <TriggerAssetsField usesLanes={usesLanes} chain={chain} draft={draft} error={errors.triggerMode} onChange={onChange} />
     </Decision>
   );
 }

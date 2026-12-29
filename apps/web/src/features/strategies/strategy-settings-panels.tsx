@@ -20,7 +20,7 @@ import { LaneTransfersSwitch } from "./lane-switch";
 import { StepSource } from "./step-source";
 import { StepTiming } from "./step-speed";
 import { StepStocks } from "./step-stocks";
-import type { StrategyDraft } from "./strategy-draft";
+import { type StrategyDraft, usesDepositLanes } from "./strategy-draft";
 import { StrategyNameField, type StrategyFieldsProps } from "./strategy-fields";
 import { StrategyReview } from "./strategy-review";
 import { SECTIONS, sectionFields, sectionKeys, sectionLabel, type StrategySettingsSection } from "./strategy-sections";
@@ -326,15 +326,16 @@ function SettingsPanelBody({
   const t = useT();
   const { draft, errors, baskets, chain, onChange, stocks, stockWaits } = props;
   const fields = { draft, errors, onChange };
+  const usesLanes = usesDepositLanes(draft, baskets, props.strategy);
   let body: ReactNode;
   switch (section) {
     case "review":
-      body = <StrategyReview {...props} onOpen={onOpen} />;
+      body = <StrategyReview {...props} usesLanes={usesLanes} onOpen={onOpen} />;
       break;
     case "source":
       return (
         <>
-          <StepSource {...props} chains={props.newAddressChains} panel />
+          <StepSource {...props} usesLanes={usesLanes} chains={props.newAddressChains} panel />
           {props.canDeriveAddress && (
             <DepositChainsField
               draft={draft}

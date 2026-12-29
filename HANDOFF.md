@@ -1,5 +1,11 @@
 # HANDOFF
 
+## 2026-12-29 01:08 — Deposit token choices (Codex, feat/deposit-networks-ui)
+
+- **Next for the backend agent** — see [deposit token eligibility](docs/design/deposit-tokens.md#open-work-for-the-backend-agent). Align validation with actual crediting for all lane sources, expose eligible tokens per network and preserve existing strategies. Supporting custom local tokens alongside additional deposit addresses needs a separate policy decision.
+- In the panel, USDC and USDT start selected on the supported main networks. Add token edits the explicit list. Any token is a separate opt-in with native coin and basket exclusions explained. The editor, Review and card summaries show the stablecoin limit on lanes. No server or contract changes.
+- Verified English and Ukrainian at 360 and 1440 px with clean browser consoles, 36 mock Playwright cases, 1,840 web tests, typecheck, code rules and lint (existing warnings only). Preview at http://127.0.0.1:5214/strategies.
+
 ## 2026-12-29 00:59 — Strategy layouts (Codex, feat/deposit-networks-ui)
 
 - Wallets and Strategies share a layout picker with independent stored preferences. Cards keep the existing solo and short-list previews. Compact grid fits up to three columns, and List expands each strategy's rules without opening the dialog.

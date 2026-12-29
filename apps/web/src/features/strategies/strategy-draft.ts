@@ -1,4 +1,7 @@
 import {
+  type Basket,
+  isMultiChain,
+  normalizeAsset,
   CATCH_UP_PRESETS,
   CHAIN_STABLES,
   DEFAULT_PRICING_POLICY,
@@ -282,6 +285,13 @@ export function triggerAssets(d: StrategyDraft): string[] {
   return d.triggerMode === "any" ? ["*", ...native] : [...native, ...d.triggerTokens];
 }
 
+/** The engine keeps existing lanes and looks at every basket in a rotation, even before its turn. */
+export function usesDepositLanes(draft: StrategyDraft, baskets: readonly Basket[], saved?: Strategy): boolean {
+  if (saved?.lanes.length || draft.depositChains.length > 0) return true;
+  const ids = draft.allocMode === "basket" ? [draft.basketId] : draft.rotationBasketIds;
+  return baskets.some((basket) => ids.includes(basket.id) && isMultiChain(basket));
+}
+
 function allocationOf(d: StrategyDraft): Allocation {
   return d.allocMode === "basket"
     ? { mode: "basket", basketId: d.basketId }
@@ -307,18 +317,30 @@ export function scheduleOf(d: StrategyDraft): Schedule {
 export const familyField = (f: Pick<DeliveryFamily, "family" | "own">): "forwardTo" | "forwardEvm" | "forwardSolana" =>
   f.own ? "forwardTo" : f.family === "evm" ? "forwardEvm" : "forwardSolana";
 
-/** Every stablecoin's address: a strategy that takes deposits on several chains is paid in nothing else, as only these move. */
-const MOVED_COINS = new Set(
-  Object.values(CHAIN_STABLES)
-    .flat()
-    .map((s) => s.address.toLowerCase()),
-);
+interface DepositContext {
+  chain: ChainKey | undefined;
+  baskets: readonly Basket[];
+  saved: Strategy | undefined;
+}
+
+/** Keep an existing lane strategy editable if the owner changed unrelated settings. */
+function checkLaneTokens(d: StrategyDraft, context?: DepositContext): boolean {
+  if (d.depositChains.length > 0) return true;
+  if (!context || !usesDepositLanes(d, context.baskets, context.saved)) return false;
+  const saved = context.saved;
+  if (!saved?.lanes.length) return true;
+  const prior = triggersOf(saved.triggerAssets);
+  return d.triggerMode !== prior.triggerMode || d.triggerNative !== prior.triggerNative || d.triggerTokens.join() !== prior.triggerTokens.join();
+}
 
 /** What is wrong with the coins it is paid in, or null. */
-function triggersError(d: StrategyDraft): string | null {
+function triggersError(d: StrategyDraft, context?: DepositContext): string | null {
   if (d.triggerMode === "specific" && !d.triggerNative && d.triggerTokens.length === 0) return tNow("strategies.errors.triggers");
-  if (d.depositChains.length > 0 && triggerAssets(d).some((a) => a !== "*" && !MOVED_COINS.has(a.toLowerCase())))
-    return tNow("strategies.errors.depositTriggers");
+  if (!checkLaneTokens(d, context)) return null;
+  // An existing wallet's chain lives outside its draft. The editor supplies it once the wallet loads.
+  const chains = context?.chain ? [context.chain] : (Object.keys(CHAIN_STABLES) as ChainKey[]);
+  const matches = (chain: ChainKey) => triggerAssets(d).every((a) => a === "*" || CHAIN_STABLES[chain].some((s) => s.address === normalizeAsset(chain, a)));
+  if (!chains.some(matches)) return tNow("strategies.errors.depositTriggers");
   return null;
 }
 
@@ -330,7 +352,11 @@ export const NEW_ADDRESS_WALLET = "new-address";
  * buy on; a forwarding strategy needs an address for each and sends the other families' in `destination.family`.
  * With a new address the share is 100% (everything sent there belongs to the strategy) and `walletId` is NEW_ADDRESS_WALLET.
  */
-export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[] = []): { input: StrategyInput | null; errors: DraftErrors } {
+export function buildInput(
+  d: StrategyDraft,
+  families: readonly DeliveryFamily[] = [],
+  context?: DepositContext,
+): { input: StrategyInput | null; errors: DraftErrors } {
   const errors: DraftErrors = {};
   const ownAddress = d.addressMode === "new";
   const usdFields = ["minBatchUsd", "minDepositUsd", "minTradeUsd", "maxTradeUsd", "dailyCapUsd", "minLiquidityUsd"] as const;
@@ -378,7 +404,7 @@ export function buildInput(d: StrategyDraft, families: readonly DeliveryFamily[]
 
   if (!d.name.trim()) errors.name = tNow("strategies.errors.name");
   if (!ownAddress && !d.walletId) errors.walletId = tNow("strategies.errors.wallet");
-  const triggers = triggersError(d);
+  const triggers = triggersError(d, context);
   if (triggers) errors.triggerMode = triggers;
   if (d.allocMode === "basket" && !d.basketId) errors.basketId = tNow("strategies.errors.basket");
   if (d.allocMode === "rotation") {

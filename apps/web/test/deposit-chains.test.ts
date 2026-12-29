@@ -1,9 +1,10 @@
 /** Other networks a strategy takes deposits on (ADR 0031): what the form offers, sends and keeps. */
 import { describe, expect, it } from "vitest";
-import type { Basket, ChainKey, Strategy } from "@diversify/shared";
+import { type Basket, type ChainKey, type Strategy, defaultTriggerAssets } from "@diversify/shared";
 import { buildStrategies } from "../src/dev/mock-data.ts";
 import { depositChoices } from "../src/features/strategies/deposit-chains.tsx";
-import { buildInput, draftFromStrategy } from "../src/features/strategies/strategy-draft.ts";
+import { depositWords } from "../src/features/strategies/strategy-words.ts";
+import { buildInput, draftFromStrategy, usesDepositLanes } from "../src/features/strategies/strategy-draft.ts";
 import { sanitizeStrategyDraft, strategyBase } from "../src/features/strategies/strategy-draft-store.ts";
 
 const ALL: ChainKey[] = ["ethereum", "bsc", "solana"];
@@ -35,6 +36,35 @@ describe("the form", () => {
     const s = saved({ depositChains: ["bsc"], triggerAssets: ["native"] });
     expect(buildInput(draftFromStrategy(s)).errors.triggerMode).toBeTruthy();
     expect(buildInput(draftFromStrategy({ ...s, depositChains: [] })).errors.triggerMode).toBeUndefined();
+  });
+
+  it("shows both stablecoins for a wildcard on lanes without rewriting what was saved", () => {
+    const draft = draftFromStrategy(saved({ depositChains: ["bsc"], triggerAssets: ["*"] }));
+    expect(usesDepositLanes(draft, [])).toBe(true);
+    expect(buildInput(draft).input?.triggerAssets).toEqual(["*"]);
+    for (const chain of ALL) {
+      const both = depositWords(chain, 100, defaultTriggerAssets(chain));
+      expect(depositWords(chain, 100, ["*"], true)).toEqual(both);
+      expect(depositWords(chain, 100, ["*"])).not.toEqual(both);
+    }
+  });
+
+  it("checks every basket in a rotation and keeps unrelated edits possible on existing lanes", () => {
+    const baskets = [{ ...basket("ethereum", ["solana"]), id: "multi" }];
+    const draft = draftFromStrategy(saved({ depositChains: [], triggerAssets: ["native"] }));
+    const rotation = { ...draft, allocMode: "rotation" as const, rotationBasketIds: ["first", "multi"] };
+    expect(usesDepositLanes(draft, baskets)).toBe(false);
+    expect(usesDepositLanes(rotation, baskets)).toBe(true);
+    expect(buildInput(rotation, [], { baskets, chain: "ethereum", saved: undefined }).errors.triggerMode).toBeTruthy();
+    const existing = saved({ lanes: [{ chain: "ethereum" } as Strategy["lanes"][number]], triggerAssets: ["native"] });
+    expect(usesDepositLanes(draft, [], existing)).toBe(true);
+    expect(buildInput(draft, [], { baskets: [], chain: "ethereum", saved: existing }).errors.triggerMode).toBeUndefined();
+  });
+
+  it("checks the stablecoin on the actual network, even for an existing address", () => {
+    const draft = draftFromStrategy(saved({ triggerAssets: defaultTriggerAssets("solana"), depositChains: ["bsc"] }));
+    expect(buildInput(draft, [], { baskets: [], chain: "ethereum", saved: undefined }).errors.triggerMode).toBeTruthy();
+    expect(buildInput(draft, [], { baskets: [], chain: "solana", saved: undefined }).errors.triggerMode).toBeUndefined();
   });
 
   it("keeps them in a stored draft, and tells an edit of them from the saved version", () => {

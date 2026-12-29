@@ -67,10 +67,10 @@ test("added to a saved strategy, saving turns its moves on without a second ques
   await expect(dialog.getByTestId("lane-transfers-switch").getByRole("radio", { name: t("strategies.send.move") })).toBeChecked();
 });
 
-for (const [network, width, stable, other] of [
-  ["Ethereum", 1440, "USDT", "USDC"],
-  ["BNB Chain", 360, "USDT", "USDC"],
-  ["Solana", 360, "USDC", "USDT"],
+for (const [network, width, stable, other, symbol] of [
+  ["Ethereum", 1440, "USDT", "USDC", "ETH"],
+  ["BNB Chain", 360, "USDT", "USDC", "BNB"],
+  ["Solana", 360, "USDC", "USDT", "SOL"],
 ] as const) {
   test(`deposit tokens stay on ${network} and only change on apply`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -113,7 +113,28 @@ for (const [network, width, stable, other] of [
     await expect(dialog.getByRole("switch", { name: stable })).not.toBeChecked();
     await expect(dialog.getByRole("switch", { name: other })).toBeChecked();
     await expect(dialog.getByRole("list", { name: t("strategies.trigger.chosenTokens") }).getByRole("listitem")).toHaveCount(1);
+    // Any token is reversible, even while adding a network temporarily narrows it to stablecoins.
+    const any = dialog.getByRole("switch", { name: t("strategies.trigger.any") });
+    await any.click();
+    await expect(open).toHaveCount(0);
+    await expect(dialog.getByRole("switch", { name: stable })).toHaveCount(0);
+    const native = dialog.getByRole("checkbox", { name: t("strategies.trigger.native", { symbol }) });
+    await expect(native).not.toBeChecked();
+    await native.check();
+    await expect(dialog.locator("#trigger-native-help")).toBeVisible();
+    await native.uncheck();
     const extra = field(page).getByRole("checkbox").first();
+    await extra.check();
+    await expect(dialog.getByText(t("strategies.trigger.anyOnLanes"))).toBeVisible();
+    await expect(dialog.getByRole("switch", { name: stable })).toBeChecked();
+    await expect(dialog.getByRole("switch", { name: other })).toBeChecked();
+    await expect(any).toHaveCount(0);
+    await expect(native).toHaveCount(0);
+    await extra.uncheck();
+    await expect(any).toBeChecked();
+    await any.click();
+    await expect(dialog.getByRole("switch", { name: stable })).not.toBeChecked();
+    await expect(dialog.getByRole("list", { name: t("strategies.trigger.chosenTokens") }).getByRole("listitem")).toHaveCount(1);
     await extra.check();
     if (network === "Solana") {
       const address = field(page).getByRole("combobox", { name: t("strategies.source.alsoAddress", { chain: "Ethereum" }) });
@@ -127,5 +148,12 @@ for (const [network, width, stable, other] of [
     await expect(open).toHaveCount(0);
     await extra.uncheck();
     await expect(open).toBeVisible();
+    await any.click();
+    await extra.check();
+    await dialog.getByRole("switch", { name: other }).click();
+    await extra.uncheck();
+    await expect(any).not.toBeChecked();
+    await expect(dialog.getByRole("switch", { name: other })).not.toBeChecked();
+    await expect(dialog.getByRole("switch", { name: stable })).toBeChecked();
   });
 }

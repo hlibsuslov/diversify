@@ -54,9 +54,8 @@ test("basket and strategy: a basket saves at 100%, the strategy pays with stable
     await dialog.getByRole("textbox", { name: t("strategies.advanced.name") }).fill("E2E strategy");
     await dialog.getByRole("button", { name: t("strategies.form.next", { section: t("strategies.source.title") }) }).click();
 
-    await expect(
-      dialog.getByRole("radiogroup", { name: t("strategies.trigger.label") }).getByRole("radio", { name: t("strategies.trigger.chosen") }),
-    ).toBeChecked();
+    await expect(dialog.getByRole("switch", { name: t("strategies.trigger.any") })).not.toBeChecked();
+    await expect(dialog.getByRole("button", { name: t("strategies.trigger.addToken") })).toBeVisible();
     const stables = dialog.getByRole("group", { name: t("strategies.trigger.stablecoins") });
     await expect(stables.getByRole("switch", { name: "USDC" })).toBeChecked();
     await expect(stables.getByRole("switch", { name: "USDT" })).toBeChecked();

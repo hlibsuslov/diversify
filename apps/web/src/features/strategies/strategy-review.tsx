@@ -35,12 +35,13 @@ export function StrategyReview({
   draft,
   errors,
   wallets,
+  usesLanes,
   baskets,
   chain,
   families,
   stocks,
   onOpen,
-}: StrategyFieldsProps & { onOpen: (key: StrategySettingsSection) => void }) {
+}: StrategyFieldsProps & { usesLanes: boolean; onOpen: (key: StrategySettingsSection) => void }) {
   const t = useT();
   const book = useAddressBook();
   const named = (address: string) => book.data?.find((a) => a.address.toLowerCase() === address.toLowerCase())?.label ?? shortMiddle(address, 6, 5);
@@ -69,7 +70,7 @@ export function StrategyReview({
       target: "source",
       covers: ["source"],
       title: title("source"),
-      value: chain && Number.isFinite(pct) ? depositWords(chain, pct, triggerAssets(draft)) : "",
+      value: chain && Number.isFinite(pct) ? depositWords(chain, pct, triggerAssets(draft), usesLanes) : "",
       detail: [address, draft.depositChains.length > 0 && t("strategies.source.alsoOn", { chains: draft.depositChains.map(chainShortName).join(", ") })]
         .filter(Boolean)
         .join(" · "),

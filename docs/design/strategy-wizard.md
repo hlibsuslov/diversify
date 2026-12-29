@@ -51,6 +51,8 @@ A **numbered side rail** for a new strategy, a **Review** step at the end, and t
 
 ## Screens
 
+[Deposit token choices and the backend follow-up](deposit-tokens.md) cover the single-network controls below and the stablecoin limit across networks.
+
 Desktop (dialog `max-w-5xl`):
 
 ```
@@ -62,8 +64,9 @@ Desktop (dialog `max-w-5xl`):
 | (2) 2 Deposits  <  | Deposits                                         |
 | (3) 3 What to buy  |  Deposit address  [New address on Ethereum  v]   |
 | (4) 4 When to buy  |  Share            [ 100 ] %                      |
-| (5) 5 Bought assets|  Pays with        (o) USDC  (o) USDT             |
-| (6) 6 Review       |  ------------------------------------------      |
+| (5) 5 Bought assets|  Pay with                     Any token [ off ]  |
+| (6) 6 Review       |  [ USDC on ] [ USDT on ] [ + Add token ]         |
+|                    |  [ ] Also spend ETH                              |
 | ----------------   |  Start collecting deposits             [ off ]   |
 | Optional           |                                                  |
 |   Costs & fees     |                                                  |

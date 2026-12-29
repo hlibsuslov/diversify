@@ -347,7 +347,11 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
   const goneErrors: DraftErrors = {};
   if (!saved && form.allocMode === "basket" && gone(form.basketId)) goneErrors.basketId = t("strategies.errors.basketGone");
   if (!saved && form.allocMode === "rotation" && form.rotationBasketIds.some(gone)) goneErrors.rotationBasketIds = t("strategies.errors.basketGone");
-  const found: DraftErrors = { ...buildInput({ ...form, enabled, name }, families).errors, ...forwardErrors, ...goneErrors };
+  const found: DraftErrors = {
+    ...buildInput({ ...form, enabled, name }, families, { chain, baskets: chainBaskets, saved }).errors,
+    ...forwardErrors,
+    ...goneErrors,
+  };
   const errors: DraftErrors = attempted
     ? found
     : (Object.fromEntries(Object.entries(found).filter(([k]) => touched.has(k as keyof StrategyDraft))) as DraftErrors);
@@ -404,7 +408,7 @@ function Editor({ target, wallets, baskets, strategies, onClose, onRunNow, onFun
     if (submitting.current) return;
     setFormError(null);
     setAttempted(true);
-    const { input } = buildInput({ ...form, enabled, name }, families);
+    const { input } = buildInput({ ...form, enabled, name }, families, { chain, baskets: chainBaskets, saved });
     if (!input || forwardBlocked || Object.keys(goneErrors).length > 0) {
       // The footer says how many fields need attention and the first one takes focus: a toast would only cover the buttons.
       const first = firstInvalidSettingsSection(found);
