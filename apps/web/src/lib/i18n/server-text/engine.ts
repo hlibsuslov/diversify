@@ -412,6 +412,21 @@ export const ENGINE: ServerTextTable = [
     "Чекає, доки підуть інші активи цього виведення",
     "Waiting for the withdrawal's other assets to go first",
   ],
+  [
+    "Waiting for the network fees of the other assets of this withdrawal",
+    "Чекає, поки спишуться комісії за інші активи цього виведення",
+    "Waiting until the network fees of the other assets of this withdrawal are paid",
+  ],
+  [
+    "The wallet's coin does not cover this transaction and the ones before it",
+    "Монети гаманця не вистачає на цю транзакцію разом із попередніми",
+    "The wallet's coin doesn't cover this transaction and the ones before it",
+  ],
+  [
+    "The node has not seen this wallet's last transaction yet",
+    "Вузол мережі ще не бачить останньої транзакції гаманця",
+    "The network's node hasn't seen this wallet's last transaction yet",
+  ],
   ["the token can't be bought right now", "токен зараз не купити"],
   [
     "Live trading is off: a withdrawal of strategies' money is never simulated; nothing was sent",

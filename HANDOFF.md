@@ -1,5 +1,15 @@
 # HANDOFF
 
+## 2026-12-29 13:38 — Send many: what the review found (Claude, feat/send-many-backend)
+
+- Fixed, each with a failing test first: gas that rose between queueing and signing (nothing is signed on an EVM chain that the coin can't pay for beside what waits;
+  "max" waits for the tokens and is measured again); rent of a shared Solana transaction goes to the asset that opened the account; with live off, what is sent is
+  still followed, lowest nonce first; only the owner's own request shares the wallet (`params.ownersSend`), not a key's, a closing strategy's or an approved request's.
+- An address confirmed with the master password and not saved was accepted by `/api/withdraw`, and then the transfer failed. It is remembered for that send now
+  (`params.confirmedTo`). ADR 0035 says what stops a send: the emergency stop does not, as for every withdrawal of the owner's.
+- Open, also on `main`: a single withdrawal of a token is signed even when the coin can't pay for its gas; the node then refuses it until coin arrives.
+- Next: as below. The pull request (#173) is a draft; nothing was sent for real.
+
 ## 2026-12-29 12:36 — Many assets in one send, and who chose a strategy's wallet (Claude, feat/send-many-backend)
 
 - `POST /api/withdraw/group` with an estimate, a status and the stream event `send_group`: one request, one password check, one write. Solana packs six tokens a
