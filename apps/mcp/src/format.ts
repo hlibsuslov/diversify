@@ -782,6 +782,16 @@ export type DepositAddressReport = {
     /** null for watch-only and vault wallets: the engine does not pay fees from them. */
     gas: AddressGas | null;
     gasError: string | null;
+    /** The strategy's addresses on its other networks. `buysHere` false: it only takes deposits there, and the money moves to where it buys. */
+    otherAddresses: {
+      chain: ChainKey;
+      walletId: string;
+      address: string;
+      explorerUrl: string;
+      buysHere: boolean;
+      gas: AddressGas | null;
+      gasError: string | null;
+    }[];
   }[];
   /** Deposit addresses that feed no strategy: money sent there is not invested. */
   notInvested: { walletId: string; label: string; chain: ChainKey; address: string; explorerUrl: string; gas: AddressGas | null; gasError: string | null }[];
@@ -799,7 +809,12 @@ export function depositAddressReport(
   const real = (chain: ChainKey) => CHAINS[chain].kind !== "mock";
   const walletById = new Map(wallets.map((w) => [w.id, w]));
   const basketIds = (s: Strategy) => (s.allocation.mode === "basket" ? [s.allocation.basketId] : s.allocation.basketIds);
-  const tokensOf = (ids: string[]) => new Set(ids.flatMap((id) => baskets.find((b) => b.id === id)?.items.map((i) => i.token) ?? []).filter((t) => t !== CASH));
+  const itemsOf = (ids: string[]) =>
+    ids
+      .flatMap((id) => baskets.filter((b) => b.id === id).flatMap((b) => b.items.map((i) => ({ token: i.token, chain: i.chain ?? b.chain }))))
+      .filter((i) => i.token !== CASH);
+  const tokensOf = (ids: string[], on?: ChainKey) => new Set(itemsOf(ids).flatMap((i) => (on === undefined || i.chain === on ? [i.token] : [])));
+  const uses = (s: Strategy, w: Wallet) => s.walletId === w.id || s.lanes.some((l) => l.walletId === w.id);
   // An archived strategy gave its address back: another may have it now.
   const owned = strategies.filter((s) => s.lifecycle !== "archived" && real(s.chain) && walletById.has(s.walletId));
 
@@ -808,8 +823,8 @@ export function depositAddressReport(
     if (r === null) return { gas: null, gasError: null };
     if ("error" in r) return { gas: null, gasError: r.error };
     const meta = CHAINS[w.chain];
-    const own = owned.filter((s) => s.walletId === w.id);
-    const tokens = tokensOf(own.flatMap(basketIds)).size;
+    const own = owned.filter((s) => uses(s, w));
+    const tokens = tokensOf(own.flatMap(basketIds), w.chain).size;
     // Two accounts per token (its own and the destination's) only where tokens may be bought first and sent on; a direct buy needs the destination's alone.
     const forwarding = own.some((s) => s.destination.mode === "forward" && s.destination.delivery !== "direct_or_defer");
     const solana = meta.kind === "solana";
@@ -852,10 +867,16 @@ export function depositAddressReport(
         tokens: tokensOf(ids).size,
       },
       ...gasFor(w),
+      otherAddresses: s.lanes.flatMap((l) => {
+        const at = walletById.get(l.walletId);
+        if (!at || at.id === w.id) return [];
+        const explorer = explorerUrl(at.chain, "address", at.address);
+        return [{ chain: at.chain, walletId: at.id, address: at.address, explorerUrl: explorer, buysHere: tokensOf(ids, at.chain).size > 0, ...gasFor(at) }];
+      }),
     });
   }
   for (const w of wallets) {
-    if (w.role !== "deposit" || !w.enabled || !real(w.chain) || owned.some((s) => s.walletId === w.id)) continue;
+    if (w.role !== "deposit" || !w.enabled || !real(w.chain) || owned.some((s) => uses(s, w))) continue;
     report.notInvested.push({
       walletId: w.id,
       label: w.label,
@@ -889,7 +910,12 @@ export function depositAddressesText(r: DepositAddressReport): string {
         : `rotation ${s.basket.names.map((n) => `${untrusted(n, 30)}`).join(" > ")}`;
     const state = s.invested ? "ON" : s.enabled ? "ON (wallet disabled): NOT invested" : "OFF: money sent here is NOT invested until it is enabled";
     const shared = s.sharedWith.length ? `; shares the address with ${s.sharedWith.map((n) => `${untrusted(n, 40)}`).join(", ")}` : "";
-    return `- ${untrusted(s.name, 60)} [id ${s.strategyId}] ${state}; ${s.chain} ${s.address} -> ${basket} (${s.basket.tokens} tokens)${shared}; ${s.paysWith}; ${addressGasText(s.gas, s.gasError, s.address)}; ${s.explorerUrl}`;
+    return `- ${untrusted(s.name, 60)} [id ${s.strategyId}] ${state}; ${s.chain} ${s.address} -> ${basket} (${s.basket.tokens} tokens)${shared}; ${s.paysWith}; ${addressGasText(s.gas, s.gasError, s.address)}; ${s.explorerUrl}${s.otherAddresses
+      .map(
+        (o) =>
+          `\n  also ${o.chain} ${o.address}${o.buysHere ? "" : " (deposits only: the money moves to where it buys)"}; ${addressGasText(o.gas, o.gasError, o.address)}; ${o.explorerUrl}`,
+      )
+      .join("")}`;
   });
   const idle = r.notInvested.map(
     (w) =>

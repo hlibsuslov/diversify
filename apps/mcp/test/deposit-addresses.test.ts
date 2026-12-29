@@ -96,6 +96,48 @@ describe("deposit address report", () => {
   });
 });
 
+describe("a strategy with an address on several networks", () => {
+  const eth = { ...walletFixture, id: "we", chain: "ethereum", address: "0x4444444444444444444444444444444444444444", label: "Fed", derivationPath: null };
+  const many = strategyFixture({
+    id: "s4",
+    name: "Fed on BNB",
+    enabled: true,
+    walletId: "ws",
+    chain: "solana",
+    allocation: { mode: "basket", basketId: "mix" },
+    depositChains: ["bsc"],
+    lanes: [solWallet, eth, spare].map((w) => ({ chain: w.chain, walletId: w.id, address: w.address })),
+  });
+  const mix = {
+    ...solBasket,
+    id: "mix",
+    items: [
+      { token: MINT_A, weightBps: 5000 },
+      { token: `0x${"c".repeat(40)}`, weightBps: 5000, chain: "ethereum" },
+    ],
+  };
+  const report = depositAddressReport([solWallet, eth, spare] as never, [many] as never, [mix] as never, () => ({
+    gas: gas("2000000", "1000000", false) as never,
+  }));
+
+  it("names every one of them, and says which only takes deposits", () => {
+    expect(report.strategies[0]!.address).toBe(SOL_ADDR);
+    expect(report.strategies[0]!.otherAddresses.map((o) => [o.chain, o.address, o.buysHere])).toEqual([
+      ["ethereum", eth.address, true],
+      ["bsc", spare.address, false],
+    ]);
+    const text = depositAddressesText(report);
+    expect(text).toContain(`also ethereum ${eth.address};`);
+    expect(text).toContain(`also bsc ${spare.address} (deposits only: the money moves to where it buys);`);
+  });
+  it("never calls one of them an address without a strategy", () => {
+    expect(report.notInvested).toEqual([]);
+  });
+  it("counts new token accounts only for what is bought on that network", () => {
+    expect(report.strategies[0]!.gas!.newTokenAccounts).toBe(1);
+  });
+});
+
 describe("get_deposit_addresses tool", () => {
   it("reads wallets, strategies, baskets and gas for key-holding wallets only, and returns the report", async () => {
     const watch = { ...spare, id: "w3", hasKey: false, keySource: "watch", derivationPath: null };

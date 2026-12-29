@@ -11,6 +11,10 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Added
 
+- **Deposits on other networks** ([ADR 0031](docs/adr/0031-deposits-on-chains-the-basket-does-not-buy-on.md)): a strategy can take USDT and USDC on networks it buys nothing on, and the money moves
+  to where it buys. The first transfer waits for your approval, as before.
+- **Logos of stocks** whose issuer gives none: another issuer's logo of the same share is shown.
+- **Strategies as cards, a grid or a list**, like wallets.
 - **Try now**: when a buy didn't go through, Home and the strategy say when it is tried next, and the owner can run it at once. The strategy's limits still apply.
 - **Networks & keys**: the key and endpoint fields have Paste, an eye for what is typed or added, a Test button and a link to the provider's page for a key.
 - **The bot's picture**: six mascot avatars on a black or a white ground, chosen in Settings › Notifications, where the bot's name and texts are edited and its picture can be removed. An account without a Telegram username can be bound by its ID; the token is pasted with one press. A newly connected bot gets one by itself; the portfolio picture no longer says PAPER or LIVE. A bot's token is no longer replaced in place: disconnect the bot and connect the other one. The mascot shuts its eyes while the token is typed.
@@ -29,6 +33,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **`diversify` in a terminal takes the whole window**: answers above, the prompt at the bottom, the wheel and PgUp to go back. Leaving gives the shell back as it was.
+  Text is selected with Shift held. `diversify watch` stays as it was.
 - **Softer limits for small buys** ([ADR 0034](docs/adr/0034-small-change-over-a-limit.md)): an automatic buy is no longer refused for being over a percent limit by a
   cent or less (and at most half of the limit): price impact, our own price, the network fee. A stock with small pools may be recommended when its quote is within
   3% of the share's price. "Most tokens per batch" left blank buys more tokens where a buy's network fee is a cent or less: 8 of 15 with $5 on BNB Smart Chain, where
@@ -67,6 +73,8 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- **`get-deposit-addresses` called a strategy's addresses on its other networks "not invested"**, in the terminal and for agents. It names all of them now.
+- A strategy on several networks could be saved with a token it never credits. Only USDT, USDC or "any token" are taken there.
 - The next buy's split in a strategy shows the tokens the next batch really buys: network fees, what each token is owed and a shared fee budget count now.
 - A window opened from a menu lost the first letters you typed when the menu was slow to go.
 - Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.

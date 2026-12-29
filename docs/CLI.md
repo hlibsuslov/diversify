@@ -698,6 +698,7 @@ Delete a basket. Delete a basket. It asks for consent.
 
 Create a strategy (always disabled). Create an auto-buy strategy. It asks nothing. For people also `new-strategy`.
 
+- `--lane-wallets <json>`: Which free wallet to use on a chain the strategy has none on yet.
 - `--name <text>` (required): Strategy name, up to 80 characters.
 - `--wallet-id <text>`: Deposit wallet the strategy runs on.
 - `--trigger-assets <a,b,…>`: What pays for the buys.
@@ -735,6 +736,7 @@ Create a strategy (always disabled). Create an auto-buy strategy. It asks nothin
 Update a strategy. Change a strategy's configuration. It asks for consent. For people also `edit-strategy`.
 
 - `--strategy-id <text>` (required): Strategy id as returned by the list tools.
+- `--lane-wallets <json>`: Which free wallet to use on a chain the strategy has none on yet.
 - `--name <text>`: Strategy name, up to 80 characters.
 - `--wallet-id <text>`: Deposit wallet the strategy runs on.
 - `--trigger-assets <a,b,…>`: What pays for the buys.

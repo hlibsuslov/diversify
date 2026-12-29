@@ -305,7 +305,7 @@ function readTools(): Tool[] {
       name: "get_deposit_addresses",
       title: "Deposit addresses",
       description:
-        "Where the human should send money: per strategy its id, name, enabled, chain, deposit address, explorer link, basket or rotation with token count, what it pays with (by default USDC and USDT: send those; the native coin on the address is kept for fees), and the address's gas (native balance, swap runway, low flag and the recommended native top-up before the first buy, which on Solana includes about 0.003 SOL per new token account). Also lists deposit addresses with no strategy: money sent there is NOT invested. Simulator (mock) wallets are left out. Addresses are public; no keys.",
+        "Where the human should send money: per strategy its id, name, enabled, chain, deposit address (otherAddresses: those on its other networks), explorer link, basket or rotation with token count, what it pays with (by default USDC and USDT: send those; the native coin on the address is kept for fees), and the address's gas (native balance, swap runway, low flag and the recommended native top-up before the first buy, which on Solana includes about 0.003 SOL per new token account). Also lists deposit addresses with no strategy: money sent there is NOT invested. Simulator (mock) wallets are left out. Addresses are public; no keys.",
       inputSchema: {},
       annotations: READ_ONLY,
       async run(_args, { api }) {
@@ -316,7 +316,7 @@ function readTools(): Tool[] {
         ]);
         // Gas only for addresses the report shows and the engine pays fees from.
         const probe = depositAddressReport(wallets, strategies, baskets, () => null);
-        const ids = new Set([...probe.strategies.map((s) => s.walletId), ...probe.notInvested.map((w) => w.walletId)]);
+        const ids = new Set([...probe.strategies.flatMap((s) => [s, ...s.otherAddresses]), ...probe.notInvested].map((p) => p.walletId));
         const gas = new Map<string, GasResult>();
         await Promise.all(
           wallets

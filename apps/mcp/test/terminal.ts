@@ -22,7 +22,12 @@ export function terminal(columns = 90, rows = 30) {
     if (/^\d*A$/.test(code)) row = Math.max(top(), row - n);
     else if (/^\d*C$/.test(code)) col = Math.min(size.columns - 1, col + n);
     else if (code === "H") [row, col] = [top(), 0];
-    else if (code === "K") lines[row] = lines[row]!.slice(0, col);
+    else if (/^\d+;\d+H$/.test(code)) {
+      const [r, c] = code.slice(0, -1).split(";").map(Number) as [number, number];
+      const to = top() + Math.min(r, size.rows) - 1;
+      while (lines.length <= to) lines.push([]);
+      [row, col] = [to, Math.min(c, size.columns) - 1];
+    } else if (code === "K") lines[row] = lines[row]!.slice(0, col);
     else if (code === "J") {
       lines[row] = lines[row]!.slice(0, col);
       lines.length = row + 1;
@@ -30,7 +35,7 @@ export function terminal(columns = 90, rows = 30) {
     else if (code === "3J") [lines, row, col] = [[[]], 0, 0];
     else if (code === "?1049h") [kept, lines, row, col] = [{ lines, row, col }, [[]], 0, 0];
     else if (code === "?1049l") ({ lines, row, col } = kept!);
-    else if (!/^[\d;]*m$|^\?(25|2026|2004)[hl]$/.test(code)) throw new Error(`the terminal does not know ESC[${code}`);
+    else if (!/^[\d;]*m$|^\?(25|2026|2004|1000|1006)[hl]$/.test(code)) throw new Error(`the terminal does not know ESC[${code}`);
   };
   const tty: Tty = {
     write(text) {
@@ -81,6 +86,8 @@ export function terminal(columns = 90, rows = 30) {
     /** What is in the window now. */
     window: () => text().split("\n").slice(top()).join("\n"),
     raw: () => raw,
+    /** The shell's own screen, while the program is on the other one. */
+    behind: () => (kept ? kept.lines.map((l) => l.join("").trimEnd()).join("\n") : null),
     cursor: () => ({ row: row - top(), col }),
     resize: async (columns_: number, rows_: number) => {
       // As xterm does: a shorter window first drops the rows below the cursor.
