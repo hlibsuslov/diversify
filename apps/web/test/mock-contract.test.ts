@@ -47,6 +47,7 @@ const FLAGS = [
   "no-https",
   "errors",
   "showcase",
+  "send-many",
 ];
 
 /** The routes the mock registers, read from its source: every `route("GET", "/path", ...)` call. */

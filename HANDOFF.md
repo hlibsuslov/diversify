@@ -1,14 +1,11 @@
 # HANDOFF
 
-## 2026-12-29 15:22 — A withdrawal is signed only while the coin covers it (Claude, fix/evm-gas-before-sign)
+## 2026-12-29 15:06 — A send of many assets in the mock panel (Claude, feat/send-many-ui)
 
-- Fixed, failing tests first: on EVM a single withdrawal, a key's send, a closed strategy's money and an approved transfer were signed when gas had become too expensive
-  for the wallet. The node refused them, and the wallet stood still until coin arrived. They use the check of a send of several now (`nonceTurn`): they fail by name,
-  nothing is signed, and they can be retried. A contract wallet names its operator.
-- Closing a strategy with a conversion: what already is the target goes out as a withdrawal, now with its fee set apart. If that coin isn't free, nothing is closed
-  (`fee_not_free`), as when the pot is sent as it is. A transfer to somebody without an account for the token says just that, not that the account was closed.
-- Open, seen in a simulation: a purchase, its approval and a forward on EVM have the same gap. The answer there is another one: a purchase gives its money back to the
-  pot, a forward has to wait for coin.
+- #170 to #173 are in `main`. `pi` still runs v0.4.0: they arrive with the next release, which restarts the server and locks the vault.
+- The mock answers the three group routes and the `send_group` event: `?mock=live,send-many`, with `,send-fails` for an asset that isn't sent and `,send-serial` for one after another.
+- Next for the panel: `withdraw-dialog.tsx` still posts one withdrawal per asset; move it to the group request (`docs/design/send-many.md`, "What the panel shows"). The window also keeps its scroll between steps, so a long review opens the result below its headline.
+- Next for the engine: what was confirmed live is never filled on paper after a bridge or in a one-time run; EVM gas looked at before signing; removing an address stops its waiting withdrawals. Then the smallest live test: two cheap tokens and about 0.01 SOL to an own address, the same with BNB.
 
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
