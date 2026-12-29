@@ -34,6 +34,8 @@ import {
   LIVE_CONFIRM_PHRASE,
   marketPhaseAt,
   NATIVE,
+  SendGroupEstimateRequest,
+  SendGroupRequest,
   nextRunAfter,
   needsPremiumLimit,
   nextMarketPhaseChange,
@@ -133,7 +135,7 @@ import { MockChecks } from "./mock-checks";
 import * as seed from "./mock-data";
 import { mockErrorReport } from "./mock-errors";
 import { applyMoveScene, moveScene } from "./mock-move";
-import { fillSendWallets, sendPlanner } from "./mock-send";
+import { fillSendWallets, sendGroups, sendPlanner, type SendPlan } from "./mock-send";
 import { createActivityMock } from "./mock-activity";
 import { applyBasketScenario } from "./mock-baskets";
 import { buildMockAssetHistory, buildMockPortfolio } from "./mock-portfolio";
@@ -210,7 +212,7 @@ applyBasketScenario(flags, db);
 if (showcase) applyShowcase(db);
 if (flags.has("live")) db.settings.tradingMode = "live";
 if (flags.has("send-many")) fillSendWallets(db);
-const planSend = flags.has("send-many") ? sendPlanner(flags) : null;
+const planSend = sendPlanner(flags, () => `0x${seed.hex(64)}`);
 const scene = moveScene(flags);
 if (scene && !empty) applyMoveScene(db, scene);
 if (flags.has("small")) {
@@ -356,7 +358,6 @@ function settle(ex: Execution, to: Execution["status"], delay = 1400, error?: st
     ex.status = to;
     ex.updatedAt = new Date().toISOString();
     if (error) ex.error = error;
-    if (to === "submitted") ex.txHash = `0x${seed.hex(64)}`;
     if (to === "confirmed") {
       // A close returns the rent: that is its output, as measured on the receipt.
       ex.actualOut = ex.kind === "close_accounts" ? ex.amountIn : ex.expectedOut;
@@ -365,10 +366,16 @@ function settle(ex: Execution, to: Execution["status"], delay = 1400, error?: st
       closing.get(ex.id)?.();
     }
     emit({ type: "execution", execution: { ...ex } });
+    const group = groupSends.of(ex);
+    if (group) emit({ type: "send_group", group });
   }, delay);
 }
 
-function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "walletId" | "assetIn" | "amountIn" | "kind">, failWith?: string): Execution {
+function newExecution(
+  partial: Partial<Execution> & Pick<Execution, "chain" | "walletId" | "assetIn" | "amountIn" | "kind">,
+  failWith?: string,
+  plan?: SendPlan,
+): Execution {
   const now = new Date().toISOString();
   const ex: Execution = {
     id: seed.newId("x"),
@@ -399,12 +406,13 @@ function newExecution(partial: Partial<Execution> & Pick<Execution, "chain" | "w
   db.executions.unshift(ex);
   emit({ type: "execution", execution: { ...ex } });
   if (ex.status === "pending") {
-    const plan = ex.kind === "withdraw" ? planSend?.(ex) : undefined;
     if (failWith) settle(ex, "failed", 1400, failWith);
     else if (plan?.fails) {
       ex.fundsStatus = "NOT_SENT";
       settle(ex, "failed", plan.sentIn, "The recipient's token account is frozen; nothing was sent");
     } else if (plan) {
+      settle(ex, "signed", plan.sentIn - 400);
+      setTimeout(() => (ex.txHash = plan.hash), plan.sentIn - 1);
       settle(ex, "submitted", plan.sentIn);
       settle(ex, "confirmed", plan.endsIn);
     } else settle(ex, "confirmed");
@@ -1023,7 +1031,50 @@ route("POST", "/withdraw", ({ body }) => {
   return newExecution(
     { kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: body.asset, amountIn: amount.toString(), toAddress: body.to, ...(note ? { note } : {}) },
     failWith,
+    flags.has("send-many") ? planSend(w.chain) : undefined,
   );
+});
+
+// ---------- One request for many assets (docs/design/send-many.md) ----------
+
+const groupSends = sendGroups({
+  mode: () => db.settings.tradingMode,
+  balances: (w) => db.balances[w.id] ?? [],
+  freeOf: (w, asset) => {
+    const free = BigInt(walletResiduals(w).assets.find((a) => a.asset === asset)?.free ?? "0") - (asset === NATIVE ? mockEstimate(w, NATIVE).keep : 0n);
+    return free > 0n ? free : 0n;
+  },
+  feeOf: (w, asset) => mockTransferFee(w.chain, asset),
+  isKnown: (w, to) =>
+    [...db.addressBook, ...db.wallets.filter((o) => o.enabled && o.hasKey && o.id !== w.id)].some(
+      (e) => e.chain === w.chain && e.address.toLowerCase() === to.toLowerCase(),
+    ),
+  queue: (w, to, asset, amount) =>
+    newExecution(
+      { kind: "withdraw", chain: w.chain, walletId: w.id, assetIn: asset, amountIn: amount.toString(), toAddress: to },
+      undefined,
+      planSend(w.chain),
+    ),
+});
+route("POST", "/withdraw/group/estimate", ({ body }) => {
+  const request = SendGroupEstimateRequest.parse(body);
+  return groupSends.estimate(find(db.wallets, request.walletId, "Wallet"), request);
+});
+route("POST", "/withdraw/group", ({ body }) => {
+  const request = SendGroupRequest.parse(body);
+  const w = find(db.wallets, request.walletId, "Wallet");
+  if (groupSends.estimate(w, request).newAddress && !request.confirmNewAddress)
+    throw new MockHttpError(400, "not_in_address_book", `${request.to} is neither in the address book nor one of your wallets on ${CHAINS[w.chain].name}`);
+  if ([request.confirmNewAddress, request.spendCommitted].some((p) => p?.password === "wrong"))
+    throw new MockHttpError(403, "bad_password", "That password is not correct.");
+  const sent = groupSends.send(w, request);
+  if ("refusal" in sent) throw new MockHttpError(409, sent.refusal.code, sent.refusal.message);
+  return sent;
+});
+route("GET", "/withdraw/group/:groupId", ({ params }) => {
+  const group = groupSends.status(params.groupId as string);
+  if (!group) throw new MockHttpError(404, "not_found", "No such send");
+  return group;
 });
 
 // ---------- Convert and send (see server routes-convert.ts) ----------
