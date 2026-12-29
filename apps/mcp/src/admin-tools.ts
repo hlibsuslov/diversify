@@ -294,11 +294,8 @@ export function adminTools(): Tool[] {
             : (await findWallet(api, walletId)).chain;
         // Left out, the payment assets are that chain's stablecoins.
         const triggerAssets = args.triggerAssets === undefined ? defaultTriggerAssets(await chainOf()) : input.data.triggerAssets;
-        const result = await api.post(
-          "/api/strategies",
-          { ...input.data, triggerAssets, stockRules: args.stockRules, laneWallets: args.laneWallets },
-          z.unknown(),
-        );
+        const { stockRules, laneWallets } = args;
+        const result = await api.post("/api/strategies", { ...input.data, triggerAssets, stockRules, laneWallets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success

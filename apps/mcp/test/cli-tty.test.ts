@@ -56,6 +56,16 @@ describe("the real terminal", () => {
     expect(keys).toHaveLength(before);
     close();
   });
+  it("the wheel is a key of its own, clicks are nothing, and what is typed around them stays whole", async () => {
+    const { tty, close } = openTty({})!;
+    const keys: Key[] = [];
+    tty.onKey((k) => keys.push(k));
+    stdin.write("é\x1b[<64;10;5M\x1b[<0;1;1M\x1b[<0;1;1mb\x1b[<65;1");
+    stdin.write(";2Mc");
+    await pause();
+    expect(keys.map((k) => k.name ?? k.text)).toEqual(["é", "wheelup", "b", "wheeldown", "c"]);
+    close();
+  });
   it("Escape alone is the key, after a moment", async () => {
     const { tty, close } = openTty({})!;
     const keys: Key[] = [];
@@ -71,7 +81,7 @@ describe("the real terminal", () => {
     tty.write("\x1b[?1049hthe phrase");
     close();
     expect(raw).toEqual([true, false]);
-    expect(written).toMatch(/\x1b\[2J\x1b\[\?1049l\x1b\[\?2004l\x1b\[\?25h$/);
+    expect(written).toMatch(/\x1b\[\?1000l.*\x1b\[2J\x1b\[\?1049l\x1b\[\?2004l\x1b\[\?25h$/);
     written = "";
     const again = openTty({})!;
     again.tty.write("\x1b[?1049hthe phrase\x1b[?1049l");

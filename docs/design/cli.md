@@ -62,8 +62,12 @@ without a profile the last sign-in is never used instead ([connect.md](connect.m
 
 ## Interactive
 
-`diversify` without a command, in a terminal, stays open (`apps/mcp/src/cli/ui/`). What was said goes to the terminal's own scrollback; only
-the last lines are redrawn, so the transcript scrolls, is searched and copied like any other output.
+`diversify` without a command, in a terminal, stays open (`apps/mcp/src/cli/ui/`) and takes the whole window (owner's decision 2026-12-29): what
+was said above, the prompt at the bottom. Leaving gives the shell back as it was.
+
+- The transcript is the program's own (5,000 lines): PgUp, PgDn and the wheel go through it, typing returns to the newest. The wheel needs the
+  mouse, so text is selected with Shift held. `/clear` empties it.
+- `diversify watch` stays inline: it is called for one thing, and what ended belongs in the shell's scrollback.
 
 - `/` opens the menu of what this sign-in may do; `@` names a strategy, basket or wallet; Tab completes options and their values.
 - The rest of a line is offered in grey while it is typed: of the marked name, or of what ran before. Tab, → or End takes it, Alt+→ a word of
@@ -88,18 +92,18 @@ the last lines are redrawn, so the transcript scrolls, is searched and copied li
   once the end was shown. Live trading takes the engine's phrase.
 - A part of a rule is changed from what it is now: an object sent in part would set the rest of it back to the defaults.
 - Not asked for, only typed as JSON: a basket item's `alternatives` and other optional parts of a list's items.
-- `/watch` is the live screen (below). A command that starts a buy or a send opens it by itself; what is over stays in the scrollback.
+- `/watch` is the live screen (below). A command that starts a buy or a send opens it by itself; what is over stays in the transcript.
 - Lists people look at most (buys, strategies, wallets, deposits, baskets) are tables; a narrow window loses columns, never the end of a number.
 - Shift+Tab is plan mode: changes are worked out and shown, nothing is sent.
 - Deposits, buys and problems appear as they happen (`/news` turns that off).
-- A secret is shown on the other screen and leaves nothing in the scrollback. The history file keeps only lines that were accepted.
+- A secret has the window for itself and leaves nothing in the transcript or the scrollback. The history file keeps only lines that were accepted.
 - No dependency was added: Node's `readline` reads the keys.
 
 ### The first screen
 
 The mascot beside the name, the money in one line, the most urgent thing that waits: five rows of the 24 a laptop's terminal opens with
-(owner's decision 2026-12-24). It is redrawn together with the prompt, so it is gone with the first command or the first news and leaves
-nothing in the scrollback; `/clear` brings it back. Mode, vault, rights and address are under the prompt, always. Where the prompt or the menu
+(owner's decision 2026-12-24). It is redrawn together with the prompt, so it is gone with the first command and leaves
+nothing in the transcript; `/clear` brings it back. Mode, vault, rights and address are under the prompt, always. Where the prompt or the menu
 needs the rows, the greeting makes room.
 
 ### The mascot

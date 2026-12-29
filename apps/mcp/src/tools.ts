@@ -316,10 +316,7 @@ function readTools(): Tool[] {
         ]);
         // Gas only for addresses the report shows and the engine pays fees from.
         const probe = depositAddressReport(wallets, strategies, baskets, () => null);
-        const ids = new Set([
-          ...probe.strategies.flatMap((s) => [s.walletId, ...s.otherAddresses.map((o) => o.walletId)]),
-          ...probe.notInvested.map((w) => w.walletId),
-        ]);
+        const ids = new Set([...probe.strategies.flatMap((s) => [s, ...s.otherAddresses]), ...probe.notInvested].map((p) => p.walletId));
         const gas = new Map<string, GasResult>();
         await Promise.all(
           wallets

@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 02:20 — Full-screen terminal (Claude, feat/cli-fullscreen)
+
+- `diversify` takes the whole window and gives the shell back on leaving; wheel, PgUp and PgDn scroll ([design](docs/design/cli.md#interactive)). `diversify watch` stays inline.
+- Fixed: `get-deposit-addresses` named one address per strategy and called its other networks' addresses "not invested". Shown as a list of whole addresses now.
+- `create-strategy` and `update-strategy` take `laneWallets`. The rest of the panel's functions already have commands; passkeys need a browser.
+- Checked in a real Windows terminal at 110×34 and 60×20 against a sample engine. Not checked: macOS, tmux, SSH.
+
 ## 2026-12-29 01:15 — Accepted tokens checked on the server (Claude, feat/deposit-networks-ui)
 
 - Did the backend part of [deposit token choices](docs/design/deposit-tokens.md): a strategy on several networks can only be saved with USDT, USDC or "any token";
