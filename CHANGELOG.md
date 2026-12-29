@@ -33,6 +33,7 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Changed
 
+- **Adding tokens to a basket**: a narrower window with the contract of each token and a copy button, and the kinds in one menu. An opened basket row says each thing once.
 - **`diversify` in a terminal takes the whole window**: answers above, the prompt at the bottom, the wheel and PgUp to go back. Leaving gives the shell back as it was.
   Text is selected with Shift held. `diversify watch` stays as it was.
 - **Softer limits for small buys** ([ADR 0034](docs/adr/0034-small-change-over-a-limit.md)): an automatic buy is no longer refused for being over a percent limit by a

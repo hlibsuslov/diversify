@@ -1,9 +1,16 @@
 # HANDOFF
 
+## 2026-12-29 01:40 — Token window for baskets (Codex and Claude, feat/basket-token-window)
+
+- Codex: the basket's token window is narrower and calmer, the kinds are a menu, each row shows the contract with a copy button, and a slow search never picks a row of the previous text. Taken from its uncommitted work in `deposit-networks-ui`.
+- Claude: brought `Picker` back under the complexity limit with no change in behaviour. #160 is live on `pi` (3337d86e); this follows it.
+- Next: the owner unlocks the vault after this deploy. A first live move between networks is still unchecked.
+
 ## 2026-12-29 01:23 — Compact basket row details (Codex, feat/deposit-networks-ui)
 
 - Simplified the expanded basket row and its network comparison. Removed repeated fee messages, nested cards, dividers and status pill backgrounds. Kept the market warning, liquidity details and alternative controls.
 - Verified TSLAx at 360 and 1440 px, light and dark, clean console. Passed 46 Playwright cases, 56 unit tests, web typecheck and code rules. Ready for review on port 5214.
+
 ## 2026-12-29 01:26 — Full-screen terminal (Claude, feat/cli-fullscreen)
 
 - `diversify` takes the whole window and gives the shell back on leaving; wheel, PgUp and PgDn scroll ([design](docs/design/cli.md#interactive)). `diversify watch` stays inline.

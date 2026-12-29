@@ -158,7 +158,7 @@ export function AssetPicker(props: AssetPickerProps) {
             {t(deposits ? "strategies.trigger.pickerHelp" : multi ? "pickers.dialog.description" : "pickers.dialog.descriptionOne")}
           </DialogDescription>
         </DialogHeader>
-        {props.open && <Picker {...props} compact={compact} searchRef={searchRef} />}
+        {props.open && <Picker {...props} basket={Boolean(props.basket)} compact={compact} searchRef={searchRef} />}
       </DialogContent>
     </Dialog>
   );
@@ -351,6 +351,12 @@ function canImportAddress(filters: ReturnType<typeof usePickerFilters>, q: strin
   );
 }
 
+/** A row whose networks can be compared: a token of the ranked list, never one that only pays, once the person has shown interest. */
+function placeable(filters: ReturnType<typeof usePickerFilters>, option: PickerOption | undefined, touched: boolean, q: string) {
+  const attended = touched || q !== "";
+  return attended && !filters.deposits && filters.ranked && option?.address !== NATIVE ? option : undefined;
+}
+
 function emptyMessage(section: PickerSection) {
   if (section === "favorites") return "pickers.dialog.noFavorites";
   if (section === "recent") return "pickers.dialog.noRecent";
@@ -359,14 +365,14 @@ function emptyMessage(section: PickerSection) {
 
 function Picker({
   chain: initialChain,
-  basket = false,
+  basket,
   compact,
   selection,
   assetClass,
   coin,
   onOpenChange,
   searchRef,
-}: AssetPickerProps & { compact: boolean; searchRef: RefObject<HTMLInputElement | null> }) {
+}: AssetPickerProps & { basket: boolean; compact: boolean; searchRef: RefObject<HTMLInputElement | null> }) {
   const t = useT();
   const id = useId();
   const filters = usePickerFilters(initialChain, selection, assetClass);
@@ -389,6 +395,7 @@ function Picker({
   const searching = searchPending(compact, filters, q, main.isPlaceholderData);
   const current = searching ? undefined : options[activeIndex];
   const activeId = current ? optionId(activeIndex) : undefined;
+  const asked = placeable(filters, current, touched, q);
 
   // A new search, section or sort starts from the top of its results.
   useEffect(() => {
@@ -523,10 +530,10 @@ function Picker({
       </div>
 
       {details.element}
-      {!deposits && (touched || q !== "") && current && current.address !== NATIVE && ranked && (
+      {asked && (
         <PickerPlaces
-          token={refOf(current)}
-          symbol={current.symbol}
+          token={refOf(asked)}
+          symbol={asked.symbol}
           {...(acrossNetworks && {
             onPick: (o: PlacementOption) => choose({ chain: o.chain, address: o.address }, o.symbol),
             picked: (o: PlacementOption) => takenKeys.has(tokenRefKey(o)) || selectedKeys.has(tokenRefKey(o)),
