@@ -31,6 +31,16 @@
 - Security review done, its four findings fixed with tests: the owner's approval now also names which chains buy, so a basket that starts to buy on a deposit chain asks again.
 - Known on Windows, on main too: two `gas-history` tests (EPERM on their temp folder) and six in `apps/mcp` (file modes, SIGTERM).
 - Not merged: waits for the owner's word (the merge restarts the server and locks the vault). First live use: a little BNB on the new wallet, then approve the first move.
+## 2026-12-29 00:20, Claude: logos for stocks whose issuer gives none (feat/stock-logos)
+
+- Binance's bStocks list has no logos: 83 of the first 100 bStocks showed the drawn ticker. `IconService` now ends its search with the logo another
+  issuer (Ondo, then xStocks) published for the same share. Own sources still go first; no new host is contacted.
+- `sameShare` compares ISINs where both are known, else tickers from the issuers' lists: bStocks, Ondo and Backpack have no ISIN. A second session
+  read the 164 pairs that gained a logo by name: none was the wrong company.
+- Its measurement with real downloads, 2026-12-29: bStocks with a logo go from 25 to 116 of 121 (still drawn: BNCB, ARTYB, AGPUB, EWZSB, USDEB),
+  Backpack from 1 to 74 of 78.
+- A miss is remembered for a day and the browser keeps a drawn icon for up to an hour, so after a deploy the icons fill in within about 25 hours.
+- Not merged: waits for the owner's word.
 
 ## 2026-12-28 21:07 — Portfolio hover tracking (Codex, feat/strategy-align)
 

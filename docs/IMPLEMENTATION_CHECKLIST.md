@@ -60,7 +60,7 @@ API key), **PARTNER** (needs an agreement or KYC), **DEFERRED** (not done yet), 
 - [ ] Ondo API, xStocks xChange RFQ, issuance/redemption. PARTNER.
 - [ ] Universal registry entities (underlying, instrument, issuer) beyond ticker/ISIN grouping. DEFERRED.
 - [x] Icon resolver with server-side cache and SSRF-safe fetching (`/api/icons`, issuer > curated lists > CoinGecko/Trust Wallet >
-      same asset elsewhere > drawn initials). IMPLEMENTED, TESTED (live fetch of one logo; private addresses refused).
+      same asset elsewhere > another issuer's logo of the same share > drawn initials). IMPLEMENTED, TESTED (live fetch of one logo; private addresses refused).
 - [~] Logical baskets: a basket item's `alternatives` (same chain, chosen by the owner) are bought while the item's own token is set aside. Issuers and chains as a registry stay DEFERRED.
 - [x] Cross-chain route planner (preview, MCP, Settings comparison) and CCTP bridge operations (state machine, migration v16).
       IMPLEMENTED, TESTED; bridging is allowed by default since ADR 0005, each bridge waits for the owner. EVM→EVM executable;
