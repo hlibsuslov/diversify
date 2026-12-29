@@ -143,7 +143,8 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$IMAGE@$DIGEST"
 
-  # The GitHub Release: notes from CHANGELOG.md, then GitHub's generated list of pull requests (.github/release.yml).
+  # The GitHub Release: its name from the tag's message, notes from CHANGELOG.md (both by scripts/release, which also run on a laptop), then
+  # GitHub's generated list of pull requests (.github/release.yml).
   release:
     needs: [version, image]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.image.result == 'success' }}
@@ -166,60 +167,25 @@ jobs:
         with:
           name: sbom.spdx.json
           path: sbom
-      - name: Release notes
+      - name: Name and notes
         run: |
           set -eu
-          # The changelog section of this version: from its heading to the next heading or the link list at the end.
-          awk -v v="$VERSION" '
-            index($0, "## [" v "]") == 1 { on = 1; next }
-            on && (/^## \[/ || /^\[[^]]+\]: /) { exit }
-            on { print }
-          ' CHANGELOG.md > notes.md
-          # GitHub takes at most 125,000 characters, its own list of pull requests included. A longer entry gives its introduction (all before the
-          # first '### ') and a link to the rest.
-          if [ "$(wc -c < notes.md)" -gt 60000 ] && ! head -n 5 notes.md | grep -q '^### '; then
-            awk '/^### / { exit } { print }' notes.md > intro.md
-            printf 'Every change in detail: [CHANGELOG.md](CHANGELOG.md).\n' >> intro.md
-            mv intro.md notes.md
-          fi
-          # Links to files in the repository must work on the release page too: point them at the tagged tree.
-          sed -E -i "s#\]\(([^):#]+)\)#](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/\1)#g" notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
-            echo "::error file=CHANGELOG.md::the '## [$VERSION]' entry is empty"
-            exit 1
-          fi
-          {
-            echo
-            echo "## Container image"
-            echo
-            echo '```sh'
-            echo "docker pull $IMAGE:$VERSION"
-            echo '```'
-            echo
-            echo "Platforms: linux/amd64, linux/arm64. Digest: \`$DIGEST\`."
-            echo
-            echo "Verify the signature (keyless, made by this repository's release workflow):"
-            echo
-            echo '```sh'
-            echo "cosign verify $IMAGE@$DIGEST \\"
-            echo "  --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/tags/v' \\"
-            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
-            echo '```'
-            echo
-            echo "The SBOM (SPDX) is attached to this release and to the image as an attestation."
-          } >> notes.md
+          node scripts/release/title.mjs "$TAG" > title.txt
+          node scripts/release/notes.mjs "$VERSION" > notes.md
           cp sbom/sbom.spdx.json "diversify-$VERSION.spdx.json"
       - name: Publish the release
         run: |
           set -eu
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # A re-run: keep the release, refresh its text and asset.
-            gh release edit "$TAG" --title "$TAG" --notes-file notes.md
+          if gh release view "$TAG" --json body --jq .body > published.md 2>/dev/null; then
+            # A re-run. The name and the text may have been corrected by hand since, so only what this run built anew is replaced:
+            # the SBOM and, where the text names it, the image's digest.
             gh release upload "$TAG" "diversify-$VERSION.spdx.json" --clobber
+            sed -E "s#($IMAGE@|Digest: \`)sha256:[0-9a-f]{64}#\1$DIGEST#g" published.md > corrected.md
+            cmp -s published.md corrected.md || gh release edit "$TAG" --notes-file corrected.md
             exit 0
           fi
           flags=""
           if [ "$PRERELEASE" = true ]; then flags="--prerelease"; fi
           # shellcheck disable=SC2086
           gh release create "$TAG" "diversify-$VERSION.spdx.json" $flags \
-            --verify-tag --title "$TAG" --notes-file notes.md --generate-notes
+            --verify-tag --title "$(cat title.txt)" --notes-file notes.md --generate-notes

@@ -19,6 +19,7 @@ concurrency:
 # A pull request's jobs start at once (only the coverage merge waits): the slow suites run in shards on runners of their own, so a
 # run takes about as long as its slowest shard. Free runners are limited to 20 at a time: keep the sum of the jobs below that.
 # A push to main whose files are exactly those a pull request already passed with runs nothing again.
+# It goes by the files, not the commit: a squash, a merge and GitHub's trial merge of the same pull request have the same tree.
 jobs:
   # Only on a push to main: has a run of this repository (never a fork's) passed on this very tree? The proof is the artifact its
   # `passed` job left, named after the tree. No proof, or no answer: everything runs.

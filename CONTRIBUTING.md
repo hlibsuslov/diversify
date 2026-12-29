@@ -27,6 +27,7 @@ pnpm --filter @diversify/web test:e2e   # for changes to the panel; needs Chromi
 ```
 
 - One concern per PR. Describe what changes for the user and how you verified it.
+- The PR's title becomes the commit on `main`: `feat(web): search deposit addresses` ([the rules](docs/RELEASING.md#between-releases), CI checks them).
 - Any change to how money moves (planner, scheduler, executor, chain drivers, transfers) needs a test in `apps/server/test/` that fails without your change.
 - No new dependency without a reason in the PR description.
 - UI text lives in `apps/web/src/lib/i18n/` — add every string to all languages (Ukrainian is typed against English, so a missing key fails the build).
