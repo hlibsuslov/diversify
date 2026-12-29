@@ -169,6 +169,7 @@ export function strategyFixture(overrides: Record<string, unknown> = {}) {
     pricingPolicy: "STRICT_MARKET_HOURS",
     dex: "auto",
     destination: { mode: "hold" },
+    lanes: [],
     state: { pot: [], potUsd: 0, activeBasketId: "b1", nextBasketAt: null, nextRunAt: null, lastBatchAt: null, waitingReason: null },
     ...timestamps,
     ...overrides,
