@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Analytics,
   type AnalyticsDaily,
@@ -86,13 +86,16 @@ function buy(over: {
   usd: number | null;
   daysAgo?: number;
   params?: object;
+  /** When it was planned and when it went through, instead of daysAgo. */
+  planned?: string;
+  confirmed?: string;
 }) {
   const chain = over.chain ?? "solana";
-  const when = at(over.daysAgo ?? 3);
+  const when = over.planned ?? at(over.daysAgo ?? 3);
   app.store.db
     .prepare(
-      `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, params, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.02, ?, ?, ?)`,
+      `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, asset_in, asset_out, amount_in, actual_out, usd_value, fee_usd, params, created_at, updated_at, confirmed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.02, ?, ?, ?, ?)`,
     )
     .run(
       `e${++seq}`,
@@ -109,7 +112,8 @@ function buy(over: {
       over.usd,
       JSON.stringify(over.params ?? {}),
       when,
-      when,
+      over.confirmed ?? when,
+      over.confirmed ?? null,
     );
 }
 async function get<T>(url: string): Promise<T> {
@@ -504,4 +508,88 @@ it("the overview's day is of the mode it names, and reads no failure older than 
   expect(plan).toEqual([expect.objectContaining({ detail: "SEARCH executions USING INDEX executions_created (created_at>?)" })]);
   app.store.updateSettings({ tradingMode: "live" });
   expect(await get<Overview>("/api/overview")).toMatchObject({ tradingMode: "live", volume24hUsd: 10, fees24hUsd: 0.02, counts: { failed24h: 1 } });
+});
+
+describe("the day of a buy is the day it went through", () => {
+  const day = (daysAgo: number) => at(daysAgo).slice(0, 10);
+  /** Planned a minute before midnight UTC, through a minute after it. */
+  const overMidnight = { planned: `${day(3)}T23:59:00.000Z`, confirmed: `${day(2)}T00:01:00.000Z` };
+
+  it("Home, the analytics and the portfolio's history name the same day; what failed keeps the day it was planned", async () => {
+    configured();
+    buy({ out: WSOL, amount: "100000000", usd: 15, ...overMidnight });
+    buy({ out: WSOL, amount: "0", usd: 7, status: "failed", planned: overMidnight.planned });
+    const daily = await get<AnalyticsDaily>("/api/analytics/daily");
+    expect(daily.days.map((d) => [d.day, d.buys, d.volumeUsd, d.failed])).toEqual([
+      [day(3), 0, 0, 1],
+      [day(2), 1, 15, 0],
+    ]);
+    const analytics = await get<Analytics>("/api/analytics?range=all");
+    expect(analytics.daily.map((d) => [d.day, d.buys, d.failed])).toEqual([
+      [day(3), 0, 1],
+      [day(2), 1, 0],
+    ]);
+    const p = await get<Portfolio>("/api/portfolio");
+    expect(p.series.find((x) => x.investedUsd > 0)?.day).toBe(day(2));
+    expect(p.positions[0]?.firstBuyAt).toBe(overMidnight.confirmed);
+  });
+
+  it("a buy from before the time was kept counts on the day it was planned", async () => {
+    buy({ out: WSOL, amount: "100000000", usd: 15, planned: overMidnight.planned });
+    expect((await get<AnalyticsDaily>("/api/analytics/daily")).days.map((d) => [d.day, d.buys])).toEqual([[day(3), 1]]);
+    expect((await get<Portfolio>("/api/portfolio")).series.find((x) => x.investedUsd > 0)?.day).toBe(day(3));
+  });
+
+  it("the cost basis stays, and a sale takes its share of what was held when it went through", async () => {
+    const held = async () => {
+      const { positions } = await get<Portfolio>("/api/portfolio");
+      const [p] = positions.filter((x) => x.quantity > 0);
+      return p && { quantity: p.quantity, costUsd: p.costUsd, boughtUsd: p.boughtUsd };
+    };
+    buy({ out: WSOL, amount: "100000000", usd: 10, daysAgo: 6 });
+    buy({ out: WSOL, amount: "100000000", usd: 20, daysAgo: 5 });
+    const before = await held();
+    expect(before).toMatchObject({ costUsd: 30, boughtUsd: 30 });
+    app.store.db.exec("UPDATE executions SET confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+1 day')");
+    expect(await held()).toEqual(before);
+    // Planned before the sale, through after it: the sale took half of the $30, not a third of the $60.
+    buy({ out: WSOL, amount: "100000000", usd: 30, planned: at(3.5), confirmed: at(2) });
+    buy({
+      kind: "manual_buy",
+      strategy: null,
+      assetIn: "native",
+      amountIn: "100000000",
+      out: SOL_USDC,
+      amount: "18000000",
+      usd: 18,
+      planned: at(3),
+      confirmed: at(3),
+    });
+    expect((await held())?.costUsd).toBeCloseTo(45, 6);
+  });
+
+  it("the store writes the time once, when the buy is confirmed", () => {
+    const planned = app.store.insertExecution({
+      kind: "auto_buy",
+      mode: "live",
+      status: "submitted",
+      chain: "solana",
+      walletId: "w_sol",
+      depositId: null,
+      strategyId: "s1",
+      parentId: null,
+      assetIn: SOL_USDC,
+      assetOut: WSOL,
+      amountIn: "1000000",
+      toAddress: null,
+    })!;
+    const kept = () => (app.store.db.prepare("SELECT confirmed_at AS at FROM executions WHERE id = ?").get(planned.id) as { at: string | null }).at;
+    app.store.updateExecution(planned.id, { usdValue: 1 });
+    expect(kept()).toBeNull();
+    const done = app.store.updateExecution(planned.id, { status: "confirmed", actualOut: "1" });
+    expect(kept()).toBe(done.updatedAt);
+    app.store.db.prepare("UPDATE executions SET confirmed_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(planned.id);
+    app.store.updateExecution(planned.id, { status: "confirmed", feeUsd: 0.1 });
+    expect(kept()).toBe("2026-01-01T00:00:00.000Z");
+  });
 });

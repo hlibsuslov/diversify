@@ -105,6 +105,8 @@ export const SOLD_BY_HAND = "kind = 'manual_buy' AND chain || ':' || asset_out I
  */
 export const CONFIRMED_BUYS = `executions INDEXED BY executions_bought
   WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy')`;
+/** SQL: when a confirmed buy went through, the day it counts on everywhere. Before migration 35 only the time it was planned was kept. */
+export const BOUGHT_AT = "COALESCE(confirmed_at, created_at)";
 /** SQL: of those, the ones that bought something: what the portfolio is made of. */
 export const PURCHASES = `${CONFIRMED_BUYS} AND asset_out IS NOT NULL AND ${NOT_CONVERSION}`;
 
@@ -1302,8 +1304,13 @@ export class Store {
       cols.push(`${map[k]} = ?`);
       args.push(k === "quote" || k === "txs" ? JSON.stringify(v) : (v as string | number | null));
     }
+    const t = now();
     cols.push("updated_at = ?");
-    args.push(now());
+    args.push(t);
+    if (patch.status === "confirmed") {
+      cols.push("confirmed_at = COALESCE(confirmed_at, ?)");
+      args.push(t);
+    }
     const guard = from ? ` AND status IN (${from.map(() => "?").join(",")})` : "";
     return Number(this.db.prepare(`UPDATE executions SET ${cols.join(", ")} WHERE id = ?${guard}`).run(...args, id, ...(from ?? [])).changes) > 0;
   }
@@ -2093,7 +2100,7 @@ export interface ExecutionRow extends Execution {
 }
 export const COLUMNS_BUT_QUOTE = `id, kind, mode, status, chain, wallet_id, deposit_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in,
   expected_out, min_out, actual_out, to_address, dex, route, price_impact_bps, usd_value, tx_hash, fee_native, fee_usd, error, attempts, created_at,
-  updated_at, delivery, params, txs, next_attempt_at, not_before`;
+  updated_at, delivery, params, txs, next_attempt_at, not_before, confirmed_at`;
 function executionRow(r: Row): ExecutionRow {
   return {
     id: String(r.id),

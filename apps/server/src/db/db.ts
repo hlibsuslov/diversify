@@ -669,6 +669,15 @@ const MIGRATIONS: string[] = [
     WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy');
   CREATE INDEX IF NOT EXISTS executions_wallet ON executions (wallet_id, created_at DESC, asset_out) WHERE created_at > '';
   `,
+  // v35: when a buy went through, which is the day it counts on (store.ts BOUGHT_AT). A row from before has none and counts on the day it was
+  // planned: its totals by day stay as they were shown. The index on the confirmed buys now goes by that time.
+  `
+  ALTER TABLE executions ADD COLUMN confirmed_at TEXT;
+  DROP INDEX executions_bought;
+  CREATE INDEX executions_bought ON executions (COALESCE(confirmed_at, created_at), next_attempt_at, mode, kind, strategy_id, wallet_id, chain, asset_in,
+    asset_out, amount_in, actual_out, usd_value, fee_usd, json_extract(params, '$.cash'), json_extract(params, '$.convertFor'), status)
+    WHERE status = 'confirmed' AND kind IN ('auto_buy','manual_buy');
+  `,
 ];
 
 /** Whether opening this database would update it first: that needs the instance lock (lock.ts), or a running engine writes meanwhile. */

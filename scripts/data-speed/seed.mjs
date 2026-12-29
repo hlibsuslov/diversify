@@ -137,8 +137,8 @@ const addCredit = db.prepare(
 const addBatch = db.prepare("INSERT INTO batches (id, strategy_id, basket_id, total_usd, plan, created_at) VALUES (?, ?, ?, ?, ?, ?)");
 const addExecution = db.prepare(
   `INSERT INTO executions (id, kind, mode, status, chain, wallet_id, strategy_id, batch_id, parent_id, asset_in, asset_out, amount_in, expected_out, min_out, actual_out,
-     dex, route, price_impact_bps, usd_value, params, quote, txs, tx_hash, fee_native, fee_usd, error, attempts, created_at, updated_at, delivery)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'jupiter', 'USDC → token', 12, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+     dex, route, price_impact_bps, usd_value, params, quote, txs, tx_hash, fee_native, fee_usd, error, attempts, created_at, updated_at, delivery, confirmed_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'jupiter', 'USDC → token', 12, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
 );
 // As long as the real ones (docs/PERFORMANCE.md: about 4 KB a row, most of it the quote and the signed transaction).
 const filler = Array.from({ length: 64 }, () => text(1700));
@@ -193,6 +193,7 @@ function buy(s, t, d, at, batchId, usd, mode) {
     iso(at),
     iso(at + 9000),
     s.forwards ? "forward" : "none",
+    status === "confirmed" ? iso(at + 9000) : null,
   );
   const sum = truth[mode];
   if (status === "failed") return void sum.failed++;
@@ -228,6 +229,7 @@ function buy(s, t, d, at, batchId, usd, mode) {
       iso(at + 9000),
       iso(at + 15000),
       null,
+      iso(at + 15000),
     );
 }
 

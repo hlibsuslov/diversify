@@ -15,29 +15,30 @@ import {
 import { boughtSince, portfolioModes } from "../engine/portfolio.ts";
 import type { App } from "../app.ts";
 import { STABLECOINS } from "../chains/coins.ts";
-import { CONFIRMED_BUYS, NOT_CONVERSION, SOLD_BY_HAND, type StrategyRow } from "../db/store.ts";
+import { BOUGHT_AT, CONFIRMED_BUYS, NOT_CONVERSION, SOLD_BY_HAND, type StrategyRow } from "../db/store.ts";
 import type { ZodApi } from "./request.ts";
 import { basketKeepsCash, basketTokens } from "../engine/planner.ts";
 
 const NOT_CONFIRMED = ExecutionStatus.options.filter((s) => s !== "confirmed").map((s) => `'${s}'`);
 
 /**
- * What each day bought and paid: the confirmed buys from their own index, the few others by status. Together and in one order they go into
+ * What each day bought and paid: the confirmed buys from their own index, on the day they went through; the few others by status, on the day
+ * they were planned. Together and in one order they go into
  * the same sums: added up apart, the last digits of a fee would depend on which half it was in.
  */
 function boughtByDay(app: App, since: string, modeFilter: string): Analytics["daily"] {
   return app.store.db
     .prepare(
-      `SELECT substr(created_at, 1, 10) day, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd,
+      `SELECT substr(at, 1, 10) day, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd,
          COALESCE(SUM(fee_usd), 0) feesUsd, SUM(failed) failed
        FROM (
-         SELECT kind, created_at, rowid AS n, usd_value, fee_usd, ${NOT_CONVERSION} AS bought, 0 AS failed
-         FROM ${CONFIRMED_BUYS} AND created_at >= ?1 ${modeFilter}
+         SELECT kind, ${BOUGHT_AT} AS at, rowid AS n, usd_value, fee_usd, ${NOT_CONVERSION} AS bought, 0 AS failed
+         FROM ${CONFIRMED_BUYS} AND ${BOUGHT_AT} >= ?1 ${modeFilter}
          UNION ALL
          SELECT kind, created_at, rowid, usd_value, fee_usd, 0, status = 'failed'
          FROM executions INDEXED BY executions_status
          WHERE status IN (${NOT_CONFIRMED.join(",")}) AND kind IN ('auto_buy','manual_buy') AND created_at >= ?1 ${modeFilter}
-         ORDER BY kind, created_at DESC, n
+         ORDER BY kind, at DESC, n
        ) GROUP BY day ORDER BY day`,
     )
     .all(since) as { day: string; buys: number; volumeUsd: number; feesUsd: number; failed: number }[];
@@ -56,7 +57,7 @@ export function analyticsDaily(app: Pick<App, "store">): AnalyticsDaily {
       `SELECT day, mode, SUM(bought) buys, COALESCE(SUM(CASE WHEN bought THEN usd_value END), 0) volumeUsd, COALESCE(SUM(fee_usd), 0) feesUsd,
          COALESCE(SUM(failed), 0) failed
        FROM (
-         SELECT substr(created_at, 1, 10) AS day, mode, usd_value, fee_usd, asset_out IS NOT NULL AND ${NOT_CONVERSION} AND NOT (${SOLD_BY_HAND}) AS bought,
+         SELECT substr(${BOUGHT_AT}, 1, 10) AS day, mode, usd_value, fee_usd, asset_out IS NOT NULL AND ${NOT_CONVERSION} AND NOT (${SOLD_BY_HAND}) AS bought,
            0 AS failed
          FROM ${CONFIRMED_BUYS}
          UNION ALL
@@ -102,8 +103,8 @@ function boughtRows(app: App, since: string, modeFilter: string): BoughtRow[] {
   return app.store.db
     .prepare(
       `SELECT strategy_id, mode, chain, asset_out, actual_out, usd_value, fee_usd, COALESCE(json_extract(params, '$.cash'), 0) AS cash
-       FROM ${CONFIRMED_BUYS} AND kind = 'auto_buy' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND created_at >= ? ${modeFilter}
-       ORDER BY created_at DESC, rowid`,
+       FROM ${CONFIRMED_BUYS} AND kind = 'auto_buy' AND strategy_id IS NOT NULL AND ${NOT_CONVERSION} AND ${BOUGHT_AT} >= ? ${modeFilter}
+       ORDER BY ${BOUGHT_AT} DESC, rowid`,
     )
     .all(since) as BoughtRow[];
 }
