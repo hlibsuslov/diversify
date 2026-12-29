@@ -1662,8 +1662,9 @@ export class SolanaDriver implements ChainDriver {
     }
   }
 
-  async simulate(tx: PreparedTx, wallet: string): Promise<SimulationResult> {
+  async simulate(tx: PreparedTx, wallet: string, opts?: FeeOptions): Promise<SimulationResult> {
     const payload = readPayload(tx);
+    const signedAs = variantFor(payload, opts?.feeLevel);
     if (payload.order) return this.simulateOrder(payload.txBase64, payload.order, wallet);
     if (payload.direct) return this.simulateDirect(payload.txBase64, payload.direct, wallet);
     if (payload.close) {
@@ -1682,14 +1683,14 @@ export class SolanaDriver implements ChainDriver {
     }
     const [{ value }, messageFee] = await Promise.all([
       send(
-        this.rpc.simulateTransaction(payload.txBase64 as Base64EncodedWireTransaction, {
+        this.rpc.simulateTransaction(signedAs as Base64EncodedWireTransaction, {
           encoding: "base64",
           sigVerify: false,
           replaceRecentBlockhash: true,
           commitment: "confirmed",
         }),
       ),
-      this.messageFee(payload.txBase64),
+      this.messageFee(signedAs),
     ]);
     const fee = messageFee ?? value.fee;
     const exact = exactFeeOf(payload, fee);
@@ -1697,7 +1698,7 @@ export class SolanaDriver implements ChainDriver {
     let amountOut: bigint | null = null;
     if (payload.outAsset && value.err === null && value.preBalances && value.postBalances) {
       // The wallet is found by its index in the message; it pays the fee when it is the first account (always, in what this driver builds).
-      const walletIndex = staticAccountKeys(decodeWireTransaction(payload.txBase64).messageBytes).indexOf(wallet);
+      const walletIndex = staticAccountKeys(decodeWireTransaction(signedAs).messageBytes).indexOf(wallet);
       amountOut = receivedAmount(
         { ...value, preBalances: value.preBalances, postBalances: value.postBalances },
         wallet,
@@ -2545,7 +2546,7 @@ function exactFeeOf(payload: TxPayload, nodeFee: bigint | null): { exactFee?: bi
 }
 
 /** The transaction sign() signs at `level`: economy (and swaps, whose priority fee is built in) the plain one, the others their variant. */
-function variantFor(payload: TxPayload, level: FeeLevel): string {
+function variantFor(payload: TxPayload, level: FeeLevel = "economy"): string {
   return (level !== "economy" && payload.variants?.[level]) || payload.txBase64;
 }
 

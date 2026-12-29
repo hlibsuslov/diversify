@@ -2009,7 +2009,7 @@ export class Executor {
     const first = txs[0];
     // Simulated deposits and forwards of paper buys have no real balance behind them: quote only.
     if (first && !this.simulatedFunds(e) && !e.parentId) {
-      const sim = await driver.simulate(first, first.from ?? wallet.address);
+      const sim = await driver.simulate(first, first.from ?? wallet.address, { feeLevel: this.feeLevel(e) });
       if (!sim.ok) throw simulationError("Simulation failed", sim);
       note =
         txs.length > 1
@@ -2053,7 +2053,9 @@ export class Executor {
   ): Promise<void> {
     const tx = txs[index];
     if (!tx) throw new PermanentError("Nothing to sign");
-    const sim = await this.timed(e.id, "simulate", () => driver.simulate(tx, tx.from ?? wallet.address, after ? { atBlock: after.block } : undefined));
+    const sim = await this.timed(e.id, "simulate", () =>
+      driver.simulate(tx, tx.from ?? wallet.address, { feeLevel: this.feeLevel(e), ...(after ? { atBlock: after.block } : {}) }),
+    );
     if (!sim.ok) {
       // Out of gas (fees, or rent for a token account) is not a broken trade: wait for the coin to arrive.
       if (await this.outOfGas(e, driver, sim.error))
@@ -2561,7 +2563,7 @@ export class Executor {
 
     rows = rows.flatMap((e) => this.advance(e, ["quoted"], { status: "simulated", usdValue: usd.get(e.id) ?? null, route: `→ ${to}` }) ?? []);
     if (rows.length < included.length) return this.release(rows, null, false); // one was cancelled: the others without it
-    const sim = await this.timed(first.id, "simulate", () => driver.simulate(tx, wallet.address));
+    const sim = await this.timed(first.id, "simulate", () => driver.simulate(tx, wallet.address, { feeLevel }));
     if (!sim.ok) {
       const culprit = sim.failedItem === undefined ? undefined : rows[sim.failedItem];
       const why = `Goes in a transaction of its own: ${sim.error ?? "the shared one fails"}`;
