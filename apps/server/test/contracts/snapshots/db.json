@@ -521,6 +521,8 @@
   "runAlone",
   "runId",
   "runMode",
+  "sendGroup",
+  "sendMax",
   "simulated",
   "sliceUsd",
   "slicedToken",

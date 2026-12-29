@@ -48,6 +48,22 @@ export interface Sweep {
   coin: bigint;
 }
 
+/** One asset of a send, as the chain tells it. Fees are of a transaction of its own, as in `TransferFee`, without the rent. */
+export interface TransferFacts extends TransferFee {
+  asset: string;
+  /** What a transfer can send of it (Solana: what its associated token account holds). */
+  balance: bigint;
+  /** Why no transfer of it to this recipient goes through, whatever the amount. */
+  blocked: { code: "frozen" | "transfer_hook" | "not_transferable"; detail: string } | null;
+  /**
+   * What the token keeps of what arrives; null: nothing. Token-2022 says it in the mint ("changing" while two rates are set and which one
+   * applies depends on the epoch); an EVM contract may keep a part and says so nowhere ("unknown").
+   */
+  withheld: { bps: number; max: bigint } | "changing" | "unknown" | null;
+  /** The rent of the recipient's token account this transfer opens; 0 when there is one. */
+  rent: bigint;
+}
+
 export interface ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind;
@@ -96,6 +112,13 @@ export interface ChainDriver {
   parallelBuys?(assetIn: string): number;
   /** Tokens one transaction may send to one recipient (ADR 0015); 0 or absent: each goes in a transaction of its own. */
   readonly sweepMax?: number;
+  /**
+   * Transfers of one send that may wait on the chain together, each on the nonce after the one before it (ADR 0035). Absent on chains
+   * without nonces, where `sweepMax` puts several into one transaction.
+   */
+  readonly queuedTransfers?: number;
+  /** The part of a transaction's fee that does not depend on what it does (Solana, per signature): transfers that share one pay it once. */
+  readonly baseFee?: bigint;
   /**
    * One transaction, all or nothing, that sends each of `items` (different tokens) to `to`, opening its accounts where needed. An item it
    * can't carry is named in `alone`; one that only found no room is in neither list and goes with a later one.
@@ -226,6 +249,12 @@ export interface ChainDriver {
    * depend on the amount, so drivers probe it with a 1-unit transfer.
    */
   estimateTransferFee(wallet: string, asset: string, to: string, level: FeeLevel): Promise<TransferFee>;
+  /**
+   * What a send of `assets` (the coin included) from `wallet` to `to` has to know, read for all of them in as few requests as the chain
+   * allows and in the order asked: one request per asset is what makes a send of many slow (ADR 0035). `atHeight`: a node that has not
+   * seen that height yet is not believed.
+   */
+  transferFacts(wallet: string, to: string, assets: readonly string[], level: FeeLevel, opts?: { atHeight?: bigint }): Promise<TransferFacts[]>;
   /**
    * Solana only: the wallet's token accounts, both token programs (SPL Token and Token-2022), with what decides whether one can be
    * closed. Read from the chain every call.

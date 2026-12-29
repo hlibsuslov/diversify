@@ -118,6 +118,9 @@ describe("who may do what", () => {
   /** Every route that decides where money goes or who gets in: no key, whatever its scope. */
   const OWNER_ONLY: [string, string][] = [
     ["POST", "/api/withdraw"],
+    ["POST", "/api/withdraw/group"],
+    ["POST", "/api/withdraw/group/estimate"],
+    ["GET", "/api/withdraw/group/x"],
     ["POST", "/api/wallets/x/withdraw-estimate"],
     ["POST", "/api/wallets/x/close-token-accounts"],
     ["DELETE", "/api/wallets/x"],

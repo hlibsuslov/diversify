@@ -32,6 +32,7 @@ import type {
   SwapQuote,
   SwapQuoteRequest,
   TokenMeta,
+  TransferFacts,
   TransferFee,
   TxStatus,
   VaultSupport,
@@ -44,6 +45,7 @@ import type { EvmClient } from "./client.ts";
 import { evmChainConfig, isEvmChainKey } from "./dexes.ts";
 import type { Dex, EvmChainConfig } from "./dexes.ts";
 import { NoRouteError, NotTokenError, errorText, isExecutionFailure, revertReason, rpcReason, slippageRevert } from "./errors.ts";
+import { mapLimit } from "./util.ts";
 import {
   FEE_CACHE_MS,
   GAS_BUFFER_DEN,
@@ -219,10 +221,15 @@ function viemScanSource(client: EvmClient, transfers: TransferLogs, watched: () 
   };
 }
 
+/** Gas estimates of one send asked at a time. */
+const FACTS_CONCURRENCY = 6;
+
 export class EvmDriver implements ChainDriver {
   readonly chain: ChainKey;
   readonly kind: ChainKind = "evm";
   readonly sharesApprovals = true;
+  /** geth keeps this many executable transactions of one account whatever else its pool holds (legacypool.go, AccountSlots; read 2026-12-29). */
+  readonly queuedTransfers = 16;
   readonly typicalSwapGas = TYPICAL_SWAP_GAS;
   /** Set on the chains whose blocks are faster than the engine's own tick (1.5 s); a look at one not mined yet is three requests. */
   readonly pollMs?: number;
@@ -748,6 +755,43 @@ export class EvmDriver implements ChainDriver {
     const fees = feesFor(snapshot, level);
     const limit = (gas * GAS_BUFFER_NUM) / GAS_BUFFER_DEN;
     return { fee: gas * fees.effectiveGasPrice, maxFee: limit * (fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice) };
+  }
+
+  /** The balances of one block in one request, then each token's gas: only the token itself can tell it, and whether it lets the transfer go. */
+  async transferFacts(wallet: string, to: string, assets: readonly string[], level: FeeLevel, opts: { atHeight?: bigint } = {}): Promise<TransferFacts[]> {
+    const owner = toAddress(wallet);
+    const tokens = assets.filter((a) => a !== NATIVE);
+    const [coin, read, snapshot, head] = await Promise.all([
+      this.client.getBalance({ address: owner }),
+      this.client.multicall({
+        allowFailure: true,
+        contracts: tokens.map((a) => ({ address: toAddress(a), abi: erc20Abi, functionName: "balanceOf" as const, args: [owner] as const })),
+      }),
+      this.feeSnapshot(0),
+      opts.atHeight === undefined ? null : this.client.getBlockNumber({ cacheTime: 0 }),
+    ]);
+    if (head !== null && head < opts.atHeight!) throw new Error("The node has not seen this wallet's last transaction yet"); // head is read only with atHeight
+    // multicall reports a node that doesn't answer as a failure of every call: nothing was read then.
+    if (read.length > 0 && read.every((r) => r.status === "failure")) throw read[0]?.error ?? new Error("No token balance could be read");
+    const fees = feesFor(snapshot, level);
+    const ceiling = fees.type === "eip1559" ? fees.maxFeePerGas : fees.gasPrice;
+    const held = new Map(tokens.map((a, i) => [a, read[i]!])); // one answer per call
+    return mapLimit(assets, FACTS_CONCURRENCY, async (asset): Promise<TransferFacts> => {
+      const none = { asset, withheld: asset === NATIVE ? null : ("unknown" as const), rent: 0n, blocked: null, fee: 0n, maxFee: 0n };
+      const got = held.get(asset);
+      if (got?.status === "failure") return { ...none, balance: 0n, blocked: { code: "not_transferable", detail: "its contract does not tell the balance" } };
+      const balance = got ? got.result : coin;
+      if (balance === 0n) return { ...none, balance };
+      const [probe] = await this.buildTransfer(wallet, asset, to, 1n);
+      const { to: target, data, value } = parseTxPayload(probe!.payload);
+      try {
+        const gas = await this.client.estimateGas({ account: owner, to: target, data, value });
+        return { ...none, balance, fee: gas * fees.effectiveGasPrice, maxFee: ((gas * GAS_BUFFER_NUM) / GAS_BUFFER_DEN) * ceiling };
+      } catch (err) {
+        if (!isExecutionFailure(err)) throw err;
+        return { ...none, balance, blocked: { code: "not_transferable", detail: revertReason(err) } };
+      }
+    });
   }
 
   async simulate(tx: PreparedTx, wallet: string, opts?: ReadOptions): Promise<SimulationResult> {

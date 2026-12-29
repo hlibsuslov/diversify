@@ -15,6 +15,7 @@ import {
   PricingPolicyApply,
   RepairRequest,
   RpcTestRequest,
+  SEND_GROUP_MAX,
   Sources,
   SourcesPatch,
   TelegramAvatarSet,
@@ -247,6 +248,42 @@ async function baseUnits(
   return toBaseUnits(args, lookup(wallet.chain, asset), asset);
 }
 
+const recipientFields = {
+  to: z.string().min(20).describe("The recipient's address."),
+  newAddress: z.boolean().optional().describe("The recipient is not in the address book yet: add it, with the master password."),
+  saveAs: z.string().min(1).max(64).optional().describe("With newAddress: its name in the address book."),
+  spendCommitted: z.boolean().optional().describe("Take money credited to strategies too, when the free balance is not enough. Live mode only."),
+};
+
+function recipientConsent(a: {
+  newAddress?: boolean | undefined;
+  saveAs?: string | undefined;
+  spendCommitted?: boolean | undefined;
+  password?: string | undefined;
+}) {
+  if (a.saveAs && !a.newAddress) throw new ToolError("saveAs goes with newAddress.");
+  // The engine sends only to saved addresses (executor.ts recipientAllowed): one without a name would be accepted and then fail.
+  if (a.newAddress && !a.saveAs) throw new ToolError("A new address is saved in the address book: give it a name with saveAs.");
+  return {
+    ...(a.newAddress && { confirmNewAddress: { ...(a.password && { password: a.password }), ...(a.saveAs && { saveAs: a.saveAs }) } }),
+    ...(a.spendCommitted && { spendCommitted: { ...(a.password && { password: a.password }) } }),
+  };
+}
+
+const assetsToSend = z
+  .array(z.string().min(1))
+  .min(1)
+  .max(SEND_GROUP_MAX)
+  .describe('What to send, one each: a token address or "native", with an amount after "=" ("native=0.25"). Without an amount: all of it that is free.');
+
+const itemsToSend = (walletId: string, assets: readonly string[], ctx: ToolContext) =>
+  Promise.all(
+    assets.map(async (text) => {
+      const [asset = "", amount] = text.split("=");
+      return { asset, amount: amount === undefined ? "max" : await baseUnits({ walletId, amount }, asset, ctx) };
+    }),
+  );
+
 /** API keys: who else gets in, and what each may spend. */
 function keyCommands(): Command[] {
   return [
@@ -459,31 +496,49 @@ export function ownerCommands(): Command[] {
         walletId: idField("Wallet"),
         asset: assetField("What to send"),
         ...amountFields,
-        to: z.string().min(20).describe("The recipient's address."),
-        newAddress: z.boolean().optional().describe("The recipient is not in the address book yet: add it, with the master password."),
-        saveAs: z.string().min(1).max(64).optional().describe("With newAddress: its name in the address book."),
-        spendCommitted: z.boolean().optional().describe("Take money credited to strategies too, when the free balance is not enough. Live mode only."),
+        ...recipientFields,
         idempotencyKey: key,
         password: passwordIfAsked,
       },
       secrets: ["password"],
       needs: (a) => (a.newAddress || a.spendCommitted ? ["password"] : []),
       say: queued,
-      body: async (a, ctx) => {
-        if (a.saveAs && !a.newAddress) throw new ToolError("saveAs goes with newAddress.");
-        // The engine sends only to saved addresses (executor.ts recipientAllowed): one without a name would be accepted and then fail.
-        if (a.newAddress && !a.saveAs) throw new ToolError("A new address is saved in the address book: give it a name with saveAs.");
-        return {
-          walletId: a.walletId,
-          asset: a.asset,
-          amount: await baseUnits(a, a.asset, ctx),
-          to: a.to,
-          confirm: true,
-          idempotencyKey: a.idempotencyKey ?? randomUUID(),
-          ...(a.newAddress && { confirmNewAddress: { ...(a.password && { password: a.password }), ...(a.saveAs && { saveAs: a.saveAs }) } }),
-          ...(a.spendCommitted && { spendCommitted: { ...(a.password && { password: a.password }) } }),
-        };
-      },
+      body: async (a, ctx) => ({
+        walletId: a.walletId,
+        asset: a.asset,
+        amount: await baseUnits(a, a.asset, ctx),
+        to: a.to,
+        confirm: true,
+        idempotencyKey: a.idempotencyKey ?? randomUUID(),
+        ...recipientConsent(a),
+      }),
+    }),
+    command({
+      name: "withdraw_many",
+      title: "Send several assets from a wallet at once",
+      about:
+        "Send several assets from a wallet to one address, together: far quicker than one by one. What can't be sent is listed with its reason and the rest goes. The address and --spend-committed work as in withdraw.",
+      route: "POST /api/withdraw/group",
+      consent: "spend",
+      input: { walletId: idField("Wallet"), assets: assetsToSend, ...recipientFields, idempotencyKey: key, password: passwordIfAsked },
+      secrets: ["password"],
+      needs: (a) => (a.newAddress || a.spendCommitted ? ["password"] : []),
+      body: async (a, ctx) => ({
+        walletId: a.walletId,
+        to: a.to,
+        items: await itemsToSend(a.walletId, a.assets, ctx),
+        confirm: true,
+        groupId: a.idempotencyKey ?? randomUUID(),
+        ...recipientConsent(a),
+      }),
+    }),
+    command({
+      name: "estimate_withdraw_many",
+      title: "Fee, time and refusals of a send of several assets",
+      route: "POST /api/withdraw/group/estimate",
+      consent: "none",
+      input: { walletId: idField("Wallet"), assets: assetsToSend, to: recipientFields.to },
+      body: async (a, ctx) => ({ walletId: a.walletId, to: a.to, items: await itemsToSend(a.walletId, a.assets, ctx) }),
     }),
     command({
       name: "estimate_withdrawal",

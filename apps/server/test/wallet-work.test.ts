@@ -20,12 +20,28 @@ const leg = (over: Parameters<typeof row>[0] = {}) => row({ batch: "b", ...over 
 const forward = (asset: string, over: Parameters<typeof row>[0] = {}) => row({ batch: "b", kind: "forward", assetIn: asset, ...over });
 const sent = { status: "submitted", sent: true } as const;
 
+/** An asset of the owner's send: on a nonce of its own (`nonce`, once signed), or in a transaction it may share. */
+const send = (asset: string, over: Parameters<typeof row>[0] & { nonce?: number; shares?: boolean } = {}) =>
+  row({
+    batch: "send",
+    kind: "withdraw",
+    assetIn: asset,
+    ...over,
+    params: { groupId: "g", sent: over.sent ?? false, group: over.group ?? null, nonce: over.nonce ?? null, shares: over.shares ?? false },
+  });
+const sharedSend = (e: ExecutionRow): SharedWork =>
+  e.params.shares
+    ? { batchId: e.batchId!, kind: "forward", group: e.params.group as string | null, send: true }
+    : { batchId: e.batchId!, kind: "transfer", nonce: e.params.nonce as number | null };
+
 const sharedWork = (e: ExecutionRow): SharedWork | null =>
   !e.batchId
     ? null
-    : e.kind === "forward"
-      ? { batchId: e.batchId, kind: "forward", group: e.params.group as string | null }
-      : { batchId: e.batchId, kind: "leg", spends: e.assetIn };
+    : e.kind === "withdraw"
+      ? sharedSend(e)
+      : e.kind === "forward"
+        ? { batchId: e.batchId, kind: "forward", group: e.params.group as string | null }
+        : { batchId: e.batchId, kind: "leg", spends: e.assetIn };
 
 const next = (due: ExecutionRow[], over: Partial<WalletView> = {}) =>
   nextSteps({
@@ -37,6 +53,7 @@ const next = (due: ExecutionRow[], over: Partial<WalletView> = {}) =>
     mayBeSent: (e) => e.params.sent === true,
     maxLegs: 4,
     maxSweep: 6,
+    maxTransfers: 16,
     now: NOW,
     ...over,
   }).map((s) => s.rows.map((r) => r.id).join("+") + (s.shared ? "" : "!"));
@@ -121,5 +138,54 @@ describe("what a wallet may do next", () => {
     expect(next([buying, forward("USDC")], later)).toEqual([buying.id]);
     const [a, b, c] = [forward("A"), forward("B", { toAddress: "elsewhere" }), forward("A")];
     expect(next([a, b, c], later)).toEqual([a.id, b.id]);
+  });
+});
+
+describe("a send of several assets (ADR 0035)", () => {
+  it("prepares four transfers at a time, before buys that were planned earlier", () => {
+    const rows = [leg(), leg(), ...["A", "B", "C", "D", "E", "F"].map((a) => send(a))];
+    expect(next(rows)).toEqual(rows.slice(2, 6).map((r) => r.id));
+    // Two are being prepared, one was just sent: two more fit.
+    const [a, b, c, ...more] = ["A", "B", "C", "D", "E", "F"].map((x) => send(x));
+    const running = new Map([a!, b!].map((r) => [r.id, sharedWork(r)!]));
+    expect(next([c!, ...more], { running })).toEqual([c!.id, more[0]!.id]);
+  });
+
+  it("no more than 16 wait on the chain, and all of them are followed in one step, the lowest nonce first", () => {
+    const flying = Array.from({ length: 16 }, (_, i) => send(`T${i}`, { ...sent, nonce: 20 - i }));
+    const more = [send("A"), send("B")];
+    expect(next([...flying, ...more])).toEqual([
+      [...flying]
+        .reverse()
+        .map((r) => r.id)
+        .join("+"),
+    ]);
+    expect(next([...flying.slice(1), ...more], { inFlight: flying.slice(1) })[1]).toBe(more[0]!.id);
+    // They are being followed already: not a second time beside it.
+    const running = new Map(flying.map((r) => [r.id, sharedWork(r)!]));
+    expect(next(flying, { running })).toEqual([]);
+  });
+
+  it("one that was signed and never sent goes by itself: a new signature would take its nonce", () => {
+    const unsent = send("A", { status: "signed", nonce: 7 });
+    const more = [send("B"), send("C")];
+    expect(next([...more, unsent])).toEqual([unsent.id]);
+    const flying = send("D", { ...sent, nonce: 7 });
+    expect(next([flying, unsent, ...more])).toEqual([flying.id]);
+  });
+
+  it("nothing else of the wallet starts beside it, and it starts beside nothing else", () => {
+    const flying = send("A", { ...sent, nonce: 1 });
+    const buy = row();
+    expect(next([flying, leg(), buy, send("B", { batch: "another" })])).toEqual([flying.id]);
+    expect(next([send("A")], { inFlight: [row({ status: "submitted", sent: true })] })).toEqual([]);
+    expect(next([send("A")], { inFlight: [leg(sent)] })).toEqual([]);
+    expect(next([send("A")], { heldByOthers: true })).toEqual([]);
+  });
+
+  it("where assets share transactions, four of six each go out at once", () => {
+    const rows = Array.from({ length: 26 }, (_, i) => send(`T${i}`, { shares: true }));
+    const steps = next(rows).map((s) => s.split("+").length);
+    expect(steps).toEqual([6, 6, 6, 6]);
   });
 });

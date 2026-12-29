@@ -40,6 +40,7 @@ import { registerTransferRequestRoutes } from "./routes-transfer-requests.ts";
 import { registerProviderRoutes } from "./routes-providers.ts";
 import { registerConvertRoutes } from "./routes-convert.ts";
 import { registerSendRoutes } from "./routes-send.ts";
+import { registerSendGroupRoutes } from "./routes-send-group.ts";
 import { registerCrossChainRoutes } from "./routes-crosschain.ts";
 
 const PUBLIC = new Set([
@@ -75,7 +76,7 @@ const OWNER_ONLY: [RegExp, RegExp][] = [
   [/.*/, /^\/api\/vaults(\/|$)/],
   [/.*/, /^\/api\/wallets\/[^/]+\/reveal$/],
   [/.*/, /^\/api\/settings\/trading-mode$/],
-  [/.*/, /^\/api\/withdraw$/],
+  [/.*/, /^\/api\/withdraw(\/|$)/],
   // Where money is returned to on close: the owner's choice alone.
   [/^(PUT|DELETE)$/, /^\/api\/primary-wallets(\/|$)/],
   // An agent may ask for a transfer between the owner's wallets; carrying it out (or turning it down) is the owner's alone.
@@ -300,6 +301,7 @@ export async function buildServer(app: App): Promise<FastifyInstance> {
   registerReadyRoute(api, app);
   registerKeyRoutes(api, app);
   registerTradingRoutes(api, app);
+  registerSendGroupRoutes(api, app);
   registerDiagnosticsRoutes(api, app);
   registerRunRoutes(api, app);
   registerAssetRoutes(api, app);

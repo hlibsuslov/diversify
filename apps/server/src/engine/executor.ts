@@ -1,6 +1,7 @@
 import { CHAINS, formatUnits, liquidityCapUsd, NATIVE, type ChainKey, type ExecutionStatus, type SwapFailure } from "@diversify/shared";
 import { withRpcPriority } from "../lib/rpc-priority.ts";
 import { withWaitMeter } from "../lib/wait-meter.ts";
+import { walletTurn } from "../lib/wallet-turn.ts";
 import { receivedAsset, WSOL_MINT } from "../chains/solana/balances.ts";
 import { JupiterError } from "../chains/solana/jupiter.ts";
 import { normalizeError } from "../lib/errors.ts";
@@ -50,9 +51,10 @@ import { isPotFunded, movesMoney, potAmount, settleUnspent } from "./settlement.
 import { neverLanded } from "./landing.ts";
 import { NORMAL_AGE_MS } from "./stuck.ts";
 import { unrecordedRests } from "./undelivered.ts";
-import { coinClaimedByOthers } from "./wallet-claims.ts";
+import { coinClaimedByOthers, walletClaims } from "./wallet-claims.ts";
 import { owedBy, waitsForReserve } from "./coin-owed.ts";
 import { isClosed, releaseClosedPot } from "./lifecycle.ts";
+import { feesLeft, feeReserveOfRow } from "./send-group.ts";
 import { committedOf } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
@@ -71,7 +73,7 @@ import { SUPERSEDED, isStaleBuy, retiredMoneyIsFree } from "./replan.ts";
 import { cancelRevokedSend, sendKeyEnded, startedByKey } from "./key-sends.ts";
 import type { PriceService } from "./prices.ts";
 import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
-import { nextSteps, type SharedWork, type WalletStep } from "./wallet-work.ts";
+import { isOwnersSend, nextSteps, type SharedWork, type WalletStep } from "./wallet-work.ts";
 
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
@@ -234,7 +236,7 @@ const forWallet = ({ recipient: _recipient, ...ask }: SwapQuoteRequest): SwapQuo
  * confirmed. Every transition is persisted before the side effect that follows it; the signed raw
  * transaction is stored before broadcast, so after a crash the same transaction is re-broadcast or
  * proven expired — never signed twice for the same step. One execution at a time per wallet keeps
- * nonces ordered; only the token-paid buys of one Solana batch share their wallet (wallet-work.ts).
+ * nonces ordered; only the token-paid buys of one Solana batch and the assets of one send share their wallet (wallet-work.ts).
  */
 export class Executor {
   private busy = new Map<string, number>();
@@ -360,7 +362,13 @@ export class Executor {
       if (everyMs === undefined || tx === undefined) this.watched.delete(e.id);
       // Each transaction of an execution (an approval, then its swap) has its own time from when it was sent.
       else if (tx !== this.watched.get(e.id)?.tx && tx !== sent(e))
-        this.watched.set(e.id, { tx, until: Date.now() + QUICK_LOOK_MS, everyMs, together: this.chains.get(e.chain).looksTogether === true });
+        // The transfers of a send are one look, too: only the lowest nonce is asked about (transferSteps).
+        this.watched.set(e.id, {
+          tx,
+          until: Date.now() + QUICK_LOOK_MS,
+          everyMs,
+          together: this.chains.get(e.chain).looksTogether === true || this.sharing.get(e.id)?.kind === "transfer",
+        });
       if (this.watched.has(e.id)) this.loop?.wake(this.nextLookIn());
     } catch {
       this.watched.delete(e.id); // the database closed under a running step (shutdown)
@@ -419,6 +427,7 @@ export class Executor {
     for (const e of due) {
       if (only && !only.has(e.id)) continue;
       if (killSwitch && e.status === "pending" && this.stoppable(e)) continue;
+      if (this.coinOfSendWaits(e)) continue;
       const rows = byWallet.get(e.walletId);
       if (rows) rows.push(e);
       else byWallet.set(e.walletId, [e]);
@@ -430,6 +439,7 @@ export class Executor {
       // A transaction a node may hold keeps its wallet until it settles, due or not: between two checks of it (a retry after an RPC error,
       // the gap between expiry checks) another execution would read the pending nonce and the router's allowance as if it did not exist, sign
       // on the same nonce, and spend the allowance its swap relies on. Buys of one batch without a nonce keep only what they claimed.
+      const driver = this.chains.get(rows[0]!.chain); // a wallet is listed with its first row
       const steps = nextSteps({
         due: rows,
         inFlight: inFlight.filter((e) => e.walletId === walletId),
@@ -437,7 +447,8 @@ export class Executor {
         heldByOthers: heldByOthers.has(walletId),
         sharedWork: (e) => this.sharedWork(e),
         mayBeSent,
-        maxSweep: this.maxSweep(rows[0]!), // a wallet is listed with its first row
+        maxSweep: driver.sweepMax ?? 0, // whether a batch's forwards share transactions at all is decided in sharedForward
+        maxTransfers: driver.queuedTransfers ?? 0,
         now: Date.now(),
         maxLegs: Math.max(...rows.map((e) => this.maxLegs(e))),
       });
@@ -470,12 +481,47 @@ export class Executor {
   }
 
   /**
+   * An asset of a send of several that may go beside the others of it (ADR 0035): on the next nonce where the chain has them, else in a
+   * transaction it shares. Only its first transaction: one tried again has the wallet to itself, as every withdrawal had. Without nonces
+   * the coin also goes alone, after the rest: it pays their fees.
+   */
+  private sharedSend(e: ExecutionRow): SharedWork | null {
+    if (!isOwnersSend(e)) return null;
+    const batchId = `send:${String(e.params.groupId)}`;
+    const open = openTx(e);
+    if (open?.sweep) return { batchId, kind: "forward", group: open.signed.hash, send: true };
+    if (e.params.runAlone === true || e.txs.some((t) => t !== open)) return null;
+    const driver = this.chains.get(e.chain);
+    if (this.store.getWallet(e.walletId)?.keySource === "contract" || (this.modeFor(e) === "paper" && e.chain !== "mock")) return null;
+    if (driver.queuedTransfers) return { batchId, kind: "transfer", nonce: open?.signed.validity.nonce ?? null };
+    if (open || e.assetIn === NATIVE || !driver.buildSweep || (driver.sweepMax ?? 0) < 2) return null;
+    return { batchId, kind: "forward", group: null, send: true };
+  }
+
+  /**
+   * The chain's coin of a send of several assets goes last: the others pay their fees in it. Where nonces keep the order it follows
+   * once they are sent, else once they are over.
+   */
+  private coinOfSendWaits(e: ExecutionRow): boolean {
+    if (!isOwnersSend(e) || e.assetIn !== NATIVE || !PRE_SIGN.includes(e.status)) return false;
+    const before = this.chains.get(e.chain).queuedTransfers ? [...PRE_SIGN, "signed"] : ACTIVE;
+    const { n } = this.store.db
+      .prepare(
+        `SELECT COUNT(*) n FROM executions WHERE kind = 'withdraw' AND wallet_id = ? AND id != ? AND asset_in != ? AND json_extract(params, '$.groupId') = ?
+         AND status IN (${before.map(() => "?").join(", ")})`,
+      )
+      .get(e.walletId, e.id, NATIVE, String(e.params.groupId), ...before) as { n: number };
+    return Number(n) > 0;
+  }
+
+  /**
    * The batch whose other buys may run beside this one, or null: a token-paid automatic buy on a chain without nonces. A conversion is
    * not (what it buys is the input of the next buy), nor a buy that stepped back to be one (`runAlone`). A sent one stays what it was
    * when the setting is turned off.
    */
   private sharedWork(e: ExecutionRow): SharedWork | null {
     if (e.kind === "forward") return this.sharedForward(e);
+    if (e.kind === "withdraw") return this.sharedSend(e);
     if (e.kind !== "auto_buy" || !e.batchId || conversionFor(e) || e.params.runAlone === true) return null;
     const sentShared = e.txs.some((t) => (t.state === "signed" || t.state === "submitted") && t.coinClaim !== undefined);
     return sentShared || this.maxLegs(e) > 1 ? { batchId: e.batchId, kind: "leg", spends: e.assetIn } : null;
@@ -488,11 +534,24 @@ export class Executor {
     if (shared) for (const e of all) this.sharing.set(e.id, { ...shared, walletId, since: Date.now() });
     else this.busy.set(walletId, Date.now());
     try {
-      await (shared?.kind === "forward" ? this.sweepStep(all) : this.step(row));
+      if (shared?.kind === "transfer") await this.transferSteps(rows);
+      else await (shared?.kind === "forward" ? this.sweepStep(all) : this.step(row));
     } finally {
       if (shared) for (const e of all) this.sharing.delete(e.id);
       else this.busy.delete(walletId);
     }
+  }
+
+  /**
+   * The transfers of a send that wait on the chain, the lowest nonce first. While that one waits none of the others can have landed: they are
+   * asked about only when it is over, or when it is time to send their bytes again.
+   */
+  private async transferSteps([first, ...others]: ExecutionRow[]): Promise<void> {
+    if (!first) return;
+    await this.step(first);
+    const over = !IN_FLIGHT.includes(this.store.getExecution(first.id)?.status ?? "failed");
+    const again = (e: ExecutionRow) => Date.now() - (openTx(e)?.lastBroadcastAt ?? 0) > REBROADCAST_MS;
+    await Promise.all(others.filter((e) => over || again(e)).map((e) => this.step(e)));
   }
 
   /** The executions whose open transaction is this one's: they are looked at, sent and settled together. */
@@ -507,10 +566,15 @@ export class Executor {
     return driver.parallelBuys !== undefined && (this.config.parallelLegs || this.config.sweep);
   }
 
+  /** How to read this wallet so that no node answers with the state from before its last transaction seen since the engine started. */
+  readLanded(walletId: string): { atHeight?: bigint } {
+    const landed = this.landedAt.get(walletId);
+    return landed === undefined ? {} : { atHeight: landed };
+  }
+
   /** Where steps follow each other at once, a node that hasn't seen the last one land would answer with the balance before it. */
   private readAt(walletId: string, driver: ChainDriver): { atHeight?: bigint } {
-    const landed = this.landedAt.get(walletId);
-    return landed !== undefined && this.sharesWallets(driver) ? { atHeight: landed } : {};
+    return this.sharesWallets(driver) ? this.readLanded(walletId) : {};
   }
 
   /** What other work of the wallet may still take: transactions that can land, and steps that are being prepared. */
@@ -644,22 +708,9 @@ export class Executor {
       return;
     }
     if (this.superseded(e) || this.keyRevoked(e)) return;
-    // Sending everything: the chain's coin goes last. The other assets of the same withdrawal pay their fees in it, so it waits
-    // until none of them is still to be sent (and is then sent as what is left, after the fee).
-    if (e.kind === "withdraw" && e.assetIn === NATIVE && typeof e.params.groupId === "string") {
-      const pending = this.store.db
-        .prepare(
-          "SELECT COUNT(*) n FROM executions WHERE kind = 'withdraw' AND wallet_id = ? AND id != ? AND asset_in != ? AND json_extract(params, '$.groupId') = ? AND status IN ('pending', 'quoted', 'simulated', 'signed', 'submitted', 'held')",
-        )
-        .get(e.walletId, e.id, NATIVE, e.params.groupId) as { n: number };
-      if (Number(pending.n) > 0) {
-        this.advance(e, PRE_SIGN, {
-          status: "pending",
-          error: "Waiting for the other assets of this withdrawal to go first",
-          nextAttemptAt: Date.now() + 10_000,
-        });
-        return;
-      }
+    if (this.coinOfSendWaits(e)) {
+      this.advance(e, PRE_SIGN, { status: "pending", error: "Waiting for the other assets of this withdrawal to go first", nextAttemptAt: 0 });
+      return;
     }
     const opens = this.stockSessionClosed(e);
     if (opens) return this.waitForSession(e, PRE_SIGN, opens, e.attempts);
@@ -1793,6 +1844,7 @@ export class Executor {
     const paysOwnFee = e.kind === "withdraw" && e.assetIn === NATIVE && !vault;
     // On paper too when the coin is real, so the record says what live would send.
     if (e.mode === "live" || e.chain === "mock" || (paysOwnFee && !this.simulatedFunds(e))) {
+      amount = await this.maxOfCoin(e, wallet, driver, amount);
       const balance = await driver.getBalance(wallet.address, e.assetIn, this.readAt(wallet.id, driver));
       if (balance < amount && !(e.kind === "forward" && e.assetIn === NATIVE && !vault))
         throw new PermanentError(`Balance ${balance} is below the transfer amount ${amount}`);
@@ -1816,8 +1868,36 @@ export class Executor {
     const txs = vault
       ? await vault.support.buildForward(wallet.address, vault.operator, e.assetIn, e.toAddress, amount)
       : await driver.buildTransfer(wallet.address, e.assetIn, e.toAddress, amount);
-    const usd = await this.prices.valueUsd(e.chain, e.assetIn, amount).catch(() => null);
-    return { txs, patch: { amountIn: amount.toString(), usdValue: usd, route: `→ ${e.toAddress}` } };
+    return { txs, patch: { amountIn: amount.toString(), usdValue: await this.worth(e, amount), route: `→ ${e.toAddress}` } };
+  }
+
+  /** A send of several was valued when it was queued: it asks nobody for a price again, which could take longer than the transfer. */
+  private async worth(e: ExecutionRow, amount: bigint): Promise<number | null> {
+    if (isOwnersSend(e) && e.usdValue !== null && amount === BigInt(e.amountIn)) return e.usdValue;
+    return this.prices.valueUsd(e.chain, e.assetIn, amount).catch(() => null);
+  }
+
+  /**
+   * All that was free of the coin was asked for, and it goes after the tokens of the send. What is left of the fees set apart for them goes
+   * with it, or that dust would stay (and Solana refuses to leave an account with less than its rent); a fee they paid beyond it comes off.
+   * Never more: coin that arrived meanwhile may be a deposit that is not credited yet. In the wallet's turn, and written before the turn
+   * ends: whoever reads what is free next finds it taken.
+   */
+  private async maxOfCoin(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<bigint> {
+    if (typeof e.params.sendMax !== "string" || driver.queuedTransfers || committedOf(e)) return amount;
+    const planned = BigInt(e.params.sendMax) + feesLeft(this.store, e);
+    const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress!, this.feeLevel(e)); // prepareTransfer checked it
+    return walletTurn(wallet.id, async () => {
+      const before = walletClaims(this.store, wallet.id).get(NATIVE) ?? 0n;
+      const balance = await driver.getBalance(wallet.address, NATIVE, this.readLanded(wallet.id));
+      const after = walletClaims(this.store, wallet.id).get(NATIVE) ?? 0n;
+      const own = BigInt(e.amountIn) + feeReserveOfRow(e);
+      const free = balance - ((before > after ? before : after) - own) - reserve;
+      const all = free < planned ? free : planned;
+      if (all <= 0n) throw new PermanentError("The fees of the other assets left nothing of it to send; nothing was sent");
+      this.store.updateExecution(e.id, { amountIn: all.toString() });
+      return all;
+    });
   }
 
   /**
@@ -2110,6 +2190,35 @@ export class Executor {
       signOpts.atBlock = after.block;
       if (after.nonce !== undefined) signOpts.minNonce = after.nonce + 1;
     }
+    const sending = await this.nonceTurn(e, signOpts, () => this.signAndStore(e, wallet, driver, txs, index, signOpts));
+    await sending.sent;
+  }
+
+  /**
+   * Transfers of one send are signed one after another, each above every nonce of this wallet that a node may hold. The turn ends when the
+   * transaction is stored and marked as sent, before the network answers: from then on its bytes are sent until they land, so the next nonce
+   * leaves no gap, whatever happens to the process or to the request.
+   */
+  private nonceTurn<T>(e: ExecutionRow, signOpts: SignOptions, sign: () => Promise<T>): Promise<T> {
+    if (this.sharing.get(e.id)?.kind !== "transfer") return sign();
+    return walletTurn(`nonce:${e.walletId}`, () => {
+      const open = this.store.executionsByStatus(IN_FLIGHT).filter((o) => o.walletId === e.walletId && o.id !== e.id && mayBeSent(o));
+      const last = Math.max(-1, ...open.map((o) => openTx(o)?.signed.validity.nonce ?? -1));
+      if (last >= 0) signOpts.minNonce = last + 1;
+      return sign();
+    });
+  }
+
+  /** Signs, stores, and lets the transaction go: `sent` is over when the network answered. */
+  private async signAndStore(
+    e: ExecutionRow,
+    wallet: WalletRow,
+    driver: ChainDriver,
+    txs: PreparedTx[],
+    index: number,
+    signOpts: SignOptions,
+  ): Promise<{ sent: Promise<void> }> {
+    const tx = txs[index]!; // signAndSend found it
     const signed = await this.timed(e.id, "sign", () => this.vault.withSecret(wallet.secret!, walletAad(wallet), (key) => driver.sign(tx, key, signOpts)));
     const record: TxRecord = {
       label: tx.label,
@@ -2122,12 +2231,13 @@ export class Executor {
         : {}),
       ...(tx.requoteAfter ? { requoteAfter: true } : {}),
       ...(tx.costs?.rentNative ? { rentNative: tx.costs.rentNative } : {}),
-      ...(this.sharing.has(e.id) ? { coinClaim: (this.claimed.get(e.id)?.coin ?? 0n).toString() } : {}),
+      ...(this.sharing.get(e.id)?.kind === "leg" ? { coinClaim: (this.claimed.get(e.id)?.coin ?? 0n).toString() } : {}),
     };
     // Persist before broadcast: the raw tx is the recovery point. The transactions that follow it (the swap after its approval) are
     // stored with it: a stop between two writes would leave a signed approval whose swap nobody remembers.
     e = this.saveWithParams(e, { status: "signed", txs: [...e.txs, record], txHash: signed.hash }, { remaining: txs.slice(index + 1) });
-    await this.broadcast(e, record);
+    // broadcast() decides and marks the send before it waits for anything. Wrapped, so that nobody waits for the network here.
+    return { sent: this.broadcast(e, record) };
   }
 
   /**
@@ -2523,7 +2633,7 @@ export class Executor {
     if (rows.length === 0) return;
 
     const before = this.claims(wallet.id, first.id);
-    const at = this.readAt(wallet.id, driver);
+    const at = this.readLanded(wallet.id);
     const feeLevel = this.feeLevel(first);
     const build = driver.buildSweep(
       wallet.address,
@@ -2533,11 +2643,7 @@ export class Executor {
       at,
     );
     const [{ tx, included, alone, coin }, native, ...values] = await this.timed(first.id, "quote", () =>
-      Promise.all([
-        build,
-        driver.getBalance(wallet.address, NATIVE, at),
-        ...rows.map((e) => this.prices.valueUsd(e.chain, e.assetIn, BigInt(e.amountIn)).catch(() => null)),
-      ]),
+      Promise.all([build, driver.getBalance(wallet.address, NATIVE, at), ...rows.map((e) => this.worth(e, BigInt(e.amountIn)))]),
     );
     const byItem = rows;
     for (const { index, reason } of alone) this.release([byItem[index]!], `Goes in a transaction of its own: ${reason}`, true); // positions in what was asked
@@ -2613,6 +2719,7 @@ export class Executor {
           const own = patch(e, i);
           const row = this.store.updateExecution(e.id, { txs, ...own });
           if (alone) this.setParams(row, { runAlone: true });
+          if (own.status === "confirmed" || own.status === "failed") this.settle(row, "the shared transfer sent nothing");
           return row;
         }),
       );
@@ -2909,6 +3016,8 @@ export class Executor {
     // must keep) is more than the wallet holds, and waiting for coin to arrive would keep it queued for ever. Not so for a vault,
     // whose operator pays the gas.
     if (e.kind === "withdraw" && e.assetIn === NATIVE && this.store.getWallet(e.walletId)?.keySource !== "contract") return false;
+    // Nor an asset of a send of several: its fee was set apart when it was queued, and the coin of the send waits until it is over.
+    if (isOwnersSend(e)) return false;
     const text = (error ?? "").toLowerCase();
     if (/insufficient(funds|lamports| funds)|insufficientfundsforrent|insufficientfundsforfee|"custom":1\b/.test(text)) return true;
     const wallet = this.store.getWallet(e.walletId);

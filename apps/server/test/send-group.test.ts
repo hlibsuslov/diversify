@@ -1,0 +1,262 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent } from "@diversify/shared";
+import { BOOK_KEY } from "../src/engine/address-book.ts";
+import { queueWithdrawal } from "../src/engine/withdrawals.ts";
+import { GROUP, HELD, sendWorld, type SendWorld, type WorldOptions } from "./send-world.ts";
+
+/** A send of several assets when something goes wrong (ADR 0035): the whole engine with the real drivers against a chain that keeps balances. */
+
+let w: SendWorld;
+const world = async (o: WorldOptions) => (w = await sendWorld(o));
+afterEach(async () => {
+  await w.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const row = (g: SendGroup, i: number) => g.items.find((x) => x.asset === w.node.tokens[i])!;
+const coin = (g: SendGroup) => g.items.find((x) => x.asset === NATIVE)!;
+/** Transactions that ever moved this asset, whatever became of them. */
+const moved = (asset: string) => w.node.sent.filter((t) => t.moves.some((m) => m.asset === asset));
+const estimate = async (items = [...w.node.tokens, NATIVE].map((asset) => ({ asset, amount: "max" }))) => {
+  let out: SendGroupEstimate | null = null;
+  void w.inject<SendGroupEstimate>("POST", "/api/withdraw/group/estimate", { walletId: w.wallet.id, to: w.node.recipient, items }).then((r) => (out = r.body));
+  await w.runUntil(() => out !== null);
+  return out!;
+};
+/** Everything that could go arrived, each asset in one transaction, nowhere but at the recipient. */
+const allArrived = (g: SendGroup) => {
+  expect(g.items.map((i) => i.error).filter(Boolean)).toEqual([]);
+  expect(g.state).toBe("done");
+  for (const token of w.node.tokens) {
+    expect(moved(token)).toHaveLength(1);
+    expect(w.node.received.get(token)).toBe(HELD);
+  }
+  expect(moved(NATIVE)).toHaveLength(1);
+  expect(new Set(w.node.sent.flatMap((t) => t.moves.map((m) => m.to)))).toEqual(new Set([w.node.recipient]));
+};
+
+describe("on an EVM chain", () => {
+  it("consecutive nonces, the coin on the last one, and its max is what the fees of all of them leave", async () => {
+    await world({ chain: "bsc", tokens: 5 });
+    const before = await estimate();
+    await w.send();
+    const g = await w.finish();
+    allArrived(g);
+    expect(w.node.sent.map((t) => t.nonce)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(w.node.sent.at(-1)!.moves[0]!.asset).toBe(NATIVE);
+    expect(coin(g).amount).toBe(before.items.at(-1)!.amount);
+    expect(w.node.held.get(NATIVE)! >= 0n).toBe(true);
+    expect(g.feePaid).toBe((10n ** 18n - BigInt(coin(g).amount) - w.node.held.get(NATIVE)!).toString());
+  });
+
+  it("a lost answer: the same bytes, once", async () => {
+    await world({ chain: "bsc", tokens: 5, fate: (n) => (n === 0 || n === 2 ? "lost" : "ok") });
+    await w.send();
+    allArrived(await w.finish());
+  });
+
+  it("the node forgets one in the middle: its bytes are sent again, and what waits behind the gap lands after it", async () => {
+    await world({ chain: "bsc", tokens: 5, fate: (n) => (n === 1 ? "dropped" : "ok") });
+    await w.send();
+    await w.runUntil(() => w.node.sent.length === 6);
+    const g = await w.finish();
+    allArrived(g);
+    expect(w.node.sent.map((t) => t.nonce).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it("one fails on chain: only that one is failed, its tokens are still there, and it is not offered for another try", async () => {
+    await world({ chain: "bsc", tokens: 4, fate: (_n, tx) => (tx.moves[0]!.asset === w.node.tokens[1] ? "reverted" : "ok") });
+    await w.send();
+    const g = await w.finish();
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 4, failed: 1 } });
+    expect(row(g, 1)).toMatchObject({ state: "failed", canRetry: false, received: null, error: expect.stringContaining("On-chain failure") });
+    expect(row(g, 1).hash).not.toBeNull();
+    expect(w.node.held.get(w.node.tokens[1]!)).toBe(HELD);
+    expect(moved(w.node.tokens[1]!)).toHaveLength(1);
+  });
+
+  it("a withdrawal queued before it and one after it never share a nonce with it", async () => {
+    await world({ chain: "bsc", tokens: 6 });
+    const [first, last, ...group] = w.node.tokens;
+    const alone = (asset: string) =>
+      queueWithdrawal(w.app.store, w.app.bus, w.app.store.getWallet(w.wallet.id)!, { asset, amount: HELD.toString(), to: w.node.recipient, mode: "live" });
+    alone(first!);
+    await w.send({ items: [...group, NATIVE].map((asset) => ({ asset, amount: "max" })) });
+    alone(last!);
+    const rows = () => w.app.store.listExecutions({ limit: 100, offset: 0 }).items;
+    await w.runUntil(() => rows().every((e) => ["confirmed", "failed"].includes(e.status)));
+    expect(rows().map((e) => e.status)).toEqual(Array(7).fill("confirmed"));
+    expect(w.node.sent.map((t) => t.nonce)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    for (const t of w.node.tokens) expect(moved(t)).toHaveLength(1);
+  });
+
+  it("live trading goes off after a signature: that one is not sent, nothing more is signed, and all of it goes on when it is on again", async () => {
+    await world({ chain: "bsc", tokens: 4 });
+    const driver = w.app.chains.get("bsc");
+    const sign = driver.sign.bind(driver);
+    let signed = 0;
+    vi.spyOn(driver, "sign").mockImplementation(async (...a) => {
+      const out = await sign(...a);
+      if (++signed === 2) w.app.store.updateSettings({ tradingMode: "paper" });
+      return out;
+    });
+    await w.send();
+    await w.runUntil(() => false, 30_000);
+    expect(signed).toBe(2);
+    expect(w.node.sent).toHaveLength(1);
+    w.app.store.updateSettings({ tradingMode: "live" });
+    const g = await w.finish();
+    // Not signed while the switch was off: the owner turned it off, so what was not signed yet is refused for good.
+    expect(g.counts.confirmed + g.counts.failed).toBe(5);
+    for (const i of g.items) expect(moved(i.asset).length, i.asset).toBe(i.state === "confirmed" ? 1 : 0);
+  });
+
+  it("the recipient leaves the address book: nothing more is signed for it", async () => {
+    await world({ chain: "ethereum", tokens: 4 });
+    const driver = w.app.chains.get("ethereum");
+    const sign = driver.sign.bind(driver);
+    let signed = 0;
+    vi.spyOn(driver, "sign").mockImplementation(async (...a) => {
+      const out = await sign(...a);
+      if (++signed === 2) w.app.store.setKv(BOOK_KEY, []);
+      return out;
+    });
+    await w.send();
+    const g = await w.finish();
+    expect(signed).toBe(2);
+    expect(w.node.sent).toHaveLength(1);
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 1, failed: 4 } });
+  });
+});
+
+describe("on Solana", () => {
+  it("six tokens to a transaction, the coin after them, and nothing stays on the wallet", async () => {
+    await world({ chain: "solana", tokens: 8 });
+    await w.send();
+    const g = await w.finish();
+    allArrived(g);
+    expect(w.node.sent.map((t) => t.moves.length).sort()).toEqual([1, 2, 6]);
+    expect(w.node.sent.at(-1)!.moves[0]!.asset).toBe(NATIVE);
+    expect(w.node.held.get(NATIVE)).toBe(0n);
+    // The assets of one transaction name the same one.
+    expect(g.transactions.map((t) => t.assets.length).sort()).toEqual([1, 2, 6]);
+    expect(new Set(g.items.map((i) => i.hash)).size).toBe(3);
+    expect(g.feePaid).toBe((10n ** 9n - BigInt(coin(g).amount)).toString());
+  });
+
+  it("a lost answer: the same bytes, once", async () => {
+    await world({ chain: "solana", tokens: 8, fate: () => "lost" });
+    await w.send();
+    allArrived(await w.finish());
+  });
+
+  it("a transaction the network forgets is sent again, not signed again", async () => {
+    await world({ chain: "solana", tokens: 8, fate: (n) => (n === 0 ? "dropped" : "ok") });
+    await w.send();
+    allArrived(await w.finish());
+  });
+
+  it("a token that spoils the shared transaction's dry run goes alone and fails alone", async () => {
+    await world({ chain: "solana", tokens: 5, refuses: (m) => m.asset === w.node.tokens[2] });
+    await w.send();
+    const g = await w.finish();
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 5, failed: 1 } });
+    expect(row(g, 2)).toMatchObject({ state: "failed", hash: null, canRetry: true });
+    expect(moved(w.node.tokens[2]!)).toEqual([]);
+    expect(w.node.held.get(w.node.tokens[2]!)).toBe(HELD);
+    // The coin took what was set apart for the fee of the one that didn't go.
+    expect(w.node.held.get(NATIVE)).toBe(0n);
+  });
+
+  it("coin that arrives during the send stays: it may be a deposit that is not credited yet", async () => {
+    await world({ chain: "solana", tokens: 5 });
+    await w.send();
+    await w.runUntil(() => w.node.sent.length === 1);
+    w.node.held.set(NATIVE, w.node.held.get(NATIVE)! + 1_000_000_000n);
+    allArrived(await w.finish());
+    expect(w.node.held.get(NATIVE)).toBe(1_000_000_000n);
+  });
+
+  it("a shared transaction that fails on chain moved nothing: its assets go one by one, and the coin less the fee it cost", async () => {
+    await world({ chain: "solana", tokens: 4, fate: (n) => (n === 0 ? "reverted" : "ok") });
+    await w.send();
+    const g = await w.finish();
+    expect(g.state).toBe("done");
+    for (const token of w.node.tokens) {
+      expect(moved(token).map((t) => t.failed)).toEqual([true, false]);
+      expect(w.node.received.get(token)).toBe(HELD);
+    }
+    expect(w.node.held.get(NATIVE)).toBe(0n);
+    // The failed one stays in the list of transactions, with its assets.
+    expect(g.transactions.map((t) => [t.state, t.assets.length])).toEqual([["failed", 4], ...Array(5).fill(["confirmed", 1])]);
+  });
+
+  it("frozen, hooked, non-transferable and fee-keeping tokens are told by name before anything is sent, and the rest goes", async () => {
+    const fee = { transferFeeBasisPoints: 100, maximumFee: 1_000_000 };
+    await world({
+      chain: "solana",
+      tokens: 6,
+      frozen: [0],
+      extensions: {
+        1: [{ extension: "transferHook", state: { programId: "11111111111111111111111111111112" } }],
+        2: [{ extension: "nonTransferable" }],
+        3: [{ extension: "transferFeeConfig", state: { newerTransferFee: fee, olderTransferFee: fee } }],
+        4: [{ extension: "transferFeeConfig", state: { newerTransferFee: { ...fee, transferFeeBasisPoints: 300 }, olderTransferFee: fee } }],
+      },
+    });
+    const before = await estimate();
+    expect(before.items.map((i) => [i.refusal?.code ?? null, i.receives, i.warnings.map((x) => x.code)])).toEqual([
+      ["frozen", expect.anything(), []],
+      ["transfer_hook", expect.anything(), []],
+      ["not_transferable", expect.anything(), []],
+      [null, ((HELD * 99n) / 100n).toString(), ["transfer_fee"]],
+      [null, null, ["transfer_fee"]],
+      [null, HELD.toString(), []],
+      [null, before.items[6]!.amount, []],
+    ]);
+    const { body } = await w.send();
+    expect(body.items.map((i) => i.refusal)).toEqual(["frozen", "transfer_hook", "not_transferable", null, null, null, null]);
+    const g = await w.finish();
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 4, refused: 3 } });
+    for (const i of [0, 1, 2]) expect(moved(w.node.tokens[i]!)).toEqual([]);
+  });
+
+  it("too little coin for every fee: the assets it reaches for go, the others are refused, and none is left hanging", async () => {
+    await world({ chain: "solana", tokens: 5 });
+    // Rent and fee of a token are 2,045,080 lamports: enough for two and a bit.
+    w.node.held.set(NATIVE, 5_000_000n);
+    const { body } = await w.send();
+    expect(body.items.map((i) => i.refusal)).toEqual([null, null, "fee_not_free", "fee_not_free", "fee_not_free", null]);
+    const g = await w.finish();
+    expect(g.counts).toMatchObject({ confirmed: 3, refused: 3 });
+  });
+});
+
+describe("the live stream", () => {
+  it("tells of the send as a whole, a few times and with its end", async () => {
+    await world({ chain: "bsc", tokens: 5 });
+    const events: StreamEvent[] = [];
+    const port = await w.listen();
+    const abort = new AbortController();
+    const res = await w.realFetch(`http://127.0.0.1:${port}/api/stream`, { signal: abort.signal });
+    const reader = res.body!.getReader();
+    void (async () => {
+      for (let text = ""; ; ) {
+        text += new TextDecoder().decode((await reader.read()).value);
+        const lines = text.split("\n");
+        text = lines.pop()!;
+        for (const l of lines) if (l.startsWith("data: ")) events.push(JSON.parse(l.slice(6)) as StreamEvent);
+      }
+    })().catch(() => undefined);
+    await w.send();
+    await w.finish();
+    await w.runUntil(() => events.some((e) => e.type === "send_group" && e.group.state === "done"), 5_000);
+    abort.abort();
+    const groups = events.flatMap((e) => (e.type === "send_group" ? [e.group] : []));
+    expect(groups.at(-1)).toMatchObject({ groupId: GROUP, state: "done", counts: { confirmed: 6 } });
+    // About three seconds at most four times a second, however many rows changed.
+    expect(groups.length).toBeGreaterThan(1);
+    expect(groups.length).toBeLessThan(20);
+  });
+});

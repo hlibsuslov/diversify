@@ -77,6 +77,21 @@ export function feeTakeOf(e: { params: Record<string, unknown> }): FeeTake | nul
 
 export class CommittedShortError extends Error {}
 
+/** How long after it was asked for a withdrawal may be tried again. */
+const WITHDRAW_RETRY_WINDOW_MS = 24 * 3_600_000;
+
+/**
+ * Why a failed withdrawal can't be tried again as it is; null: it can. A signed transaction may still be on chain (or land): retrying could
+ * send twice. And strategies' money went back to them when it failed: sending it now would take it without asking again.
+ */
+export function withdrawalRetryRefusal(
+  e: Pick<ExecutionRow, "kind" | "txs" | "params" | "createdAt">,
+): "signed_before" | "committed_returned" | "retry_expired" | null {
+  if (e.txs.length > 0) return "signed_before";
+  if (committedOf(e) || committedFeeOf(e)) return "committed_returned";
+  return Date.now() - Date.parse(e.createdAt) > WITHDRAW_RETRY_WINDOW_MS ? "retry_expired" : null;
+}
+
 /** The withdrawal an idempotency key already created on this wallet, if any. */
 export function withdrawalByKey(store: Store, walletId: string, key: string): string | null {
   const row = store.db
