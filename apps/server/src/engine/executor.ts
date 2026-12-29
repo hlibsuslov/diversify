@@ -501,8 +501,11 @@ export class Executor {
     if (open?.sweep) return { batchId, kind: "forward", group: open.signed.hash, send: true };
     if (e.params.runAlone === true || e.txs.some((t) => t !== open)) return null;
     const driver = this.chains.get(e.chain);
-    if (this.store.getWallet(e.walletId)?.keySource === "contract" || (this.modeFor(e) === "paper" && e.chain !== "mock")) return null;
-    if (driver.queuedTransfers) return { batchId, kind: "transfer", nonce: open?.signed.validity.nonce ?? null };
+    if (this.store.getWallet(e.walletId)?.keySource === "contract") return null;
+    // Before the switches: what is out is followed together whatever they say, or a lower nonce the network forgot would hold the others for ever.
+    if (open && driver.queuedTransfers) return { batchId, kind: "transfer", nonce: open.signed.validity.nonce ?? null };
+    if (this.modeFor(e) === "paper" && e.chain !== "mock") return null;
+    if (driver.queuedTransfers) return { batchId, kind: "transfer", nonce: null };
     if (open || e.assetIn === NATIVE || !driver.buildSweep || (driver.sweepMax ?? 0) < 2) return null;
     return { batchId, kind: "forward", group: null, send: true };
   }

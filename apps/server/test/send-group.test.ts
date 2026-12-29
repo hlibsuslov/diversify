@@ -132,6 +132,27 @@ describe.each([
     for (const i of g.items) expect(moved(i.asset).length, i.asset).toBe(i.state === "confirmed" ? 1 : 0);
   });
 
+  it("live trading goes off with five out and the lowest nonce forgotten: all of them land, and nothing new is signed", async () => {
+    await world({ chain: "ethereum", tokens: 5, fate: (n) => (n === 0 ? "dropped" : "ok") });
+    const driver = w.app.chains.get("ethereum");
+    // The first asset of the send is slow to prepare: the lowest nonce is another one's.
+    const simulate = driver.simulate.bind(driver);
+    const slow = vi.spyOn(driver, "simulate").mockImplementation(async (...a) => {
+      if (slow.mock.calls.length === 1) await new Promise((resolve) => setTimeout(resolve, 1_000));
+      return simulate(...a);
+    });
+    const sign = vi.spyOn(driver, "sign");
+    await w.send({ items: w.node.tokens.map((asset) => ({ asset, amount: "max" })) });
+    await w.runUntil(() => w.node.sent.length === 5);
+    w.app.store.updateSettings({ tradingMode: "paper" });
+    const nonceOf = (asset: string) => w.node.sent.find((t) => t.moves[0]!.asset === asset)!.nonce;
+    expect(nonceOf(w.node.tokens[0]!)).toBeGreaterThan(0);
+    const g = await w.finish();
+    expect(g).toMatchObject({ state: "done", counts: { confirmed: 5 } });
+    expect(sign).toHaveBeenCalledTimes(5);
+    expect(w.node.sent.map((t) => t.nonce)).toEqual([0, 1, 2, 3, 4]);
+  });
+
   it("the recipient leaves the address book: nothing more is signed for it", async () => {
     await world({ chain: "ethereum", tokens: 4 });
     const driver = w.app.chains.get("ethereum");
