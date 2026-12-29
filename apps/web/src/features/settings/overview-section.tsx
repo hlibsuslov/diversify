@@ -182,11 +182,16 @@ function AppearanceSection() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
   const pace = useMascotPace();
+  const mobileTrack = "max-sm:w-[60%] max-sm:[&>button]:h-9 max-sm:[&>button]:flex-1 max-sm:[&>button]:px-1";
   return (
-    <section id="appearance" aria-label={t("settings.account.appearanceTitle")} className="flex scroll-mt-24 flex-wrap items-center gap-x-6 gap-y-2">
-      <div className="flex w-full items-center justify-between gap-2 sm:w-auto" title={t("settings.account.themeHelp")}>
+    <section
+      id="appearance"
+      aria-label={t("settings.account.appearanceTitle")}
+      className="scroll-mt-24 rounded-xl bg-card px-3 ring-1 ring-foreground/10 max-sm:divide-y sm:flex sm:flex-wrap sm:items-center sm:gap-x-6 sm:gap-y-2 sm:rounded-none sm:bg-transparent sm:px-0 sm:ring-0"
+    >
+      <div className="flex w-full items-center justify-between gap-2 max-sm:py-2 sm:w-auto" title={t("settings.account.themeHelp")}>
         <span className="text-sm text-muted-foreground">{t("theme.title")}</span>
-        <SegmentedControl aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} size="sm">
+        <SegmentedControl className={mobileTrack} aria-label={t("theme.title")} value={theme} onValueChange={(v) => setTheme(v as Theme)} size="sm">
           {THEMES.map(([value, Icon]) => (
             <SegmentedControlItem key={value} value={value} aria-label={t(`theme.${value}`)} title={t(`theme.${value}`)} className="px-2">
               <Icon aria-hidden="true" />
@@ -194,9 +199,9 @@ function AppearanceSection() {
           ))}
         </SegmentedControl>
       </div>
-      <div className="flex w-full items-center justify-between gap-2 sm:w-auto" title={t("settings.account.languageHelp")}>
+      <div className="flex w-full items-center justify-between gap-2 max-sm:py-2 sm:w-auto" title={t("settings.account.languageHelp")}>
         <span className="text-sm text-muted-foreground">{t("language.title")}</span>
-        <SegmentedControl aria-label={t("language.title")} value={locale} onValueChange={(v) => setLocale(v as Locale)} size="sm">
+        <SegmentedControl className={mobileTrack} aria-label={t("language.title")} value={locale} onValueChange={(v) => setLocale(v as Locale)} size="sm">
           {LOCALES.map((l) => (
             <SegmentedControlItem key={l} value={l} lang={l} aria-label={LOCALE_NAME[l]} title={LOCALE_NAME[l]}>
               {l === "uk" ? "УКР" : "EN"}
@@ -204,9 +209,9 @@ function AppearanceSection() {
           ))}
         </SegmentedControl>
       </div>
-      <div className="flex w-full items-center justify-between gap-2 sm:w-auto" title={t("settings.account.mascotHelp")}>
+      <div className="flex w-full items-center justify-between gap-2 max-sm:py-2 sm:w-auto" title={t("settings.account.mascotHelp")}>
         <span className="text-sm text-muted-foreground">{t("mascot.title")}</span>
-        <SegmentedControl aria-label={t("mascot.title")} value={pace} onValueChange={(v) => setMascotPace(v as MascotPace)} size="sm">
+        <SegmentedControl className={mobileTrack} aria-label={t("mascot.title")} value={pace} onValueChange={(v) => setMascotPace(v as MascotPace)} size="sm">
           {MASCOT_PACES.map((p) => (
             <SegmentedControlItem key={p} value={p}>
               {t(`mascot.${p}`)}
@@ -214,9 +219,10 @@ function AppearanceSection() {
           ))}
         </SegmentedControl>
       </div>
-      <Link className="inline-flex items-center gap-1.5 text-sm text-link hover:underline" to="/settings/account#palettes">
+      <Link className="inline-flex items-center gap-1.5 text-sm text-link hover:underline max-sm:flex max-sm:min-h-12" to="/settings/account#palettes">
         <PaletteIcon className="size-4" aria-hidden="true" />
         {t("theme.palettes")}
+        <LineArrow className="ml-auto sm:hidden" />
       </Link>
     </section>
   );

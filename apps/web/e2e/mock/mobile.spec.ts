@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { chooseStrategySection, expectCurrentPage, goTo, mainNav, stillness, type PageName } from "../support/app.ts";
 import { basketRow, pickerOption, tokenPicker } from "../support/basket.ts";
 import { expect, test } from "../support/fixtures.ts";
@@ -26,6 +27,77 @@ test("phone: the tab bar works and pages fit the screen width", async ({ page })
   }
   await expectCurrentPage(page, "wallets");
 });
+
+test("phone: a new tab starts at the top after scrolling a long page", async ({ page }) => {
+  await page.goto("/wallets");
+  await expect(page.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }), exact: true })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 520));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await goTo(page, "portfolio");
+  await expectCurrentPage(page, "portfolio");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test("phone: going back keeps the place on the page, and so does a change of view inside it", async ({ page }) => {
+  const scrolled = () => page.evaluate(() => window.scrollY);
+  await page.goto("/wallets");
+  await expect(page.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }), exact: true })).toBeVisible();
+  // What loads above the place in view would move it.
+  await expect(page.locator("main [role=status]")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => window.scrollTo(0, 520));
+  const place = await scrolled();
+  expect(place).toBeGreaterThan(0);
+  await goTo(page, "activity");
+  await expect.poll(scrolled).toBe(0);
+  await page.goBack();
+  await expectCurrentPage(page, "wallets");
+  await expect.poll(scrolled).toBe(place);
+
+  await page.goForward();
+  await expectCurrentPage(page, "activity");
+  await expect(page.locator("[data-feed-row]").first()).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 200));
+  // A real click would first scroll the tabs into view.
+  await page
+    .getByRole("navigation", { name: t("activity.view") })
+    .getByRole("link", { name: t("activity.viewTransfers") })
+    .dispatchEvent("click");
+  await expect(page).toHaveURL(/transfers=1/);
+  await expect(page.locator("[data-feed-row^=transfer-]").first()).toBeVisible();
+  expect(await scrolled()).toBe(200);
+});
+
+for (const locale of ["en", "uk"] as const) {
+  test(`phone: the appearance settings line up in one group and work (${locale})`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.addInitScript((l) => localStorage.setItem("diversify-locale", l), locale);
+    await page.goto("/settings");
+    const group = page.getByRole("region", { name: t("settings.account.appearanceTitle", undefined, locale) });
+    const theme = group.getByRole("radiogroup", { name: t("theme.title", undefined, locale) });
+    const tracks = [
+      theme,
+      group.getByRole("radiogroup", { name: t("language.title", undefined, locale) }),
+      group.getByRole("radiogroup", { name: t("mascot.title", undefined, locale) }),
+    ];
+    const boxes = [];
+    for (const track of tracks) {
+      await expect(track).toBeVisible();
+      expect(await track.evaluate((el) => el.scrollWidth - el.clientWidth), "every choice fits its control").toBeLessThanOrEqual(0);
+      const box = (await track.boundingBox())!;
+      boxes.push([Math.round(box.x), Math.round(box.width)]);
+    }
+    expect(boxes[1], "the controls share one column").toEqual(boxes[0]);
+    expect(boxes[2], "the controls share one column").toEqual(boxes[0]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+    await theme.getByRole("radio", { name: t("theme.dark", undefined, locale), exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await group.getByRole("link", { name: t("theme.palettes", undefined, locale) }).click();
+    await expect(page).toHaveURL(/\/settings\/account#palettes$/);
+    await expect(page.locator("#palettes")).toBeInViewport();
+  });
+}
 
 test("phone: the account page is reachable from the Settings tab and fits the screen", async ({ page }) => {
   await page.goto("/");
@@ -172,6 +244,54 @@ test("phone: a wallet card keeps its actions inside it (Manage in the header, Re
   await page.mouse.up();
   await expect(dialog.getByRole("button", { name: t("common.done") })).toBeVisible();
   await fits("result");
+});
+
+test("phone: the result of a send keeps its actions in view, and nothing the keyboard reaches hides behind them", async ({ page }) => {
+  // Low enough for three assets to scroll; Ukrainian has the longest labels.
+  await page.setViewportSize({ width: 360, height: 440 });
+  await page.addInitScript(() => localStorage.setItem("diversify-locale", "uk"));
+  await page.goto("/wallets");
+  await page.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }, "uk"), exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: t("wallets.transfer.title", { label: "Main deposits" }, "uk") });
+  await dialog.getByRole("radio", { name: t("wallets.transfer.modeMultiple", undefined, "uk"), exact: true }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.selectAll", undefined, "uk") }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.next", undefined, "uk"), exact: true }).click();
+  await dialog.getByRole("radio", { name: /^Spare address/ }).click();
+  await dialog.getByRole("button", { name: t("wallets.transfer.review", undefined, "uk"), exact: true }).click();
+  await dialog.getByRole("button", { name: t("hold.usePress", undefined, "uk") }).click();
+  const confirm = dialog.locator("[data-slot=hold-to-confirm]");
+  await confirm.click();
+  await page.waitForTimeout(700);
+  await confirm.click();
+
+  const rows = dialog.getByRole("list", { name: t("wallets.transfer.progress", undefined, "uk") }).getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(dialog.locator("li[data-phase=confirmed]")).toHaveCount(3);
+  const links = rows.getByRole("link");
+  await expect(links).toHaveCount(3);
+  const done = dialog.getByRole("button", { name: t("common.done", undefined, "uk") });
+  const activity = dialog.getByRole("link", { name: t("wallets.transfer.openActivity", undefined, "uk") });
+  const bottom = async (link: Locator) => {
+    const box = (await link.boundingBox())!;
+    return box.y + box.height;
+  };
+  const strip = (await done.boundingBox())!.y;
+  await dialog.evaluate((el) => {
+    for (const part of el.querySelectorAll("*")) part.scrollTop = 0;
+  });
+  expect(await bottom(links.last()), "the list is longer than the window").toBeGreaterThan(strip);
+  for (const action of [done, activity]) {
+    await expect(action).toBeInViewport({ ratio: 1 });
+    expect(await action.evaluate((el) => el.scrollWidth - el.clientWidth), "the label fits its button").toBeLessThanOrEqual(0);
+  }
+
+  await links.first().focus();
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await page.keyboard.press("Tab");
+    await expect(links.nth(i)).toBeFocused();
+    expect(await bottom(links.nth(i)), `the link of row ${i + 1} is above the actions`).toBeLessThanOrEqual(strip);
+  }
+  await expect(done).toBeInViewport({ ratio: 1 });
 });
 
 test("phone: every settings page opens from the index, leads back to it, and fits the screen", async ({ page }) => {
