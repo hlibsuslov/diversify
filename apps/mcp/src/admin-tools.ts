@@ -22,6 +22,7 @@ import {
 } from "@diversify/shared";
 import { basketLine, nextRunsText, strategyLine, untrusted, untrustedJson, tokenDetailText, units, usd, walletLine } from "./format.ts";
 import type { DiversifyClient } from "./client.ts";
+import { depositPlacesText, notChosenText, placesOf, purchasesText } from "./strategy-places.ts";
 import {
   ADDS,
   CHANGES,
@@ -48,7 +49,7 @@ import {
 const STRATEGY_DOCS: Record<string, string> = {
   name: "Strategy name, up to 80 characters.",
   walletId:
-    "Deposit wallet the strategy runs on. Leave it out when creating: the engine gives the strategy a free address of its own on the basket's chain, or a new one. Name one only when the human asks for that wallet (list_wallets): if another strategy has it, both share every deposit there. Its chain decides which baskets can be used.",
+    "Deposit wallet the strategy runs on: deposits arrive there and, with destination hold, what it buys stays there. Before creating, ask the human: a wallet of their choice (list_wallets), or a free address of its own that the engine picks (leave it out)? The answer names a wallet nobody chose: tell the human. If another strategy has the wallet, both share every deposit there. Its chain decides which baskets can be used.",
   triggerAssets:
     'What pays for the buys: token addresses, "*" for any token except the native coin, and "native" for the chain\'s coin (ETH, BNB, SOL). Leave it out and the strategy pays with the wallet chain\'s USDC and USDT (any token on a chain with no listed stablecoin). The native coin on a wallet pays the network fees, so "*" never spends it and "native" should be listed only when the owner asks for it.',
   retryMinutes:
@@ -58,7 +59,7 @@ const STRATEGY_DOCS: Record<string, string> = {
   depositChains:
     'Chains the strategy also takes USDT and USDC on, besides those its baskets buy on: "ethereum", "bsc", "solana". It gets an address there (list_strategy_lanes), and what lands on it is moved to the chains it buys on, while the owner has "Moves between chains" on; until then the money waits there. For a human who can send cheaply on one chain and buys on another (USDT withdrawn to BNB Smart Chain for a Solana basket). Then triggerAssets may name only USDT and USDC. That wallet needs a little of its chain\'s coin for fees. Default: none; left out of an update, they stay.',
   laneWallets:
-    'Which free wallet to use on a chain the strategy has none on yet: {"bsc":"wallet id"}. Leave it out: the engine gives it one. A wallet, once given, stays.',
+    'Which free wallet to use on a chain the strategy has none on yet: {"bsc":"wallet id"}. Left out, the engine picks one and the answer names it: tell the human. A wallet, once given, stays.',
   feePolicy:
     'What maxFeePct is held to: "individual" (default): every buy by itself; "portfolio": the batch as a whole, one buy up to maxLegFeePct; "hybrid": portfolio with a maxLegFeePct that you must give.',
   maxLegFeePct: "With feePolicy portfolio or hybrid: the most one buy's network fee may be of it, % (0.1-50). Null: three times maxFeePct.",
@@ -160,15 +161,39 @@ const unverifiedText = (b: z.infer<typeof Basket>): string =>
     ? `\nWARNING: no trusted source confirms the address of ${b.unverified.map((u) => `${untrusted(u.symbol, 24)} on ${u.chain} (${u.token})`).join(", ")}. A look-alike can carry any symbol: tell the owner.`
     : "";
 
+/** The wallets a call names. The server has checked `laneWallets`. */
+const walletsNamed = (walletId: string | undefined, laneWallets: unknown): ReadonlySet<string> => {
+  const lanes = StrategyUpdate.shape.laneWallets.safeParse(laneWallets).data ?? {};
+  return new Set([...(walletId === undefined ? [] : [walletId]), ...Object.values(lanes)]);
+};
+
 /** Only for names in a text about something already saved: never a reason to fail. */
 const basketNames = (api: DiversifyClient) => api.get("/api/baskets", z.array(Basket)).catch(() => []);
 
-/** Where a new strategy's money goes: the server chose the wallet, and the next steps need its address. */
-async function depositText(api: DiversifyClient, s: z.infer<typeof Strategy>): Promise<string> {
-  const own = async () => findWallet(api, s.walletId).then((w) => [{ chain: w.chain, walletId: w.id, address: w.address }]);
-  const places = s.lanes.length ? s.lanes : await own().catch(() => []);
-  const where = places.map((p) => `${p.address} on ${p.chain} [wallet ${p.walletId}]`).join(", ");
-  return `\n${where ? `Deposits go to ${where}` : `Its wallet is ${s.walletId}`}. Next: agree the plan with the human, then set_strategy_enabled.`;
+/** Where a new strategy's money and purchases go, and what of it nobody chose: `named` holds the wallets the call gave. */
+async function newPlacesText(api: DiversifyClient, s: Strategy, named: ReadonlySet<string>, destinationGiven: boolean): Promise<string> {
+  const places = await placesOf(api, s);
+  const picked = notChosenText(places.filter((p) => !named.has(p.walletId)));
+  const stay = places.length > 1 ? "on the wallet of its chain" : "on that wallet";
+  const buys = `What the strategy buys ${purchasesText(s, stay)}${destinationGiven ? "" : ": no other destination was given"}.`;
+  const change =
+    s.lanes.length > 0
+      ? "delete_strategy and create it again with walletId and laneWallets"
+      : "update_strategy with walletId, as long as no money went through the strategy";
+  const ask =
+    picked || !destinationGiven
+      ? ` Tell the human both and ask whether that is right before set_strategy_enabled. For another wallet: ${change}. To have the purchases sent elsewhere, the owner sets the destination in the panel.`
+      : "";
+  return `\n${depositPlacesText(s, places)}.${picked && ` ${picked}`} ${buys}${ask} Next: agree the plan with the human, then set_strategy_enabled.`;
+}
+
+/** The wallets a change gave the strategy on chains it had none on. */
+async function addedPlacesText(api: DiversifyClient, before: Strategy, after: Strategy, named: ReadonlySet<string>): Promise<string> {
+  const had = new Set([before.walletId, after.walletId, ...before.lanes.map((l) => l.walletId)]);
+  if (after.lanes.every((l) => had.has(l.walletId))) return "";
+  const added = (await placesOf(api, after)).filter((p) => !had.has(p.walletId));
+  const picked = notChosenText(added.filter((p) => !named.has(p.walletId)));
+  return `\nIt has a new address: ${depositPlacesText(after, added)}.${picked && ` ${picked} Tell the human, with its address.`}`;
 }
 
 /** Why a deposit went into no pot, when it did not. */
@@ -299,7 +324,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, await basketNames(api))}${nextRunsText(strategy.data)}${await depositText(api, strategy.data)}`
+            ? `Strategy created DISABLED [id ${strategy.data.id}]. It does nothing until it is enabled.\n${strategyLine(strategy.data, await basketNames(api))}${nextRunsText(strategy.data)}${await newPlacesText(api, strategy.data, walletsNamed(walletId, laneWallets), args.destination !== undefined)}`
             : "Strategy created disabled.",
           data: { strategy: strategy.success ? strategy.data : result },
         };
@@ -325,7 +350,7 @@ export function adminTools(): Tool[] {
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
-            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, await basketNames(api))}${nextRunsText(strategy.data)}`
+            ? `Strategy updated (${strategy.data.enabled ? "ENABLED" : "disabled"}).\n${strategyLine(strategy.data, await basketNames(api))}${nextRunsText(strategy.data)}${await addedPlacesText(api, current, strategy.data, walletsNamed(undefined, laneWallets))}`
             : "Strategy updated.",
           data: { strategy: strategy.success ? strategy.data : result },
         };
