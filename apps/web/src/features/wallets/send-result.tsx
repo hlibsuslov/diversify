@@ -211,7 +211,7 @@ export function SendResult({
         </FieldError>
       )}
       <StepActions>
-        <Button asChild variant="outline">
+        <Button asChild variant="outline" className="max-sm:text-center max-sm:leading-tight max-sm:whitespace-normal">
           <Link to="/activity?type=withdraw" onClick={onClose}>
             {t("wallets.transfer.openActivity")}
           </Link>
