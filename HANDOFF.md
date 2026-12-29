@@ -1,11 +1,11 @@
 # HANDOFF
 
-## 2026-12-29 15:12 — Confirmed live, never filled on paper: runs and bridges (Claude, fix/live-only-fills)
+## 2026-12-29 15:06 — A send of many assets in the mock panel (Claude, feat/send-many-ui)
 
-- Fixed, failing tests first: with live trading switched off, a one-time run's unsigned buys and the purchase after a bridge were filled on paper and shown as bought.
-  A run's buys fail now, their money is back in the pot and the run's report names them. The purchase after a bridge is always live: with live off it fails and
-  the bridge asks the owner (`REQUOTE_REQUIRED`), who buys again (`POST /api/crosschain/bridges/:id/requote`) or keeps the USDC.
-- Next, each its own pull request: gas of a single EVM withdrawal before it is signed; removing an address from the book.
+- #170 to #173 are in `main`. `pi` still runs v0.4.0: they arrive with the next release, which restarts the server and locks the vault.
+- The mock answers the three group routes and the `send_group` event: `?mock=live,send-many`, with `,send-fails` for an asset that isn't sent and `,send-serial` for one after another.
+- Next for the panel: `withdraw-dialog.tsx` still posts one withdrawal per asset; move it to the group request (`docs/design/send-many.md`, "What the panel shows"). The window also keeps its scroll between steps, so a long review opens the result below its headline.
+- Next for the engine: what was confirmed live is never filled on paper after a bridge or in a one-time run; EVM gas looked at before signing; removing an address stops its waiting withdrawals. Then the smallest live test: two cheap tokens and about 0.01 SOL to an own address, the same with BNB.
 
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
