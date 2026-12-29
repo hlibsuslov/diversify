@@ -8,6 +8,11 @@
 - Open: the same send on real nodes after a release; rollback script never run.
 
 ## 2026-12-29 02:50 — v0.4.0 prepared, the server installs releases (Claude, chore/release-0.4.0)
+## 2026-12-29 11:37 — Tab navigation (Codex, feat/deposit-networks-ui)
+
+- Reset scroll on path changes except history and hash navigation. Verified all six tabs from 520 px at 360 px. Added a mobile regression test. Next: appearance and send results.
+
+## 2026-12-29 11:31 — Basket token picker (Codex, feat/deposit-networks-ui)
 
 - `pi` runs main 155b0b9e. Its watcher no longer deploys a merge to `main`: it installs GitHub's Latest release, by digest, after checking the signature. The scripts are `/data/build/diversify-{watch,deploy,rollback}.sh`; the former two are beside them as `*.main-deploy`.
 - Merged as squashes: #162 named releases, #163 readable changelog, #164 token window, #165 the accrue names are gone. From here one task is one pull request ([docs/RELEASING.md](docs/RELEASING.md)).

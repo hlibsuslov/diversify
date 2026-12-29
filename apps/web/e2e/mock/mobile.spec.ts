@@ -27,6 +27,16 @@ test("phone: the tab bar works and pages fit the screen width", async ({ page })
   await expectCurrentPage(page, "wallets");
 });
 
+test("phone: a new tab starts at the top after scrolling a long page", async ({ page }) => {
+  await page.goto("/wallets");
+  await expect(page.getByRole("button", { name: t("wallets.card.sendAria", { label: "Main deposits" }), exact: true })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 520));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await goTo(page, "portfolio");
+  await expectCurrentPage(page, "portfolio");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test("phone: the account page is reachable from the Settings tab and fits the screen", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "settings");
