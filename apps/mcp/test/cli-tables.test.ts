@@ -38,6 +38,42 @@ const buy = (over = {}) => ({
 });
 
 describe("the lists a person looks at most", () => {
+  it("deposit addresses: every network's whole address, what each is for, and where money would lie idle", async () => {
+    const SOL = "7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV";
+    const BSC = `0x${"2".repeat(40)}`;
+    const gas = { low: true, recommendedTopUp: "9000000", recommendedTopUpFormatted: "0.009", symbol: "SOL" };
+    const data = {
+      strategies: [
+        {
+          name: "Titans",
+          invested: true,
+          chain: "solana",
+          address: SOL,
+          gas,
+          paysWith: "pays with USDC, USDT on each of its chains (their native coins are kept for fees, never spent)",
+          otherAddresses: [{ chain: "bsc", address: BSC, buysHere: false, gas: null }],
+        },
+        { name: "Idle", invested: false, chain: "bsc", address: BSC, gas: null, paysWith: "pays with USDT", otherAddresses: [] },
+      ],
+      notInvested: [{ label: "Spare", chain: "bsc", address: BSC, gas: null }],
+    };
+    expect(await view("get_deposit_addresses", data)).toEqual([
+      "● Titans",
+      `  solana    ${SOL}  gas: send 0.009 SOL`,
+      `  bsc       ${BSC}  deposits only`,
+      "  pays with USDC, USDT on each of its chains",
+      "",
+      "○ Idle off: money sent here is not invested",
+      `  bsc       ${BSC}`,
+      "  pays with USDT",
+      "",
+      "No strategy: money sent here is not invested",
+      `  bsc       ${BSC}  Spare`,
+    ]);
+    // An address is broken, never cut.
+    for (const room of [20, 50]) expect((await view("get_deposit_addresses", data, room))!.map((l) => l.trim()).join("")).toContain(SOL);
+    expect(await view("get_deposit_addresses", { strategies: [], notInvested: [] })).toEqual(["No deposit address yet."]);
+  });
   it("buys: what was got, its cost, test ones marked, and why one failed", async () => {
     const out = (await view("list_executions", {
       total: 9,

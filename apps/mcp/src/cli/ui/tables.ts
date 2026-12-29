@@ -1,5 +1,5 @@
 import { CHAINS, formatUnits, NATIVE, type Basket, type Deposit, type Execution, type Strategy, type Wallet } from "@diversify/shared";
-import { safeText, scheduleText, usd } from "../../format.ts";
+import { safeText, scheduleText, usd, type DepositAddressReport } from "../../format.ts";
 import type { AssetResolver } from "../../toolkit.ts";
 import type { Command } from "../owner-commands.ts";
 import type { ToolResult } from "../perform.ts";
@@ -66,6 +66,33 @@ const KIND: Record<Execution["kind"], string> = {
 const mark = (t: Theme, e: Execution): string =>
   e.status === "confirmed" ? t.good("✓") : e.status === "failed" ? t.bad("✗") : ["skipped", "cancelled"].includes(e.status) ? t.dim("–") : t.accent("◌");
 const short = (a: string): string => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+type Place = Pick<DepositAddressReport["notInvested"][number], "chain" | "address" | "gas">;
+
+/** Where to send money: every network's address under its strategy, whole on any window, and only what a person has to do beside it. */
+function addressesView(t: Theme, r: DepositAddressReport, room: number): string[] {
+  const place = (p: Place, note = ""): string[] => {
+    const gas = p.gas?.low ? t.warn(p.gas.recommendedTopUp === "0" ? "low on gas" : `gas: send ${p.gas.recommendedTopUpFormatted} ${p.gas.symbol}`) : "";
+    const said = [note && t.dim(note), gas].filter(Boolean).join(t.dim(" · "));
+    const line = `  ${pad(p.chain, 9)} ${safeText(p.address, 100)}`;
+    if (width(line) + 2 + width(said) <= room) return [said ? `${line}  ${said}` : line];
+    const address = width(line) <= room ? [line] : [`  ${p.chain}`, ...wrap(safeText(p.address, 100), room - 4).map((l) => `    ${l}`)];
+    return [...address, ...(said ? wrap(said, room - 4).map((l) => `    ${l}`) : [])];
+  };
+  const blocks = r.strategies.map((s) => [
+    ...wrap(
+      `${s.invested ? t.good("●") : t.dim("○")} ${t.bold(safeText(s.name, 40))}${s.invested ? "" : ` ${t.warn("off: money sent here is not invested")}`}`,
+      room,
+    ),
+    ...place(s),
+    ...s.otherAddresses.flatMap((o) => place(o, o.buysHere ? "" : "deposits only")),
+    // The reason in brackets is for a model.
+    ...wrap(t.dim(s.paysWith.replace(/ \([^)]*\)$/, "")), room - 2).map((l) => `  ${l}`),
+  ]);
+  const idle = r.notInvested.flatMap((w) => place(w, safeText(w.label, 40)));
+  if (idle.length > 0) blocks.push([...wrap(t.warn("No strategy: money sent here is not invested"), room), ...idle]);
+  return blocks.length === 0 ? ["No deposit address yet."] : blocks.flatMap((b, i) => (i > 0 ? ["", ...b] : b));
+}
 
 /** The lists a person looks at most, as tables. Null: this answer has no form of its own. */
 export async function tableView(t: Theme, command: Pick<Command, "name">, result: ToolResult, room: number, resolve: AssetResolver): Promise<string[] | null> {
@@ -144,6 +171,8 @@ export async function tableView(t: Theme, command: Pick<Command, "name">, result
         ...wrap(safeText(w.address, 100), room - 2).map((l) => `  ${l}`),
       ]);
     }
+    case "get_deposit_addresses":
+      return addressesView(t, { strategies: list("strategies"), notInvested: list("notInvested") }, room);
     case "list_deposits": {
       const rows = list<Deposit>("deposits");
       if (rows.length === 0) return ["No deposit yet."];

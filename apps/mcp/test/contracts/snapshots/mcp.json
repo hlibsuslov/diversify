@@ -502,7 +502,7 @@
   {
    "name": "get_deposit_addresses",
    "title": "Deposit addresses",
-   "description": "Where the human should send money: per strategy its id, name, enabled, chain, deposit address, explorer link, basket or rotation with token count, what it pays with (by default USDC and USDT: send those; the native coin on the address is kept for fees), and the address's gas (native balance, swap runway, low flag and the recommended native top-up before the first buy, which on Solana includes about 0.003 SOL per new token account). Also lists deposit addresses with no strategy: money sent there is NOT invested. Simulator (mock) wallets are left out. Addresses are public; no keys.",
+   "description": "Where the human should send money: per strategy its id, name, enabled, chain, deposit address (otherAddresses: those on its other networks), explorer link, basket or rotation with token count, what it pays with (by default USDC and USDT: send those; the native coin on the address is kept for fees), and the address's gas (native balance, swap runway, low flag and the recommended native top-up before the first buy, which on Solana includes about 0.003 SOL per new token account). Also lists deposit addresses with no strategy: money sent there is NOT invested. Simulator (mock) wallets are left out. Addresses are public; no keys.",
    "inputSchema": {
     "type": "object",
     "properties": {},
@@ -10971,6 +10971,26 @@
    "inputSchema": {
     "type": "object",
     "properties": {
+     "laneWallets": {
+      "description": "Which free wallet to use on a chain the strategy has none on yet: {\"bsc\":\"wallet id\"}. Leave it out: the engine gives it one. A wallet, once given, stays.",
+      "type": "object",
+      "propertyNames": {
+       "type": "string",
+       "enum": [
+        "ethereum",
+        "bsc",
+        "solana",
+        "sepolia",
+        "bsc-testnet",
+        "solana-devnet",
+        "mock"
+       ]
+      },
+      "additionalProperties": {
+       "type": "string",
+       "minLength": 1
+      }
+     },
      "name": {
       "type": "string",
       "minLength": 1,
@@ -11588,6 +11608,26 @@
       "minLength": 1,
       "maxLength": 100,
       "description": "Strategy id as returned by the list tools."
+     },
+     "laneWallets": {
+      "description": "Which free wallet to use on a chain the strategy has none on yet: {\"bsc\":\"wallet id\"}. Leave it out: the engine gives it one. A wallet, once given, stays.",
+      "type": "object",
+      "propertyNames": {
+       "type": "string",
+       "enum": [
+        "ethereum",
+        "bsc",
+        "solana",
+        "sepolia",
+        "bsc-testnet",
+        "solana-devnet",
+        "mock"
+       ]
+      },
+      "additionalProperties": {
+       "type": "string",
+       "minLength": 1
+      }
      },
      "name": {
       "description": "Strategy name, up to 80 characters.",

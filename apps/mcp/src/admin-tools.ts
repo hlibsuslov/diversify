@@ -12,6 +12,7 @@ import {
   SettingsPatch,
   Strategy,
   StrategyInput,
+  StrategyUpdate,
   Token,
   Wallet,
   WalletRole,
@@ -56,6 +57,8 @@ const STRATEGY_DOCS: Record<string, string> = {
     'How long a batch that is due on its schedule may wait for a cheaper network fee on a chain with costly gas (Ethereum), whole hours 0-12, default 0 (never waits). It is bought once the base fee is at or under the median of the last 7 days, and when the hours are up whatever the fee; with less than a day of fee samples it does not wait. The lane shows wait code "gas" with the latest time. run_strategy_now and a manual buy are not held, nor is a transfer between chains; no limit changes. Suggest 12 for a strategy that buys daily or less often on Ethereum.',
   depositChains:
     'Chains the strategy also takes USDT and USDC on, besides those its baskets buy on: "ethereum", "bsc", "solana". It gets an address there (list_strategy_lanes), and what lands on it is moved to the chains it buys on, while the owner has "Moves between chains" on; until then the money waits there. For a human who can send cheaply on one chain and buys on another (USDT withdrawn to BNB Smart Chain for a Solana basket). Then triggerAssets may name only USDT and USDC. That wallet needs a little of its chain\'s coin for fees. Default: none; left out of an update, they stay.',
+  laneWallets:
+    'Which free wallet to use on a chain the strategy has none on yet: {"bsc":"wallet id"}. Leave it out: the engine gives it one. A wallet, once given, stays.',
   feePolicy:
     'What maxFeePct is held to: "individual" (default): every buy by itself; "portfolio": the batch as a whole, one buy up to maxLegFeePct; "hybrid": portfolio with a maxLegFeePct that you must give.',
   maxLegFeePct: "With feePolicy portfolio or hybrid: the most one buy's network fee may be of it, % (0.1-50). Null: three times maxFeePct.",
@@ -114,16 +117,19 @@ const CREATE_FIELDS: Shape = {
 
 /** Create: every field of StrategyInput except `enabled` (strategies are always created disabled). */
 function strategyCreateShape(): Shape {
-  const shape: Shape = {};
+  const shape: Shape = { laneWallets: LANE_WALLETS };
   for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
     shape[key] = (CREATE_FIELDS[key] ?? field).describe(STRATEGY_DOCS[key] ?? key);
   }
   return shape;
 }
 
+/** Only the request carries it, so it is no field of a strategy. */
+const LANE_WALLETS = StrategyUpdate.shape.laneWallets.describe(STRATEGY_DOCS.laneWallets!);
+
 /** Update: the same fields, all optional and without defaults, so that omitted fields keep their current value. */
 function strategyUpdateShape(): Shape {
-  const shape: Shape = { strategyId: idField("Strategy") };
+  const shape: Shape = { strategyId: idField("Strategy"), laneWallets: LANE_WALLETS };
   for (const [key, field] of Object.entries(StrategyInput.omit({ enabled: true }).shape)) {
     let inner = field as z.ZodType;
     while (inner instanceof z.ZodDefault) inner = inner.removeDefault() as z.ZodType;
@@ -288,7 +294,8 @@ export function adminTools(): Tool[] {
             : (await findWallet(api, walletId)).chain;
         // Left out, the payment assets are that chain's stablecoins.
         const triggerAssets = args.triggerAssets === undefined ? defaultTriggerAssets(await chainOf()) : input.data.triggerAssets;
-        const result = await api.post("/api/strategies", { ...input.data, triggerAssets, stockRules: args.stockRules }, z.unknown());
+        const { stockRules, laneWallets } = args;
+        const result = await api.post("/api/strategies", { ...input.data, triggerAssets, stockRules, laneWallets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
@@ -307,14 +314,14 @@ export function adminTools(): Tool[] {
       inputSchema: strategyUpdateShape(),
       annotations: CHANGES,
       async run(args, { api }) {
-        const { strategyId, ...changes } = args as { strategyId: string } & Record<string, unknown>;
+        const { strategyId, laneWallets, ...changes } = args as { strategyId: string } & Record<string, unknown>;
         const current = await currentStrategy(api, strategyId);
         const base: Record<string, unknown> = StrategyInput.parse(current);
         // A caller that changes only `rebalance` means that: the current speed would otherwise win over it.
         if (changes.rebalance !== undefined && changes.catchUpBps === undefined) delete base.catchUpBps;
         const merged = StrategyInput.safeParse({ ...base, ...definedOnly(changes) });
         if (!merged.success) throw new ToolError(`Invalid strategy: ${issuesText(merged.error)}`);
-        const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, merged.data, z.unknown());
+        const result = await api.put(`/api/strategies/${encodeURIComponent(strategyId)}`, { ...merged.data, laneWallets }, z.unknown());
         const strategy = Strategy.safeParse(result);
         return {
           text: strategy.success
