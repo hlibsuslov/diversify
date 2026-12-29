@@ -26,7 +26,7 @@ on. After: the group with the coin, `test/send-group-speed.test.ts`. Seconds unt
 | 20 + coin | 66 (21) | 8.0 (5) | 15 (21) | 5.7 (21) | 252 (21) | 25 (21) |
 | 60 + coin | refused: 30 posts a minute | 17 (11) | refused | 15 (61) | refused | 48 (61) |
 
-- Requests to the node for 20 and the coin: 454 → 77 on Solana, 692 → 215 on BNB Smart Chain, 1,160 → 257 on Ethereum.
+- Requests to the node for 20 and the coin: 454 → 75 on Solana, 692 → 236 on BNB Smart Chain, 1,160 → 278 on Ethereum.
 - The send is accepted in 0.1 to 0.7 s, its estimate takes as long. The target is 2 s for 20 assets on a healthy node; past 12 s without an answer it gives up with
   503, queues nothing then or later, and the same request can be repeated.
 - With the server's nodes (publicnode denying both ways to read many accounts) and its own endpoint held to 10 requests a second: 13 s; refusing everything: 7 s.
