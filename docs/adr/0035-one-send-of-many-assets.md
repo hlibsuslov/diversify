@@ -1,6 +1,6 @@
 # ADR 0035: The transfers of one send share the wallet
 
-- Status: proposed 2026-12-29; the owner decides by merging it
+- Status: accepted 2026-12-29 by the owner
 - Date: 2026-12-29
 - Changes: "at most one step per wallet" (ARCHITECTURE, Executor), for one case. ADR 0006 (free balance), 0009 (keys) and 0015 (legs and sweeps) stay
 - Scope: `engine/{wallet-work,executor,send-planner,send-group}.ts`, `api/routes-send-group.ts`, `transferFacts` of the chain drivers. Numbers, research
@@ -32,10 +32,11 @@ signed, and none depends on what another brings.
    goes. The read has 12 s; past that nothing is queued. The same group id again returns the same group; with other contents it is refused.
 6. **Each asset keeps its own row**, so the state machine, the books, ADR 0006 and a restart see what they see today. A shared transaction that fails moved
    nothing: each of its assets is sent alone, with the proof of rule 1 of `AGENTS.md`. An asset that goes alone and fails doesn't stop the others. Of a shared
-   transaction's fee each asset pays the rent of the account it opened and an even part of the rest.
+   transaction's fee each asset pays the rent of the account it opened and an even part of the rest. The recipient's accounts are looked at again before the
+   signature: a rent that nobody set apart comes out of free coin, or that asset fails by name.
 7. **What stops a send**: a cancel, live trading switched off, a locked vault or a disabled wallet, looked at before every signature, as is the recipient. **The
    emergency stop does not**, as for any withdrawal of the owner's: it must stay possible to move money out during one. What is signed and sent stays out, and
-   is followed until it ends whatever the switches say.
+   is followed until it ends whatever the switches say. What was confirmed live and meets live trading switched off fails: it is never filled on paper.
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 # Sending many assets at once (design and contract)
 
-Status: built on `feat/send-many-backend`, 2026-12-29. Decision: [ADR 0035](../adr/0035-one-send-of-many-assets.md) (proposed). The panel works from
+Status: built on `feat/send-many-backend`, 2026-12-29. Decision: [ADR 0035](../adr/0035-one-send-of-many-assets.md). The panel works from
 "Contract" and "What the panel shows". Schemas: `packages/shared/src/send-group.ts`.
 
 ## Findings
@@ -51,10 +51,11 @@ on. After: the group with the coin, `test/send-group-speed.test.ts`. Seconds unt
    sent without waiting for each other. A nonce is given only after the one before it is stored and marked as sent.
 3. The coin goes last: on EVM right behind the tokens (the nonces keep the order), on Solana when they are over. "Max" leaves nothing on Solana; on EVM the
    difference between the fees set apart (1.3 times the highest fee) and the fees paid stays on the wallet. When gas rose beyond that before the signatures,
-   the coin waits for the tokens and less of it goes; a token whose gas no longer fits fails by name.
+   the coin waits for the tokens and less of it goes; a token whose gas no longer fits fails by name, as does one whose account at the recipient was closed
+   meanwhile when no free coin pays for a new one.
 4. Nothing else changes: an asset is an execution, stored before it is sent, sent again as the same bytes, replaced only with the proof that it never
    landed. A shared transaction that fails moved nothing; its assets are then sent one by one. Buys, bridges and top-ups of the wallet wait for the group.
-5. A cancel, live trading off, a locked vault or a disabled wallet stops what is not signed yet; the emergency stop doesn't stop the owner's own withdrawals.
+5. A cancel, live trading off, a locked vault or a disabled wallet stops what is not signed yet (live trading off: it fails and can be retried); the emergency stop doesn't stop the owner's own withdrawals.
 
 ## Contract
 
