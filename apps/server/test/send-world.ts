@@ -19,6 +19,7 @@ import { Executor } from "../src/engine/executor.ts";
 import { sendGroupView } from "../src/engine/send-group.ts";
 import { StepClock } from "../src/engine/step-timing.ts";
 import { fakeChain, MULTICALL3 } from "./evm/fake-chain.ts";
+import { BOUGHT, POOL, USDT, venueCall, venueContracts, WBNB, type VenueCall } from "./evm/fake-venue.ts";
 import { RpcError, rpcFeeHistory, rpcReceipt } from "./evm/fake-rpc.ts";
 import { addr, parsedMint, parsedTokenAccount, rpcContext, simulation, SYSTEM_PROGRAM, tokenEntry, TOKEN_PROGRAM } from "./solana/helpers.ts";
 
@@ -28,8 +29,11 @@ import { addr, parsedMint, parsedTokenAccount, rpcContext, simulation, SYSTEM_PR
  * a dropped or a failed transaction leaves behind. Every request is answered after the same time; nothing here is a real network.
  */
 export type SendChain = "solana" | "ethereum" | "bsc";
-/** What the chain does with a transaction. "lost": it takes it and the answer never arrives. "dropped": it says yes and forgets it. */
-type Fate = "ok" | "lost" | "dropped" | "reverted";
+/**
+ * What the chain does with a transaction. "lost": it takes it and the answer never arrives. "dropped": it says yes and forgets it.
+ * "outrun" (EVM): another transaction of the same key, sent from elsewhere, lands on its nonce.
+ */
+type Fate = "ok" | "lost" | "dropped" | "reverted" | "outrun";
 
 export interface SentTx {
   hash: string;
@@ -56,6 +60,8 @@ interface FakeNode {
   unpaid: number;
   /** Solana: tokens the recipient has an account of; a transfer of any other opens one and pays its rent. */
   opened: Set<string>;
+  /** EVM: how long after a transaction landed the node that is asked for receipts still doesn't know it, ms; the one that counts nonces does. */
+  receiptsLag: (tx: SentTx) => number;
   /** Once the wallet is known. */
   ready?(): Promise<void>;
   answer(method: string, params: unknown[]): unknown;
@@ -84,6 +90,8 @@ export interface WorldOptions {
   refuses?: (move: SentTx["moves"][number]) => boolean;
   /** EVM: gas costs this many times as much from the moment the send is queued. */
   gasRises?: bigint;
+  /** BNB Smart Chain: the wallet also holds USDT, and there is a venue to trade it on. */
+  venue?: boolean;
 }
 
 const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
@@ -126,6 +134,7 @@ const BLOCK_MS = { ethereum: 12_000, bsc: 450 } as const;
 const GAS_PRICE = { ethereum: 1_000_000_000n, bsc: 50_000_000n } as const;
 const E18 = 10n ** 18n;
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const WITHDRAWAL = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
 /** Each token's balance: 10 of it, with 6 decimals. */
 export const HELD = 10_000_000n;
 const lower = (s: string) => s.toLowerCase();
@@ -145,8 +154,10 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
   const tokens = Array.from({ length: o.tokens }, (_, i) => `0x${(0xb000 + i).toString(16).padStart(40, "0")}`);
   const started = Math.floor(Date.now() / BLOCK_MS[chain]);
   const height = () => 1_000n + BigInt(Math.floor(Date.now() / BLOCK_MS[chain]) - started);
-  const pool = new Map<number, SentTx & { gas: bigint; block: bigint; ceiling: bigint; cost: bigint; price: bigint }>();
+  const pool = new Map<number, SentTx & VenueCall & { gas: bigint; block: bigint; ceiling: bigint; cost: bigint; price: bigint; coinAfter: bigint }>();
   let mined = 0;
+  /** What the venue may take of the wallet's USDT. */
+  let allowance = 0n;
   const price = () => GAS_PRICE[chain] * node.gasTimes;
   /** Transactions land with the next block after they came, in the order of their nonces, never past a missing one. */
   const settle = () => {
@@ -156,13 +167,27 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
       if (block * BLOCK_MS[chain] > Date.now() || tx.ceiling < price()) return;
       tx.landedAt = block * BLOCK_MS[chain];
       tx.block = 1_000n + BigInt(block - started);
-      tx.failed ||= short(node, tx.moves);
+      tx.failed ||= cant(tx);
       tx.price = price();
       pay(node, tx, tx.gas * tx.price);
+      if (!tx.failed) {
+        if (tx.allows !== undefined) allowance = tx.allows;
+        if (tx.gains) {
+          allowance -= tx.moves[0]!.amount;
+          node.held.set(tx.gains.asset, (node.held.get(tx.gains.asset) ?? 0n) + tx.gains.amount);
+        }
+      }
+      tx.coinAfter = node.held.get(NATIVE)!;
       mined++;
     }
   };
   const { handlers: calls } = fakeChain({
+    ...(o.venue
+      ? venueContracts(
+          (asset) => node.held.get(asset) ?? 0n,
+          () => allowance,
+        )
+      : {}),
     [MULTICALL3]: { abi: blockStateAbi as Abi, fns: { getBlockNumber: () => height(), getEthBalance: () => node.held.get(NATIVE)! } },
     ...Object.fromEntries(
       tokens.map((t, i) => [
@@ -174,12 +199,16 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
       ]),
     ),
   });
-  const movesOf = (to: string, data: Hex | undefined, value: bigint): SentTx["moves"] => {
-    if (!data || data === "0x") return [{ asset: NATIVE, amount: value, to: lower(to) }];
+  const doneBy = (to: string, data: Hex | undefined, value: bigint): VenueCall => {
+    if (!data || data === "0x") return { moves: [{ asset: NATIVE, amount: value, to: lower(to) }] };
+    const traded = o.venue ? venueCall(to, data) : null;
+    if (traded) return traded;
     const { args } = decodeFunctionData({ abi: erc20Abi, data }) as { args: readonly [string, bigint] };
-    return [{ asset: lower(to), amount: args[1], to: lower(args[0]) }];
+    return { moves: [{ asset: lower(to), amount: args[1], to: lower(args[0]) }] };
   };
+  const cant = (does: VenueCall) => short(node, does.moves) || (does.gains !== undefined && allowance < does.moves[0]!.amount);
   let taken = 0;
+  const outrun = new Set<string>();
   const send = (raw: TransactionSerialized): string => {
     const hash = keccak256(raw);
     const known = node.sent.find((t) => t.hash === hash);
@@ -198,12 +227,13 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
       const why = `balance ${balance}, queued cost ${queued}, tx cost ${cost}, overshot ${queued + cost - balance}`;
       throw new RpcError(`insufficient funds for gas * price + value: ${why}`);
     }
-    const tx = known ?? { hash, moves: movesOf(p.to!, p.data, p.value ?? 0n), nonce: p.nonce!, at: Date.now(), landedAt: null, failed: false };
+    const tx = known ?? { hash, ...doneBy(p.to!, p.data, p.value ?? 0n), nonce: p.nonce!, at: Date.now(), landedAt: null, failed: false };
     const fate = known ? "ok" : (o.fate?.(taken++, tx) ?? "ok");
     if (!known) node.sent.push(tx);
     if (fate === "dropped") return hash;
-    tx.failed = fate === "reverted";
-    pool.set(p.nonce!, Object.assign(tx, { gas: p.data && p.data !== "0x" ? 46_000n : 21_000n, block: 0n, ceiling, cost, price: 0n }));
+    tx.failed = fate === "reverted" || fate === "outrun";
+    if (fate === "outrun") outrun.add(hash);
+    pool.set(p.nonce!, Object.assign(tx, { gas: p.data && p.data !== "0x" ? 46_000n : 21_000n, block: 0n, ceiling, cost, price: 0n, coinAfter: 0n }));
     if (fate === "lost") throw new RpcError("the answer was lost");
     return hash;
   };
@@ -211,7 +241,10 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
     ...calls,
     eth_chainId: () => toHex(cfg.evmChainId),
     eth_blockNumber: () => toHex(height()),
-    eth_getBalance: () => toHex(node.held.get(NATIVE)!),
+    eth_getBalance: ([, block]) => {
+      const at = String(block).startsWith("0x") ? BigInt(String(block)) : height();
+      return toHex([...pool.values()].findLast((t) => t.landedAt !== null && t.block <= at)?.coinAfter ?? E18);
+    },
     eth_getTransactionCount: ([, block]) => {
       let next = mined;
       if (block === "pending") while (pool.has(next)) next++;
@@ -222,35 +255,42 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
     eth_gasPrice: () => toHex(price()),
     eth_estimateGas: ([tx]) => {
       const t = tx as { to: string; data?: Hex; value?: Hex };
-      if (short(node, movesOf(t.to, t.data, BigInt(t.value ?? "0x0")))) throw new RpcError("execution reverted: transfer amount exceeds balance", 3);
+      if (cant(doneBy(t.to, t.data, BigInt(t.value ?? "0x0")))) throw new RpcError("execution reverted: transfer amount exceeds balance", 3);
       return toHex(t.data && t.data !== "0x" ? 46_000n : 21_000n);
     },
     eth_sendRawTransaction: ([raw]) => send(raw as TransactionSerialized),
     eth_getTransactionByHash: () => null,
     eth_getTransactionReceipt: ([hash]) => {
       const t = [...pool.values()].find((x) => x.hash === hash && x.landedAt !== null);
-      if (!t) return null;
+      if (!t || outrun.has(t.hash) || Date.now() < t.landedAt! + node.receiptsLag(t)) return null;
       const [m] = t.moves;
-      const log = {
-        address: m!.asset,
-        topics: [TRANSFER, pad(node.wallet as Hex, { size: 32 }), pad(m!.to as Hex, { size: 32 })],
-        data: pad(toHex(m!.amount), { size: 32 }),
+      const word = (value: string | bigint) => pad(typeof value === "bigint" ? toHex(value) : (value as Hex), { size: 32 });
+      const log = (address: string, topics: string[], amount: bigint) => ({
+        address,
+        topics,
+        data: word(amount),
         blockNumber: toHex(t.block),
         blockHash: `0x${"b".repeat(64)}`,
         transactionHash: t.hash,
         transactionIndex: "0x0",
         logIndex: "0x0",
         removed: false,
-      };
+      });
+      const { gains } = t;
+      const logs = [
+        ...(m && m.asset !== NATIVE ? [log(m.asset, [TRANSFER, word(node.wallet), word(m.to)], m.amount)] : []),
+        ...(gains?.asset === NATIVE ? [log(WBNB, [WITHDRAWAL, word(POOL)], gains.amount)] : []),
+        ...(gains && gains.asset !== NATIVE ? [log(gains.asset, [TRANSFER, word(POOL), word(node.wallet)], gains.amount)] : []),
+      ];
       return rpcReceipt({
         transactionHash: t.hash,
         blockNumber: toHex(t.block),
         from: node.wallet,
-        to: m!.asset === NATIVE ? m!.to : m!.asset,
+        to: !m ? USDT : m.asset === NATIVE ? m.to : m.asset,
         gasUsed: toHex(t.gas),
         effectiveGasPrice: toHex(t.price),
         status: t.failed ? "0x0" : "0x1",
-        logs: t.failed || m!.asset === NATIVE ? [] : [log],
+        logs: t.failed ? [] : logs,
       });
     },
   };
@@ -259,12 +299,13 @@ function evmNode(o: WorldOptions, chain: "ethereum" | "bsc"): FakeNode {
     tokens,
     recipient: `0x${"c01d".repeat(10)}`,
     wallet: "",
-    held: new Map([[NATIVE, E18], ...tokens.map((t): [string, bigint] => [t, HELD])]),
+    held: new Map([[NATIVE, E18], ...tokens.map((t): [string, bigint] => [t, HELD]), ...(o.venue ? [[USDT, 1_000n * E18] as const] : [])]),
     received: new Map(),
     sent: [],
     gasTimes: 1n,
     unpaid: 0,
     opened: new Set(),
+    receiptsLag: () => 0,
     answer: (method, params) => {
       settle();
       const f = answers[method];
@@ -449,6 +490,7 @@ function solanaNode(o: WorldOptions): FakeNode {
     gasTimes: 1n,
     unpaid: 0,
     opened,
+    receiptsLag: () => 0,
     answer: (method, params) => {
       settle();
       const f = answers[method];
@@ -552,8 +594,21 @@ export async function sendWorld(o: WorldOptions): Promise<SendWorld> {
     const res = await server.inject({ method, url, ...(payload ? { payload } : {}) });
     return { status: res.statusCode, body: res.json() as T };
   };
-  const perUnit = (asset: string) => (asset === NATIVE ? (o.chain === "solana" ? 150 / 1e9 : 600 / 1e18) : 1 / 1e6);
+  const traded = [USDT, BOUGHT];
+  const perUnit = (asset: string) =>
+    asset === NATIVE || lower(asset) === WBNB ? (o.chain === "solana" ? 150 / 1e9 : 600 / 1e18) : traded.includes(lower(asset)) ? 1 / 1e18 : 1 / 1e6;
   vi.spyOn(app.prices, "valueUsd").mockImplementation(async (_c, asset, amount) => Number(amount) * perUnit(asset));
+  if (o.venue) {
+    vi.spyOn(app.prices, "limitValueUsd").mockImplementation(async (_c, asset, amount) => Number(amount) * perUnit(asset));
+    vi.spyOn(app.prices, "amountForUsd").mockImplementation(async (_c, asset, value) => BigInt(Math.floor(value / perUnit(asset))));
+    for (const [address, symbol] of [
+      [USDT, "USDT"],
+      [BOUGHT, "BOUGHT"],
+    ] as const) {
+      app.store.upsertTokenSeed({ chain: o.chain, address, symbol, name: symbol, decimals: 18, logoUrl: null, source: "test", verified: true, tags: [] });
+      app.store.setTokenRisk(o.chain, address, { level: "low", flags: [], checkedAt: new Date().toISOString() });
+    }
+  }
   vi.spyOn(app.catalog, "refreshMarket").mockResolvedValue(new Map());
   await inject("POST", "/api/vault/init", { password: "correct horse battery staple" });
   app.store.updateSettings({ tradingMode: "live" });

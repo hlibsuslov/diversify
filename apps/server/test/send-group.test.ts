@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent } from "@diversify/shared";
+import { type BridgePlan, NATIVE, type SendGroup, type SendGroupEstimate, type StreamEvent } from "@diversify/shared";
+import { getBridgeOp, insertBridgeOp, transitionBridgeOp } from "../src/db/bridge-store.ts";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
+import type { BridgeAdapter } from "../src/engine/bridge-cctp.ts";
 import { groupRows, sendGroupView } from "../src/engine/send-group.ts";
 import { isOwnersSend } from "../src/engine/wallet-work.ts";
 import { queueWithdrawal, withdrawFeeRefundKey } from "../src/engine/withdrawals.ts";
+import { approveData, BOUGHT, USDT } from "./evm/fake-venue.ts";
 import { GROUP, HELD, sendWorld, type SendWorld, type WorldOptions } from "./send-world.ts";
 
 /** A send of several assets when something goes wrong (ADR 0035): the whole engine with the real drivers against a chain that keeps balances. */
@@ -30,8 +33,8 @@ const ask = async <T>(method: "GET" | "POST", url: string, body?: object) => {
 };
 const estimate = async (items = [...w.node.tokens, NATIVE].map((asset) => ({ asset, amount: "max" }))) =>
   (await ask<SendGroupEstimate>("POST", "/api/withdraw/group/estimate", { walletId: w.wallet.id, to: w.node.recipient, items })).body;
-/** So much of the wallet's coin is credited to a strategy. */
-const strategyCoin = async (amount: bigint) => {
+/** A strategy on the wallet that does nothing by itself. */
+const strategyOnIt = async () => {
   const { chain, id } = w.wallet;
   const { body: basket } = await ask<{ id: string }>("POST", "/api/baskets", { name: "B", chain, items: [{ token: w.node.tokens[0], weightBps: 10_000 }] });
   const { body: strategy } = await ask<{ id: string }>("POST", "/api/strategies", {
@@ -42,7 +45,12 @@ const strategyCoin = async (amount: bigint) => {
     triggerAssets: [NATIVE],
     allocation: { mode: "basket", basketId: basket.id },
   });
-  w.app.store.addCredit({ strategyId: strategy.id, walletId: id, depositId: null, asset: NATIVE, amount: amount.toString() });
+  return strategy.id;
+};
+/** So much of the wallet's coin is credited to a strategy. */
+const strategyCoin = async (amount: bigint) => {
+  const strategyId = await strategyOnIt();
+  w.app.store.addCredit({ strategyId, walletId: w.wallet.id, depositId: null, asset: NATIVE, amount: amount.toString() });
 };
 /** Everything that could go arrived, each asset in one transaction, nowhere but at the recipient. */
 const allArrived = (g: SendGroup) => {
@@ -320,6 +328,173 @@ describe("what stops a send in the middle", () => {
     w.app.store.updateSettings({ killSwitch: true });
     allArrived(await w.finish());
   });
+});
+
+describe("a nonce that is used, and no receipt", () => {
+  const signs = () => vi.spyOn(w.app.chains.get("bsc"), "sign");
+
+  it.each([20, 60, 400])(
+    "the node asked for receipts is %i s behind the one that counts nonces: it is waited for, and nothing is signed again",
+    async (seconds) => {
+      await world({ chain: "bsc", tokens: 5 });
+      const sign = signs();
+      w.node.receiptsLag = (tx) => (tx.nonce === 0 || tx.nonce === 3 ? seconds * 1_000 : 0);
+      await w.send();
+      const now = () => sendGroupView(w.app.store, GROUP)!;
+      await w.runUntil(() => [1, 2, 4].every((i) => row(now(), i).state === "confirmed"));
+      // The others are over; these two are neither failed nor offered for another try.
+      for (const i of [0, 3]) expect(row(now(), i)).toMatchObject({ state: "sent", canRetry: false });
+      expect(now().state).toBe("sending");
+      allArrived(await w.finish(3_600_000));
+      expect(sign).toHaveBeenCalledTimes(6);
+    },
+  );
+
+  it("another transaction of the same key took it: that asset ends as unknown, is never signed again, and the others land", async () => {
+    await world({ chain: "bsc", tokens: 5, fate: (n) => (n === 1 ? "outrun" : "ok") });
+    const sign = signs();
+    await w.send();
+    await w.runUntil(() => sendGroupView(w.app.store, GROUP)!.counts.confirmed === 5);
+    const g = await w.finish(24 * 3_600_000);
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 5, unknown: 1, failed: 0 } });
+    const [lost] = w.node.sent.filter((t) => t.nonce === 1).map((t) => t.moves[0]!.asset);
+    expect(g.items.find((i) => i.asset === lost)).toMatchObject({ state: "unknown", canRetry: false, error: expect.stringContaining("no node can prove") });
+    expect(w.node.held.get(lost!)).toBe(HELD);
+    expect(sign).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe("other work of the wallet that falls due between two transfers of a send", () => {
+  const E18 = 10n ** 18n;
+  const DEPOSIT_TO = `0x${"de".repeat(20)}`;
+  const trade = (kind: "manual_buy" | "gas_topup", assetOut: string, strategyId: string | null) => {
+    const { chain, id: walletId } = w.wallet;
+    const e = w.app.store.insertExecution({
+      kind,
+      mode: "live",
+      status: "pending",
+      chain,
+      walletId,
+      depositId: null,
+      strategyId,
+      parentId: null,
+      assetIn: USDT,
+      assetOut,
+      amountIn: (20n * E18).toString(),
+      toAddress: null,
+      params: { runMode: "live", slippageBps: 100 },
+    })!;
+    w.app.executor.wake();
+    return () => w.app.store.getExecution(e.id)!.status === "confirmed";
+  };
+  /** Its approval has landed. The rest of a bridge (quotes, the other chain) is not what this is about: its deposit goes the engine's whole way. */
+  const bridgeStep = async () => {
+    w.app.store.updateSettings({ crossChain: { ...w.app.store.getSettings().crossChain, enabled: true } });
+    const driver = w.app.chains.get("bsc");
+    const amount = 20n * E18;
+    let due = false;
+    const adapter: Pick<BridgeAdapter, "id" | "moneyTxLabel" | "nextSourceTx" | "readBurn"> = {
+      id: "test-bridge",
+      moneyTxLabel: "deposit",
+      nextSourceTx: async (op, { source }) => {
+        const [tx] = await driver.buildTransfer(source, USDT, DEPOSIT_TO, amount);
+        if (op.sourceTxs.length === 0) return { ...tx!, label: "approve", payload: { to: USDT, data: approveData(DEPOSIT_TO, amount), value: "0" } };
+        return due ? { ...tx!, label: "deposit" } : null;
+      },
+      readBurn: async () => ({ state: "pending" }),
+    };
+    const deps = Reflect.get(w.app.bridge, "deps") as { adapters: unknown[] };
+    deps.adapters.push(adapter);
+    const { id } = insertBridgeOp(w.app.store, {
+      adapter: adapter.id,
+      sourceChain: "bsc",
+      destChain: "ethereum",
+      sourceWalletId: w.wallet.id,
+      destWalletId: w.wallet.id,
+      recipient: w.wallet.address,
+      sourceAsset: USDT,
+      destAsset: USDT,
+      amount: amount.toString(),
+      plan: {} as BridgePlan,
+      createdBy: "test",
+    });
+    transitionBridgeOp(w.app.store, id, ["PLANNED"], { state: "APPROVED", nextCheckAt: 0 });
+    w.app.bridge.start();
+    const landed = (label: string) => getBridgeOp(w.app.store, id)!.sourceTxs.some((t) => t.label === label && t.state === "confirmed");
+    await w.runUntil(() => landed("approve"));
+    return () => {
+      due = true;
+      transitionBridgeOp(w.app.store, id, ["SOURCE_SUBMITTED"], { nextCheckAt: 0 });
+      void w.app.bridge.tick();
+      return () => landed("deposit");
+    };
+  };
+  const DUE = {
+    "a buy": async () => () => trade("manual_buy", BOUGHT, null),
+    "a gas top-up": async () => {
+      const strategyId = await strategyOnIt();
+      return () => trade("gas_topup", NATIVE, strategyId);
+    },
+    "a bridge step": bridgeStep,
+  };
+
+  it.each(["a buy", "a gas top-up", "a bridge step"] as const)("%s waits until the send is over: no nonce, balance or allowance is shared", async (kind) => {
+    for (const out of [1, 6, 17]) {
+      const context = `due with ${out} sent`;
+      await world({ chain: "bsc", tokens: 20, venue: true });
+      const start = await DUE[kind]();
+      const before = w.node.sent.length;
+      await w.send({ items: [...w.node.tokens.map((asset) => ({ asset, amount: "max" })), { asset: NATIVE, amount: (E18 / 2n).toString() }] });
+      await w.runUntil(() => w.node.sent.length >= before + out);
+      const landed = start();
+      const g = await w.finish();
+      allArrivedHere(g, context);
+      // Nothing of the other work was signed before the last of the send was over.
+      expect(w.node.sent, context).toHaveLength(before + 21);
+      await w.runUntil(landed, 120_000);
+      expect(landed(), context).toBe(true);
+      expect(
+        w.node.sent.map((t) => t.nonce),
+        context,
+      ).toEqual(w.node.sent.map((_, i) => i));
+      expect(
+        w.node.sent.some((t) => t.failed),
+        context,
+      ).toBe(false);
+      expect(w.node.held.get(USDT), context).toBe(980n * E18);
+      await w.close();
+      vi.restoreAllMocks();
+      expect(w.node.unpaid, context).toBe(0);
+    }
+    await world({ chain: "bsc", tokens: 1 });
+  });
+
+  it.each(["a buy", "a gas top-up", "a bridge step"] as const)("a send that is asked for while %s is out waits for it", async (kind) => {
+    await world({ chain: "bsc", tokens: 5, venue: true });
+    const start = await DUE[kind]();
+    const before = w.node.sent.length;
+    const landed = start();
+    await w.runUntil(() => w.node.sent.length > before);
+    await w.send({ items: [...w.node.tokens.map((asset) => ({ asset, amount: "max" })), { asset: NATIVE, amount: (E18 / 2n).toString() }] });
+    allArrivedHere(await w.finish(), kind);
+    expect(landed()).toBe(true);
+    expect(w.node.sent.map((t) => t.nonce)).toEqual(w.node.sent.map((_, i) => i));
+    expect(w.node.sent.some((t) => t.failed)).toBe(false);
+  });
+
+  /** Every asset of the send at the recipient, once. */
+  const allArrivedHere = (g: SendGroup, context: string) => {
+    expect(
+      g.items.map((i) => [i.state, i.error]),
+      context,
+    ).toEqual(g.items.map(() => ["confirmed", null]));
+    for (const token of w.node.tokens) {
+      expect(moved(token), context).toHaveLength(1);
+      expect(w.node.received.get(token), context).toBe(HELD);
+    }
+    expect(moved(NATIVE), context).toHaveLength(1);
+    expect(w.node.received.get(NATIVE), context).toBe(E18 / 2n);
+  };
 });
 
 describe.each(["bsc", "solana"] as const)("who may use the wallet for several transfers at once, on %s", (chain) => {
