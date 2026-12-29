@@ -66,6 +66,7 @@ export function stepBadge(e: KeyboardEvent<HTMLElement>, onRow: (rowId: string) 
 
 /** What every row of one list shares. */
 interface ListProps {
+  basket: boolean;
   deposits: boolean;
   chain: ChainKey;
   ranked: boolean;
@@ -86,6 +87,7 @@ export function Entries({ entries, ...list }: ListProps & { entries: readonly Pi
       return (
         <Row
           key={e.key}
+          basket={list.basket}
           {...rowProps({ key: e.key, address: e.native.address, symbol: e.native.coin, chain })}
           chain={chain}
           network={network}
@@ -116,13 +118,14 @@ export function Entries({ entries, ...list }: ListProps & { entries: readonly Pi
 }
 
 /** `named`: the heading above already says whose share it is, so the row says only what differs, the issuer. */
-function TokenRow({ token, named = false, ranked, network, rowProps, liquidity, details, deposits }: ListProps & { token: Token; named?: boolean }) {
+function TokenRow({ token, named = false, ranked, network, rowProps, liquidity, details, deposits, basket }: ListProps & { token: Token; named?: boolean }) {
   const issuer = issuerName(tokenIssuer(token));
   const state = rowProps({ key: token.address, address: token.address, symbol: token.symbol, chain: token.chain });
   if (deposits) return <DepositRow token={token} issuer={issuer} state={state} ranked={ranked} />;
   return (
     <Row
       {...state}
+      basket={basket}
       chain={token.chain}
       network={network}
       symbol={token.symbol}
@@ -222,6 +225,20 @@ function RiskMarks({ token, ranked }: { token: Token; ranked: boolean }) {
   );
 }
 
+function rowLayout(basket: boolean, multi: boolean, picked: boolean) {
+  return cn(
+    "grid shrink-0 items-center gap-x-2.5 border-b border-border/70 px-4 text-sm has-[[role=option]:hover]:bg-muted/50 has-data-active:bg-muted sm:px-6",
+    multi ? PICKER_MULTI_COLUMNS : PICKER_COLUMNS,
+    basket && (multi ? "grid-cols-[1rem_2rem_minmax(0,1fr)_max-content_max-content]" : "grid-cols-[2rem_minmax(0,1fr)_max-content_max-content]"),
+    basket && "gap-x-2 border-border/50 hover:bg-foreground/5",
+    basket && picked && "bg-primary/10",
+  );
+}
+
+function contractOf(basket: boolean, token: Token | null) {
+  return basket && token && token.address !== NATIVE ? token.address : null;
+}
+
 /**
  * One row a person can pick: every token can be picked, risk is the owner's call, so warnings are shown, never enforced.
  *
@@ -229,6 +246,7 @@ function RiskMarks({ token, ranked }: { token: Token; ranked: boolean }) {
  * kept for it. Only the row the keyboard is on has its badge in the tab order.
  */
 function Row({
+  basket,
   id,
   active,
   multi,
@@ -247,6 +265,7 @@ function Row({
   liquidity,
   details,
 }: RowState & {
+  basket: boolean;
   chain: ChainKey;
   network: boolean;
   symbol: string;
@@ -261,14 +280,9 @@ function Row({
   const t = useT();
   const badge = token && !taken ? { token, ...(liquidity ?? { profile: undefined, state: "loading" as const }) } : null;
   const column = multi ? "col-start-4" : "col-start-3";
+  const contract = contractOf(basket, token);
   return (
-    <div
-      role="presentation"
-      className={cn(
-        "grid shrink-0 items-center gap-x-2.5 border-b border-border/70 px-4 text-sm has-[[role=option]:hover]:bg-muted/50 has-data-active:bg-muted sm:px-6",
-        multi ? PICKER_MULTI_COLUMNS : PICKER_COLUMNS,
-      )}
-    >
+    <div role="presentation" className={rowLayout(basket, multi, picked)}>
       <div
         id={id}
         role="option"
@@ -278,6 +292,7 @@ function Row({
         onClick={() => !disabled && onPick()}
         className={cn(
           "col-span-full row-start-1 -mx-4 grid min-h-16 cursor-pointer grid-cols-subgrid items-center px-4 py-2.5 select-none sm:-mx-6 sm:min-h-14 sm:px-6 sm:py-2",
+          basket && "sm:min-h-16",
           disabled && !picked && "cursor-default opacity-55",
         )}
       >
@@ -289,18 +304,32 @@ function Row({
             {token && <RiskMarks token={token} ranked={!CHAINS[chain].testnet && ranked} />}
           </span>
           <Subtitle issuer={issuer} name={name} chain={network ? chain : null} />
+          {contract && (
+            <span title={contract} className="truncate font-mono text-xs text-muted-foreground sm:hidden">
+              {shortMiddle(contract, 5, 4)}
+            </span>
+          )}
           {badge && badge.state !== "loading" && (
             <span className="sr-only">{t("liquidity.aria", { label: chipLabel(lookupChipModel(badge.profile, badge.state), t) })}</span>
           )}
         </span>
         {taken && <span className={cn("text-xs text-muted-foreground", column)}>{t("pickers.dialog.inBasket")}</span>}
         {!multi &&
+          !basket &&
           (picked ? (
             <CheckIcon className="col-start-4 size-4 text-primary" aria-hidden="true" />
           ) : (
             <ChevronRightIcon className="col-start-4 size-4 text-muted-foreground" aria-hidden="true" />
           ))}
       </div>
+      {contract && (
+        <span className={cn("relative row-start-1 flex items-center gap-1 text-muted-foreground", multi ? "col-start-5" : "col-start-4")}>
+          <span title={contract} className="hidden font-mono text-xs sm:inline">
+            {shortMiddle(contract, 6, 4)}
+          </span>
+          <CopyButton value={contract} label={`${t("explorer.copyToken")} · ${symbol}`} tabIndex={active ? 0 : -1} className="size-8" />
+        </span>
+      )}
       {badge && (
         <LiquidityBadge
           symbol={symbol}
@@ -310,7 +339,7 @@ function Row({
           tabIndex={active ? 0 : -1}
           aria-expanded={details.isOpen(badge.token)}
           onClick={(e) => details.open(badge.token, e.currentTarget)}
-          className={cn("z-[1] row-start-1 justify-self-end", column)}
+          className={cn("z-[1] row-start-1 justify-self-end", column, basket && "bg-transparent dark:bg-transparent")}
         />
       )}
     </div>

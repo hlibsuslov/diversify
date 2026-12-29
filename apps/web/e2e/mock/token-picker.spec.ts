@@ -108,7 +108,8 @@ test("token picker: the coin first, a stock from every issuer, three tokens adde
     await expect(picker.getByRole("button", { name: t("pickers.dialog.addNone") })).toBeDisabled();
     // Recent remembers the tokens just added on this network.
     await search.fill("");
-    await picker.getByRole("radio", { name: t("pickers.dialog.recent") }).click();
+    await picker.getByRole("button", { name: new RegExp(t("pickers.dialog.sections")) }).click();
+    await page.getByRole("menuitemradio", { name: t("pickers.dialog.recent") }).click();
     await expect(pickerOption(picker, "CAKE")).toBeVisible();
     await expect(pickerOption(picker, "NVDAB")).toBeVisible();
     await expect(pickerOption(picker, "WBNB")).toBeVisible();

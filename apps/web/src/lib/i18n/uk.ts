@@ -321,6 +321,7 @@ export const uk: typeof en = {
       clearSearch: "Очистити пошук",
       picked: "Обрані токени",
       unpick: "Прибрати {symbol} з обраних токенів",
+      allTypes: "Усі типи",
       sections: "Показати",
       all: "Усі",
       popular: "Популярні",

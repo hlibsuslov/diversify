@@ -150,6 +150,7 @@ export function BasketRows({ editor }: { editor: BasketEditor }) {
       {pickingRow && (
         <BuyContext value={{ ...editor.buySize, ...(picked && { buyUsd: editor.buyUsdOf(picked) }) }}>
           <AssetPicker
+            basket
             open
             onOpenChange={(o) => !o && setPickingRow(null)}
             chain={pickingRow.chain}
@@ -165,6 +166,7 @@ export function BasketRows({ editor }: { editor: BasketEditor }) {
         </BuyContext>
       )}
       <AssetPicker
+        basket
         open={pickingAlternative !== null}
         onOpenChange={(o) => !o && setPickingAlternative(null)}
         chain={alternativeOf ? editor.chainOf(alternativeOf) : editor.form.chain}

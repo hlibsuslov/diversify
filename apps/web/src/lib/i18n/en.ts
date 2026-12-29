@@ -322,6 +322,7 @@ export const en = {
       clearSearch: "Clear the search",
       picked: "Picked tokens",
       unpick: "Remove {symbol} from the picked tokens",
+      allTypes: "All types",
       sections: "Show",
       all: "All",
       popular: "Popular",
