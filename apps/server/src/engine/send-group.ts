@@ -11,7 +11,7 @@ import {
 } from "@diversify/shared";
 import { type ExecutionRow, publicExecution, type Store } from "../db/store.ts";
 import { movesMoney, spendState } from "./settlement.ts";
-import { feeReserveOfRow, withdrawalRetryRefusal } from "./withdrawals.ts";
+import { committedOf, feeReserveOfRow, withdrawalRetryRefusal } from "./withdrawals.ts";
 
 /** What the group was asked for, stored with its first withdrawal: a repeated request is told from another one, and the refused are named. */
 export interface AskedGroup {
@@ -41,6 +41,13 @@ export function groupRows(store: Store, groupId: string): ExecutionRow[] {
 export function feesLeft(store: Store, e: ExecutionRow): bigint {
   const others = groupRows(store, String(e.params.groupId)).filter((o) => o.id !== e.id && o.walletId === e.walletId);
   return others.reduce((sum, o) => sum + feeReserveOfRow(o) - BigInt(o.feeNative ?? "0"), 0n);
+}
+
+/** The coin row of the send `e` belongs to, while it waits to take all that is left: what it stands for gives way to the fees of the others. */
+export function elasticCoin(store: Store, e: ExecutionRow): bigint {
+  if (typeof e.params.groupId !== "string") return 0n;
+  const coin = groupRows(store, e.params.groupId).find((o) => o.walletId === e.walletId && typeof o.params.sendMax === "string" && o.status === "pending");
+  return coin && !committedOf(coin) ? BigInt(coin.amountIn) : 0n;
 }
 
 function stateOf(e: ExecutionRow): SendItemState {

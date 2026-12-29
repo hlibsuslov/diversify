@@ -54,6 +54,11 @@ const strategyCoin = async (amount: bigint) => {
   const strategyId = await strategyOnIt();
   w.app.store.addCredit({ strategyId, walletId: w.wallet.id, depositId: null, asset: NATIVE, amount: amount.toString() });
 };
+/** What the strategies of the wallet are owed in its coin. */
+const creditedCoin = () => {
+  const open = w.app.store.db.prepare("SELECT amount FROM credits WHERE batch_id IS NULL AND asset = ?").all(NATIVE) as { amount: string }[];
+  return open.reduce((sum, c) => sum + BigInt(c.amount), 0n);
+};
 /** Everything that could go arrived, each asset in one transaction, nowhere but at the recipient. */
 const allArrived = (g: SendGroup) => {
   expect(g.items.map((i) => i.error).filter(Boolean)).toEqual([]);
@@ -337,10 +342,6 @@ describe("live trading is switched off with a part of a send out", () => {
   const OFF = "Live trading is off, so this was not signed; nothing was sent";
   const liveOff = () => w.app.store.updateSettings({ tradingMode: "paper" });
   const rows = () => groupRows(w.app.store, GROUP);
-  const credited = () => {
-    const open = w.app.store.db.prepare("SELECT amount FROM credits WHERE batch_id IS NULL").all() as { amount: string }[];
-    return open.reduce((sum, c) => sum + BigInt(c.amount), 0n);
-  };
   const free = async (asset: string) => {
     const { body } = await ask<WalletResiduals>("GET", `/api/wallets/${w.wallet.id}/residuals`);
     return BigInt(body.assets.find((a) => a.asset === asset)?.free ?? "0");
@@ -415,9 +416,9 @@ describe("live trading is switched off with a part of a send out", () => {
     const paid = 10n ** 18n - w.node.held.get(NATIVE)!;
     expect(g.feePaid).toBe(paid.toString());
     // Only what is really left is owed to them, and no more was taken than the four paid.
-    expect(credited() <= w.node.held.get(NATIVE)!).toBe(true);
-    expect(coins - credited() <= paid).toBe(true);
-    expect(await free(NATIVE)).toBe(w.node.held.get(NATIVE)! - credited());
+    expect(creditedCoin() <= w.node.held.get(NATIVE)!).toBe(true);
+    expect(coins - creditedCoin() <= paid).toBe(true);
+    expect(await free(NATIVE)).toBe(w.node.held.get(NATIVE)! - creditedCoin());
     for (const i of g.items.filter((x) => x.state === "failed")) expect(await free(i.asset)).toBe(HELD);
   });
 
@@ -879,7 +880,7 @@ describe("the fee of a shared transaction, paid with strategies' coin", () => {
   const RENT = 2_039_280n;
   const mixes = Array.from({ length: 8 }, (_, bits) => [0, 1, 2].filter((i) => bits & (1 << i)));
 
-  it("each asset pays the rent of the account it opened, and no more goes back than was left, whatever was there when it was queued", async () => {
+  it("each asset pays the rent of the account it opened, no more goes back than was left, and strategies are never owed more than there is", async () => {
     await world({ chain: "solana", tokens: 3 });
     await strategyCoin(10n ** 9n);
     vi.spyOn(w.app.vault, "verifyPassword").mockResolvedValue(undefined); // slow by design, and 64 times
@@ -899,10 +900,22 @@ describe("the fee of a shared transaction, paid with strategies' coin", () => {
         spendCommitted: { password: "correct horse battery staple" },
       });
       expect(status, context).toBe(200);
-      expect(w.node.sent, context).toHaveLength(n);
+      const sentBefore = w.node.sent.length;
       holds(now);
       await w.runUntil(() => sendGroupView(w.app.store, groupId)!.state !== "sending");
-      expect(w.node.sent, context).toHaveLength(n + 1);
+      expect(creditedCoin() <= held.get(NATIVE)!, context).toBe(true);
+      if (now.length < then.length) {
+        // More rents than were set apart, and no coin is free: whoever's account was closed stays, the others go one by one.
+        const closed = then.filter((i) => !now.includes(i));
+        const told = sendGroupView(w.app.store, groupId)!;
+        for (const [i, token] of tokens.entries()) {
+          if (closed.includes(i)) expect(row(told, i), context).toMatchObject({ state: "failed", hash: null, error: expect.stringContaining("was closed") });
+          else expect(row(told, i), context).toMatchObject({ state: "confirmed", error: null });
+          expect(w.node.sent.slice(sentBefore).filter((t) => t.moves.some((m) => m.asset === token)).length, context).toBe(closed.includes(i) ? 0 : 1);
+        }
+        continue;
+      }
+      expect(w.node.sent, context).toHaveLength(sentBefore + 1);
 
       const paid = before - held.get(NATIVE)!;
       const rows = groupRows(w.app.store, groupId);
@@ -919,6 +932,73 @@ describe("the fee of a shared transaction, paid with strategies' coin", () => {
       expect(returned, context).toBe(reserved > paid ? reserved - paid : 0n);
     }
   }, 60_000);
+});
+
+describe("a recipient's token account that is closed after the send was queued", () => {
+  const RENT = 2_039_280n;
+  /** All accounts are there when it is queued, `closed` are gone when it is signed. `spare`: coin that is nobody's beside the fees. */
+  const closedMeanwhile = async (spare: bigint, queue: () => Promise<unknown>, { tokens = 6, closed = [1] } = {}) => {
+    await world({ chain: "solana", tokens });
+    for (const t of w.node.tokens) w.node.opened.add(t);
+    const { fee } = await estimate(w.node.tokens.map((asset) => ({ asset, amount: "max" })));
+    await strategyCoin(10n ** 9n - BigInt(fee.reserved) - spare);
+    await queue();
+    for (const i of closed) w.node.opened.delete(w.node.tokens[i]!);
+  };
+  const tokensOnly = async () => {
+    expect((await w.send({ items: w.node.tokens.map((asset) => ({ asset, amount: "max" })) })).status).toBe(200);
+  };
+
+  it("strategies' coin doesn't pay for a new one: that asset fails by name, the others go", async () => {
+    await closedMeanwhile(0n, tokensOnly);
+    const g = await w.finish();
+    expect(g).toMatchObject({ state: "partial", counts: { confirmed: 5, failed: 1 } });
+    expect(row(g, 1)).toMatchObject({
+      hash: null,
+      canRetry: true,
+      error:
+        "The recipient's account for this token was closed, and the free coin (0 SOL) is not enough for this transfer to open it again (0.00203928 SOL); nothing was sent",
+    });
+    expect(moved(w.node.tokens[1]!)).toEqual([]);
+    expect(creditedCoin() <= w.node.held.get(NATIVE)!).toBe(true);
+  });
+
+  it("coin that is nobody's does", async () => {
+    await closedMeanwhile(RENT, tokensOnly);
+    expect(await w.finish()).toMatchObject({ state: "done", counts: { confirmed: 6 } });
+    expect(w.node.sent).toHaveLength(1);
+    expect(creditedCoin() <= w.node.held.get(NATIVE)!).toBe(true);
+  });
+
+  it.each([
+    [1, 11],
+    [2, 12],
+  ])("two transactions at once with one closed account each, and free coin for %i: %i go", async (rents, confirmed) => {
+    await closedMeanwhile(RENT * BigInt(rents), tokensOnly, { tokens: 12, closed: [1, 7] });
+    const g = await w.finish();
+    expect(g.counts).toMatchObject({ confirmed, failed: 12 - confirmed });
+    for (const i of g.items) expect(moved(i.asset)).toHaveLength(i.state === "confirmed" ? 1 : 0);
+    expect(creditedCoin() <= w.node.held.get(NATIVE)!).toBe(true);
+  });
+
+  it("all of the free coin goes with the tokens: it pays, and that much less of it goes", async () => {
+    await closedMeanwhile(10n ** 8n, () => w.send());
+    const asked = BigInt(coin(sendGroupView(w.app.store, GROUP)!).amount);
+    const g = await w.finish();
+    allArrived(g);
+    expect(asked - BigInt(coin(g).amount)).toBeLessThan(RENT);
+    expect(asked - BigInt(coin(g).amount)).toBeGreaterThan(RENT - 100_000n);
+    expect(creditedCoin()).toBe(w.node.held.get(NATIVE)!);
+  });
+
+  it("a single withdrawal fails by name too", async () => {
+    const body = () => ({ walletId: w.wallet.id, asset: w.node.tokens[1], amount: HELD.toString(), to: w.node.recipient, confirm: true });
+    let id = "";
+    await closedMeanwhile(0n, async () => (id = (await ask<{ id: string }>("POST", "/api/withdraw", body())).body.id));
+    await w.runUntil(() => !["pending", "quoted", "simulated"].includes(w.app.store.getExecution(id)!.status));
+    expect(w.app.store.getExecution(id)).toMatchObject({ status: "failed", txs: [], error: expect.stringContaining("was closed") });
+    expect(w.node.sent).toEqual([]);
+  });
 });
 
 describe("the live stream", () => {

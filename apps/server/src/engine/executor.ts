@@ -55,7 +55,7 @@ import { unrecordedRests } from "./undelivered.ts";
 import { coinClaimedByOthers, walletClaims } from "./wallet-claims.ts";
 import { owedBy, waitsForReserve } from "./coin-owed.ts";
 import { isClosed, releaseClosedPot } from "./lifecycle.ts";
-import { feesLeft } from "./send-group.ts";
+import { elasticCoin, feesLeft } from "./send-group.ts";
 import { committedFeeOf, committedOf, feeReserveOfRow } from "./withdrawals.ts";
 import { Loop, loopFailed, oldestOf, type Pulse } from "./loop.ts";
 import { StepClock, type TimedPhase } from "./step-timing.ts";
@@ -1885,6 +1885,7 @@ export class Executor {
       // A transfer of bought coin never pays out of the gas reserve (a vault's operator pays gas, so its coin is all spendable).
       if (e.kind === "forward" && e.assetIn === NATIVE && !vault) amount = await this.roomForCoin(e, wallet, driver, balance);
       if (paysOwnFee) amount = await this.besideItsFee(e, wallet, driver, balance, amount);
+      await this.assertRentCovered(e, wallet, driver);
     }
     return this.transferOf(e, wallet, driver, amount);
   }
@@ -1898,6 +1899,36 @@ export class Executor {
     if (committedOf(e)) throw new PermanentError("The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent");
     this.setParams(e, { note: "Sent balance minus the network fee" });
     return balance - reserve;
+  }
+
+  /**
+   * The recipient's token account is looked at again: one that was there when the withdrawal was queued and was closed since costs a rent
+   * nobody set apart. Only coin that is nobody's pays it, or strategies would be owed more than the wallet holds (ADR 0006).
+   */
+  private async assertRentCovered(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver): Promise<void> {
+    if (e.kind !== "withdraw" || e.assetIn === NATIVE || !driver.accountSetupCost) return;
+    const before = this.coinSpokenFor(e);
+    const [token, coin] = await driver.transferFacts(wallet.address, e.toAddress!, [e.assetIn, NATIVE], this.feeLevel(e), this.readLanded(wallet.id));
+    if (!token || !coin || token.rent === 0n) return;
+    const beyond = token.fee + token.rent - feeReserveOfRow(e);
+    const free = this.freeCoin(e, coin.balance, before);
+    if (beyond <= free) return;
+    const text = (v: bigint) => coinText(this.store, e.chain, NATIVE, v);
+    throw new PermanentError(
+      `The recipient's account for this token was closed, and the free coin (${text(free)}) is not enough for this transfer to open it again (${text(beyond)}); nothing was sent`,
+    );
+  }
+
+  /** The coin of the wallet that is a pot's or kept for anything queued, but for what a send of all the free coin can do with less of (coinOfSend). */
+  private coinSpokenFor(e: ExecutionRow): bigint {
+    return (walletClaims(this.store, e.walletId).get(NATIVE) ?? 0n) - elasticCoin(this.store, e);
+  }
+
+  /** What is nobody's of a balance read between now and `before` (coinSpokenFor): what was booked meanwhile counts on both sides. */
+  private freeCoin(e: ExecutionRow, balance: bigint, before: bigint): bigint {
+    const after = this.coinSpokenFor(e);
+    const free = balance - (before > after ? before : after);
+    return free > 0n ? free : 0n;
   }
 
   private async transferOf(e: ExecutionRow, wallet: WalletRow, driver: ChainDriver, amount: bigint): Promise<Prepared> {
@@ -2708,7 +2739,7 @@ export class Executor {
       .flatMap((e) => this.advance(e, PRE_SIGN, { status: "quoted", mode: this.modeFor(e), attempts: e.attempts + 1, error: null }) ?? []);
     if (rows.length === 0) return;
 
-    const before = this.claims(wallet.id, first.id);
+    const before = { claims: this.claims(wallet.id, first.id), spokenFor: this.coinSpokenFor(first) };
     const at = this.readLanded(wallet.id);
     const feeLevel = this.feeLevel(first);
     const build = driver.buildSweep(
@@ -2733,13 +2764,7 @@ export class Executor {
     if (!tx || rows.length === 0) return;
 
     // As for a buy (clampToBalance): the fee and the rents are claimed before anything is signed, next to what the others may take.
-    const ids = new Set(rows.map((e) => e.id));
-    const others = [...new Map([...before, ...this.claims(wallet.id, first.id)])].filter(([id]) => !ids.has(id)).map(([, c]) => c);
-    const taken = others.reduce((sum, c) => sum + c.coin + (c.asset === NATIVE ? c.amount : 0n), 0n);
-    if (native - taken < coin) {
-      if (taken > 0n) throw new WaitForWalletError();
-      return this.release(rows, null, true); // really short: alone, each opens one account and waits for the coin as before
-    }
+    if (!this.sweepCovered(rows, { coin, native }, before)) return this.release(rows, null, true); // alone, each opens one account and is measured
     for (const [i, e] of rows.entries())
       this.claimed.set(e.id, { walletId: wallet.id, asset: e.assetIn, amount: BigInt(e.amountIn), coin: i === 0 ? coin : 0n });
 
@@ -2774,6 +2799,28 @@ export class Executor {
     );
     for (const row of stored) this.bus.publish({ type: "execution", execution: publicExecution(row) });
     await this.broadcast(stored[0]!, record, stored); // `rows` is not empty
+  }
+
+  /** Whether the wallet's coin pays for a shared transaction (`coin`: its fee and the rents of the accounts it opens) beside what others may take. */
+  private sweepCovered(
+    rows: ExecutionRow[],
+    { coin, native }: { coin: bigint; native: bigint },
+    before: { claims: Map<string, Claim>; spokenFor: bigint },
+  ): boolean {
+    const first = rows[0]!; // startSweep has at least one
+    const ids = new Set(rows.map((e) => e.id));
+    const others = [...new Map([...before.claims, ...this.claims(first.walletId, first.id)])].filter(([id]) => !ids.has(id));
+    const taken = others.reduce((sum, [, c]) => sum + c.coin + (c.asset === NATIVE ? c.amount : 0n), 0n);
+    if (native - taken < coin) {
+      if (taken > 0n) throw new WaitForWalletError();
+      return false; // really short
+    }
+    // More than was set apart for a withdrawal comes out of coin that is nobody's (assertRentCovered), which others of the send may need too.
+    const beyond = first.kind === "withdraw" ? coin - rows.reduce((sum, e) => sum + feeReserveOfRow(e), 0n) : 0n;
+    if (beyond <= 0n) return true;
+    // Not for one that stepped back meanwhile: two that wait for each other would do so for ever.
+    if (others.some(([id]) => this.store.getExecution(id)?.status !== "pending")) throw new WaitForWalletError();
+    return beyond <= this.freeCoin(first, native, before.spokenFor);
   }
 
   /** The outcome of a shared transaction, written to every forward it carries at once. The rules are those of track(). */

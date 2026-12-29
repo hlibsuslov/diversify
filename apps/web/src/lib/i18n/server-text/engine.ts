@@ -538,6 +538,11 @@ export const ENGINE: ServerTextTable = [
     "The wallet holds {have}, but the network fee is {need}. Nothing was sent.",
   ],
   [
+    "The recipient's account for this token was closed, and the free coin ({have}) is not enough for this transfer to open it again ({need}); nothing was sent",
+    "Рахунок отримувача для цього токена закрито. Щоб відкрити його знову, потрібно {need}, а вільно {have}. Нічого не надіслано.",
+    "The recipient's account for this token was closed. Opening it again takes {need}, and {have} is free. Nothing was sent.",
+  ],
+  [
     "The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent",
     "Повної суми разом із комісією на гаманці немає. Нічого не надіслано.",
     "The wallet can't pay the full amount and the network fee. Nothing was sent.",

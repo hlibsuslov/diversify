@@ -115,7 +115,6 @@
     "apps/server/src/engine/executor.ts clampToBalance": 37,
     "apps/server/src/engine/executor.ts handleError": 53,
     "apps/server/src/engine/executor.ts prepareBuy": 153,
-    "apps/server/src/engine/executor.ts startSweep": 26,
     "apps/server/src/engine/executor.ts track": 86,
     "apps/server/src/engine/executor.ts trackSweep": 35,
     "apps/server/src/engine/failure.ts classifyFailure": 26,
