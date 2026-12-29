@@ -124,7 +124,7 @@ describe.each([
     const alone = (asset: string) =>
       queueWithdrawal(w.app.store, w.app.bus, w.app.store.getWallet(w.wallet.id)!, { asset, amount: HELD.toString(), to: w.node.recipient, mode: "live" });
     alone(first!);
-    // A withdrawal by itself is signed whether or not the coin pays for its gas: at three times the price it needs some left.
+    // A withdrawal by itself is signed only while the coin pays for its gas: at three times the price it needs some left.
     const coinAmount = gasRises === 1n ? "max" : (10n ** 18n / 2n).toString();
     await w.send({ items: [...group.map((asset) => ({ asset, amount: "max" })), { asset: NATIVE, amount: coinAmount }] });
     alone(last!);
@@ -266,6 +266,87 @@ describe("on an EVM chain, gas costs three times as much by the time the vault i
       expect(i).toMatchObject({ hash: null, canRetry: true, error: expect.stringContaining("not enough for this transfer's network fee") });
       expect(moved(i.asset)).toEqual([]);
     }
+  });
+});
+
+describe("on an EVM chain, gas costs three times as much by the time a transfer by itself is signed", () => {
+  const PASSWORD = "correct horse battery staple";
+  const token = () => w.node.tokens[0]!;
+  /** What a transfer was asked to keep for its fee: 46,000 gas and a fifth, at 0.05 gwei, and 30% more. */
+  const FEE = 3_588_000_000_000n;
+  const single = async (asset = token(), amount = HELD.toString()) => {
+    const body = { walletId: w.wallet.id, asset, amount, to: w.node.recipient, confirm: true };
+    expect((await ask("POST", "/api/withdraw", body)).status).toBe(200);
+  };
+  const bySelf: [string, () => Promise<() => Promise<unknown>>][] = [
+    ["a single withdrawal", async () => () => single()],
+    [
+      "what a key sends",
+      async () => async () => {
+        const db = w.app.store.db;
+        db.prepare("INSERT INTO api_keys (id, name, scope, key_hash, created_at) VALUES ('k', 'agent', 'full', 'x', ?)").run(new Date().toISOString());
+        const asked = { asset: token(), amount: HELD.toString(), to: w.node.recipient, mode: "live" } as const;
+        queueWithdrawal(w.app.store, w.app.bus, w.app.store.getWallet(w.wallet.id)!, { ...asked, keySend: { keyId: "k", request: "r", usd: 5 } });
+      },
+    ],
+    [
+      "an approved transfer between the owner's wallets",
+      async () => {
+        const { body: to } = await ask<Wallet>("POST", "/api/wallets", { mode: "generate", chain: "bsc", label: "Savings" });
+        const assets = [{ asset: token(), amount: HELD.toString() }];
+        const { body } = await ask<{ id: string }>("POST", "/api/transfer-requests", { fromWalletId: w.wallet.id, toWalletId: to.id, assets });
+        return async () => expect((await ask("POST", `/api/transfer-requests/${body.id}/approve`, { confirm: true })).status).toBe(200);
+      },
+    ],
+    [
+      "the money of a closed strategy",
+      async () => {
+        const strategyId = await strategyOnIt();
+        w.app.store.addCredit({ strategyId, walletId: w.wallet.id, depositId: null, asset: token(), amount: HELD.toString() });
+        const pot = { action: "send", to: w.node.recipient };
+        return async () => expect((await ask("POST", `/api/strategies/${strategyId}/close`, { pot, confirm: "CLOSE STRATEGY" })).status).toBe(200);
+      },
+    ],
+  ];
+  const sent = () => w.app.store.listExecutions({ kind: "withdraw", limit: 10, offset: 0 }).items.map((e) => w.app.store.getExecution(e.id)!);
+  const over = () => w.runUntil(() => sent().length > 0 && sent().every((e) => ["confirmed", "failed"].includes(e.status)));
+
+  it.each(bySelf)("%s: not signed when the coin no longer covers its fee, and it can be retried", async (_name, prepare) => {
+    await world({ chain: "bsc", tokens: 2 });
+    const queue = await prepare();
+    await ask("POST", "/api/vault/lock");
+    w.node.held.set(NATIVE, FEE);
+    await queue();
+    w.node.gasTimes = 3n;
+    await ask("POST", "/api/vault/unlock", { password: PASSWORD });
+    await over();
+    const [e] = sent();
+    expect(e).toMatchObject({ status: "failed", txs: [], error: expect.stringContaining("not enough for this transfer's network fee") });
+    expect(w.node.sent).toEqual([]);
+
+    w.node.held.set(NATIVE, 3n * FEE);
+    expect((await ask("POST", `/api/executions/${e!.id}/retry`)).status).toBe(200);
+    await over();
+    expect(sent().map((x) => [x.status, x.error])).toEqual([["confirmed", null]]);
+    expect(moved(token())).toHaveLength(1);
+  });
+
+  it("nearly all of the coin: what the fee costs more by then comes off", async () => {
+    await world({ chain: "bsc", tokens: 1 });
+    const driver = w.app.chains.get("bsc");
+    const real = driver.simulate.bind(driver);
+    vi.spyOn(driver, "simulate").mockImplementation(async (...args) => {
+      w.node.gasTimes = 3n; // after it was measured, before it is signed
+      return real(...args);
+    });
+    const amount = 10n ** 18n - 21_000n * 50_000_000n * 2n;
+    await single(NATIVE, amount.toString());
+    await over();
+    const [e] = sent();
+    expect(e).toMatchObject({ status: "confirmed", error: null });
+    expect(BigInt(e!.amountIn)).toBeLessThan(amount);
+    expect(w.node.received.get(NATIVE)).toBe(BigInt(e!.amountIn));
+    expect(moved(NATIVE)).toHaveLength(1);
   });
 });
 

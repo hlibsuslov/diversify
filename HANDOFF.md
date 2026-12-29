@@ -1,5 +1,13 @@
 # HANDOFF
 
+## 2026-12-29 15:22 — A withdrawal is signed only while the coin covers it (Claude, fix/evm-gas-before-sign)
+
+- Fixed, failing tests first: on EVM a single withdrawal, a key's send, a closed strategy's money and an approved transfer were signed when gas had become too expensive
+  for the wallet. The node refused them, and the wallet stood still until coin arrived. They use the check of a send of several now (`nonceTurn`): they fail by name,
+  nothing is signed, and they can be retried. A contract wallet names its operator.
+- Open, seen in a simulation: a purchase, its approval and a forward on EVM have the same gap. The answer there is another one: a purchase gives its money back to the
+  pot, a forward has to wait for coin.
+
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
 - Fixed, failing tests first: with live trading switched off, what was confirmed live and not signed yet was filled on paper and shown as confirmed. Every withdrawal,

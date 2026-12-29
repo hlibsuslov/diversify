@@ -2294,12 +2294,12 @@ export class Executor {
   }
 
   /**
-   * Transfers of one send are signed one after another, each above every nonce of this wallet that a node may hold. The turn ends when the
-   * transaction is stored and marked as sent, before the network answers: from then on its bytes are sent until they land, so the next nonce
-   * leaves no gap, whatever happens to the process or to the request.
+   * Withdrawals are signed one after another, each above every nonce of this wallet that a node may hold, and only while the coin covers it
+   * beside those. The turn ends when the transaction is stored and marked as sent, before the network answers: from then on its bytes are sent
+   * until they land, so the next nonce leaves no gap, whatever happens to the process or to the request.
    */
   private nonceTurn<T>(e: ExecutionRow, driver: ChainDriver, signOpts: SignOptions, sign: () => Promise<T>): Promise<T> {
-    if (!isOwnersSend(e) || !driver.queuedTransfers) return sign();
+    if (e.kind !== "withdraw" || !driver.queuedTransfers) return sign();
     return walletTurn(`nonce:${e.walletId}`, async () => {
       const { rows, cost } = this.waitingBeside(e, driver);
       const last = Math.max(-1, ...rows.map((o) => openTx(o)?.signed.validity.nonce ?? -1));
@@ -2310,6 +2310,8 @@ export class Executor {
       } catch (err) {
         if (!(err instanceof CoinShort)) throw err;
         if (rows.length > 0) throw new WaitForWalletError("Waiting for the network fees of the other assets of this withdrawal", CHAINS[e.chain].blockTimeMs);
+        const vault = this.store.getWallet(e.walletId)?.vault;
+        if (vault) throw new PermanentError(`Operator ${vault.operator} needs ${CHAINS[e.chain].nativeSymbol} for network fees`);
         // The coin itself is measured again; a token has nothing more to wait for.
         throw e.assetIn === NATIVE ? err : underFee(e.chain, err.held, err.fee);
       }

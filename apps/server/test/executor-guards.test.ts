@@ -9,7 +9,15 @@ import { buildServer } from "../src/api/http.ts";
 import { createApp, type App } from "../src/app.ts";
 import { MOCK_NATIVE_PRICE_USD, MOCK_TOKENS, MockDriver } from "../src/chains/mock/driver.ts";
 import { ChainRegistry } from "../src/chains/registry.ts";
-import type { ChainDriver, PreparedTx, SimulationResult, SwapQuote, VaultState, VaultSupport } from "../src/chains/types.ts";
+import {
+  CoinShort,
+  type ChainDriver,
+  type PreparedTx,
+  type SimulationResult,
+  type SwapQuote,
+  type VaultState,
+  type VaultSupport,
+} from "../src/chains/types.ts";
 import { loadConfig } from "../src/config.ts";
 import { publicExecution, setVaultMeta, type ExecutionRow, type NewExecution } from "../src/db/store.ts";
 import { BOOK_KEY } from "../src/engine/address-book.ts";
@@ -1444,6 +1452,18 @@ describe("executor guards on the simulator chain", () => {
       expect(done.status, done.error ?? "").toBe("confirmed");
       expect(support.buildForward).toHaveBeenCalledWith(w.address, operator, NATIVE, COLD, E18);
       expect(signedPayload(done, "transfer")).toMatchObject({ signer: operator, to: COLD, amount: E18.toString() });
+    });
+
+    it("a withdrawal the operator can't pay the network for fails at once and says who needs coin", async () => {
+      const { w, operator } = await vaultWallet();
+      installVault(operator);
+      const evm = app.chains.mock as unknown as { queuedTransfers?: number };
+      evm.queuedTransfers = 16; // sign() of a chain with this looks whether the signer's coin covers it
+      const sign = vi.spyOn(app.chains.mock, "sign").mockRejectedValue(new CoinShort(1n, 2n));
+      const done = await drive(queue(w, { kind: "withdraw", assetOut: null, amountIn: "1000", toAddress: COLD }).id);
+      delete evm.queuedTransfers;
+      expect(done).toMatchObject({ status: "failed", txs: [], error: `Operator ${operator} needs ${CHAINS.mock.nativeSymbol} for network fees` });
+      expect(sign).toHaveBeenCalledTimes(1);
     });
   });
 });
