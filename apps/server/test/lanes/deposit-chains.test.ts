@@ -69,8 +69,76 @@ const lines = (s: Pick<Strategy, "id">): [string, number, string | null][] =>
 const flip = (s: Pick<Strategy, "id">, on: boolean) => rig.call<Strategy>("PATCH", `/api/strategies/${s.id}/lane-transfers`, { on });
 const edit = (s: Strategy, over: Record<string, unknown>, key?: string) => {
   const { depositChains: _kept, ...body } = s;
-  return rig.call<Strategy & { code?: string; error?: { code: string } }>("PUT", `/api/strategies/${s.id}`, { ...body, ...over }, key);
+  return rig.call<Strategy & { error?: string }>("PUT", `/api/strategies/${s.id}`, { ...body, ...over }, key);
 };
+
+describe("what pays for a strategy on several chains is what its deposits are credited in", () => {
+  const TWO: Items = [
+    { token: ETH_TOKEN, weightBps: 5_000 },
+    { token: BSC_TOKEN, weightBps: 5_000, chain: "bsc" },
+  ];
+  /** A look-alike: named like the coin, at another address. */
+  const FAKE_USDC = "0x00000000000000000000000000000000000000fa";
+  const usdc = stable("ethereum", "USDC");
+  const usdt = stable("ethereum", "USDT");
+  async function create(triggerAssets: string[], items: Items = TWO, over: Record<string, unknown> = {}) {
+    const home = await deriveWallet(rig, "ethereum");
+    const basket = await makeBasket(rig, "ethereum", items);
+    return {
+      basket,
+      ...(await rig.call<Strategy & { error?: string }>("POST", "/api/strategies", strategyBody(home.id, basket.id, { triggerAssets, ...over }))),
+    };
+  }
+
+  it.each([
+    ["USDC only", [usdc], ["USDC"]],
+    ["USDT only", [usdt], ["USDT"]],
+    ["both", [usdc, usdt], ["USDC", "USDT"]],
+    ["any token", ["*"], ["USDC", "USDT"]],
+  ] as const)("%s is taken on every chain, and nothing else is", async (_name, triggers, coins) => {
+    const { body: s, status } = await create([...triggers]);
+    expect(status, JSON.stringify(s)).toBeLessThan(300);
+    for (const chain of ["ethereum", "bsc"] as const)
+      for (const coin of ["USDC", "USDT"] as const) {
+        const before = lines(s).length;
+        land(s, chain, 100, coin);
+        expect(lines(s).length > before, `${coin} on ${chain}`).toBe((coins as readonly string[]).includes(coin));
+      }
+  });
+
+  it.each([
+    ["the chain's coin", ["native"]],
+    ["any token and the chain's coin", ["*", "native"]],
+    ["another token", [ETH_TOKEN]],
+    ["a stablecoin and another token", [usdc, ETH_TOKEN]],
+    ["a token only named like one", [FAKE_USDC]],
+  ])("%s is refused: it would never be credited", async (_name, triggers) => {
+    const { status, body } = await create(triggers);
+    expect([status, body.error]).toEqual([400, "bad_trigger"]);
+  });
+
+  it("counts a later basket of a rotation, and says nothing about a strategy on one chain", async () => {
+    const one = await create(["native"], ALL_ETH);
+    expect(one.status, JSON.stringify(one.body)).toBeLessThan(300);
+    const later = await makeBasket(rig, "ethereum", TWO);
+    const allocation = { mode: "rotation", basketIds: [one.basket.id, later.id], period: "week", anchor: "2026-12-01T00:00:00.000Z" };
+    const refused = await edit(one.body, { allocation });
+    expect([refused.status, refused.body.error]).toEqual([400, "bad_trigger"]);
+    expect((await edit(one.body, { allocation, triggerAssets: [usdc] })).status).toBe(200);
+  });
+
+  it("a strategy saved with such a token before the check can still be edited, but not given another", async () => {
+    const { body: s } = await create([usdc]);
+    store()
+      .db.prepare("UPDATE strategies SET config = json_set(config, '$.triggerAssets', json(?)) WHERE id = ?")
+      .run(JSON.stringify([ETH_TOKEN]), s.id);
+    const old = { ...s, triggerAssets: [ETH_TOKEN] };
+    expect((await edit(old, { name: "renamed" })).status).toBe(200);
+    expect((await edit(old, { triggerAssets: ["native"] })).status).toBe(400);
+    expect((await edit(old, { depositChains: ["solana"] })).status).toBe(400);
+    expect((await edit(old, { triggerAssets: [usdt] })).status).toBe(200);
+  });
+});
 
 describe("a strategy that takes deposits on a chain it buys nothing on", () => {
   it("gets a wallet there from the same phrase; its own chain is never listed", async () => {

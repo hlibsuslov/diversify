@@ -4,7 +4,7 @@ import { payingText, strategyLine } from "../src/format.ts";
 import { strategyFixture } from "./helpers.ts";
 
 const [usdc, usdt] = CHAIN_STABLES.ethereum.map((s) => s.address) as [string, string];
-const strategy = (triggerAssets: string[]) => strategyFixture({ triggerAssets }) as never;
+const strategy = (triggerAssets: string[], lanes: object[] = []) => strategyFixture({ triggerAssets, lanes }) as never;
 
 describe("what a strategy pays with", () => {
   it("names the chain's stablecoins and says the native coin stays for fees", () => {
@@ -19,5 +19,19 @@ describe("what a strategy pays with", () => {
     expect(payingText(strategy([usdc, "native"]))).toBe("pays with USDC and also ETH (spent on buys, not kept for fees)");
     expect(payingText(strategy(["native"]))).toBe("pays with ETH only (spent on buys, not kept for fees)");
     expect(strategyLine(strategy(["*", "native"]), [])).toContain("pays with any token and also ETH");
+  });
+});
+
+describe("what pays for a strategy on several chains", () => {
+  const lanes = [
+    { chain: "ethereum" as const, walletId: "w1", address: "0x1" },
+    { chain: "bsc" as const, walletId: "w2", address: "0x2" },
+  ];
+  it.each([
+    [["*"], "pays with USDC, USDT on each"],
+    [[usdc], "pays with USDC on each"],
+    [["native"], "pays with nothing on each"],
+  ])("%j names only the coins that are credited there", (triggers, text) => {
+    expect(payingText(strategy(triggers, lanes))).toContain(text);
   });
 });

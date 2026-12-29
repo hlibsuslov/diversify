@@ -198,10 +198,7 @@ function assertPremiumLimit(input: Pick<StrategyInput, "pricingPolicy" | "stockR
     );
 }
 
-/**
- * A chain that only takes deposits passes its money on, so both ends of the way have to be chains money moves between, and the strategy
- * has to be paid in the coins that move. Any other coin its list names would no longer be taken anywhere (planner.ts, creditLanes).
- */
+/** A chain that only takes deposits passes its money on, so both ends of the way have to be chains money moves between. */
 function assertDepositChains(app: App, input: StrategyDraft, chain: ChainKey): void {
   const also = input.depositChains ?? [];
   if (also.length === 0) return;
@@ -209,13 +206,28 @@ function assertDepositChains(app: App, input: StrategyDraft, chain: ChainKey): v
     if (!isRelayChain(c)) throw new HttpError(400, "bad_deposit_chain", `Money can't move between ${CHAINS[c].name} and other chains`);
     if (!app.chains.enabled(c)) throw new HttpError(400, "chain_disabled", `${CHAINS[c].name} is disabled on this server (DIVERSIFY_CHAINS)`);
   }
+}
+
+/**
+ * A strategy on several chains is credited in USDT and USDC only (planner.ts, creditLanes): any other token on its list would be taken
+ * nowhere, so it is refused here. One that already had such a list before this was checked can still be edited, as long as the list stays
+ * and no deposit chain is added.
+ */
+function assertPaidInWhatMoves(app: App, input: StrategyDraft, chain: ChainKey, existing?: StrategyRow): void {
+  const also = input.depositChains ?? [];
+  const had = existing !== undefined && app.store.lanesOf(existing).length > 0;
+  if (!had && strategyChains(app.store, { chain, allocation: input.allocation, depositChains: also }).length <= 1) return;
+  const listed = (on: ChainKey, assets: string[]) => assets.map((t) => (t === "*" ? t : normalizeAsset(on, t)));
+  const triggers = listed(chain, input.triggerAssets);
   const stables = CHAIN_STABLES[chain].map((x) => normalizeAsset(chain, x.address));
-  if (input.triggerAssets.some((t) => t !== "*" && !stables.includes(normalizeAsset(chain, t))))
+  if (triggers.every((t) => t === "*" || stables.includes(t))) return;
+  const kept = had && [...triggers].sort().join() === listed(existing.chain, existing.triggerAssets).sort().join();
+  if (!kept || also.some((c) => !existing.depositChains.includes(c)))
     throw new HttpError(
       400,
       "bad_trigger",
       "A strategy that takes deposits on several chains is paid in USDT and USDC only",
-      "Leave only USDT and USDC in what pays for the buys, or take deposits on one chain.",
+      "Leave only USDT and USDC in what pays for the buys, or keep the strategy on one chain.",
     );
 }
 
@@ -227,6 +239,7 @@ export function validateStrategy(app: App, input: StrategyDraft, existing?: Stra
   for (const t of input.triggerAssets)
     if (t !== "*" && t !== NATIVE && !d.isValidAddress(t)) throw new HttpError(400, "bad_trigger", `Invalid trigger asset: ${t}`);
   assertDepositChains(app, input, chain);
+  assertPaidInWhatMoves(app, input, chain, existing);
   if (input.destination.mode === "forward" && !d.isValidAddress(input.destination.address))
     throw new HttpError(400, "bad_destination", "Invalid destination address");
   if (input.destination.mode === "forward") assertInAddressBook(app.store, chain, input.destination.address);

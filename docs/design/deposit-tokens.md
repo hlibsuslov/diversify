@@ -1,6 +1,6 @@
 # Which deposits fund a strategy
 
-The Deposits step uses three choices. The panel is implemented on `feat/deposit-networks-ui`. The server follow-up below is open.
+The Deposits step uses three choices. The panel and the server follow the same rule.
 [ADR 0031](../adr/0031-deposits-on-chains-the-basket-does-not-buy-on.md) and the existing money rules still apply.
 
 ## What the owner sees
@@ -26,19 +26,15 @@ The panel shows the effective stablecoins and hides Add token and Any token on l
 A saved wildcard means both stablecoins here. Editing either switch replaces the wildcard with an explicit list.
 An incompatible explicit token stays visible for removal. Adding a network never silently sells, converts or drops that token.
 
-## Open work for the backend agent
+## What the server does (2026-12-29)
 
-1. **Use one eligibility calculation for validation and crediting.** In [strategy-rules.ts](../../apps/server/src/api/strategy-rules.ts),
-   `assertDepositChains` checks extra deposit networks only. [planner.ts](../../apps/server/src/engine/planner.ts) uses
-   `creditLanes` whenever lanes exist. Check the prospective set from all selected baskets and deposit networks, plus retained
-   [lane wallets](../../apps/server/src/engine/lane-wallets.ts). Reject newly incompatible selections with a field error and a way to fix them.
-   Keep unrelated edits to legacy strategies possible.
-2. **Expose the effective selection.** Distinguish the configured wildcard from the actual eligible assets on each network.
-   Reuse the same address mapping in preview, strategy reads, deposit instructions, API and MCP. Preserve existing wildcard payloads
-   on round trips. Avoid broadening permissions implicitly when network coverage changes.
-3. **Cover the transitions.** Test USDC only, USDT only, both, a custom contract, wildcard with and without native,
-   and a misleading ticker. Include adding and removing a deposit network, changing a later rotation basket, retained lanes
-   and editing an unrelated field. Assert that preview and credits agree and an ineligible deposit remains unspent.
+- **Saving asks what crediting asks.** `assertPaidInWhatMoves` in [strategy-rules.ts](../../apps/server/src/api/strategy-rules.ts) refuses any
+  token but USDT and USDC (`bad_trigger`) for a strategy with more than one network: from any basket of its allocation, from its deposit
+  networks or from wallets it already has. [planner.ts](../../apps/server/src/engine/planner.ts) credits nothing else there.
+- **Strategies saved before the check stay editable** while their list stays as it was and no deposit network is added.
+- **The wildcard is stored as it is.** The panel and MCP (`pays with USDC, USDT on each of its chains`) say what it means on several networks.
+- Not refused: a basket edit that adds a network to a strategy with another token on its list. Deposits of that token stay on the wallet, unspent.
+- Tests: `apps/server/test/lanes/deposit-chains.test.ts`, `apps/mcp/test/format-paying.test.ts`.
 
 If the owner wants a custom token to fund buys on the main network while other addresses accept stablecoins, first define
 how a local deposit would be allocated and accounted for. That is a separate policy decision. This UI change authorizes no

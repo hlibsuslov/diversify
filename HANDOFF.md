@@ -1,8 +1,14 @@
 # HANDOFF
 
+## 2026-12-29 01:15 — Accepted tokens checked on the server (Claude, feat/deposit-networks-ui)
+
+- Did the backend part of [deposit token choices](docs/design/deposit-tokens.md): a strategy on several networks can only be saved with USDT, USDC or "any token";
+  another token used to be accepted and its deposits were never credited. Older strategies stay editable. The MCP text names the coins that count.
+- All of tonight's branches (deposit networks, this panel work, logos, softer limits, data speed) go to main together, for one restart.
+
 ## 2026-12-29 01:08 — Deposit token choices (Codex, feat/deposit-networks-ui)
 
-- **Next for the backend agent** — see [deposit token eligibility](docs/design/deposit-tokens.md#open-work-for-the-backend-agent). Align validation with actual crediting for all lane sources, expose eligible tokens per network and preserve existing strategies. Supporting custom local tokens alongside additional deposit addresses needs a separate policy decision.
+- **Next for the backend agent** — done, see the entry above; [the rule](docs/design/deposit-tokens.md). Align validation with actual crediting for all lane sources, expose eligible tokens per network and preserve existing strategies. Supporting custom local tokens alongside additional deposit addresses needs a separate policy decision.
 - In the panel, USDC and USDT start selected on the supported main networks. Add token edits the explicit list. Any token is a separate opt-in with native coin and basket exclusions explained. The editor, Review and card summaries show the stablecoin limit on lanes. No server or contract changes.
 - Verified English and Ukrainian at 360 and 1440 px with clean browser consoles, 36 mock Playwright cases, 1,840 web tests, typecheck, code rules and lint (existing warnings only). Preview at http://127.0.0.1:5214/strategies.
 

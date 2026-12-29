@@ -289,6 +289,11 @@ export function payingText(s: Strategy): string {
   const symbol = CHAINS[s.chain].nativeSymbol;
   const stable = new Map(CHAIN_STABLES[s.chain].map((x) => [x.address, x.symbol]));
   const tokens = s.triggerAssets.filter((a) => a !== "*" && a !== NATIVE).map((a) => stable.get(normalizeAsset(s.chain, a)) ?? shortAddress(a));
+  // On several chains only the two coins that move are credited, whatever the list says.
+  if (s.lanes.length > 0) {
+    const coins = s.triggerAssets.includes("*") ? [...stable.values()] : tokens.filter((x) => [...stable.values()].includes(x));
+    return `pays with ${coins.join(", ") || "nothing"} on each of its chains (their native coins are kept for fees, never spent)`;
+  }
   const list = [...(s.triggerAssets.includes("*") ? ["any token"] : []), ...tokens].join(", ");
   if (!s.triggerAssets.includes(NATIVE)) return `pays with ${list || "nothing"} (${symbol} is kept for fees, never spent)`;
   return list ? `pays with ${list} and also ${symbol} (spent on buys, not kept for fees)` : `pays with ${symbol} only (spent on buys, not kept for fees)`;
