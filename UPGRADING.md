@@ -1,6 +1,6 @@
 # Upgrading
 
-0.3.0 was never published: where this page says 0.3.0, install 0.3.1.
+0.3.0 was tagged but never published: everything meant for it came out as 0.3.1.
 
 ## 0.3.x → 0.4.0: the former accrue names are gone
 
@@ -26,19 +26,19 @@ docker inspect diversify --format '{{range .Config.Env}}{{println .}}{{end}}' | 
 Rename them in `.env` with `sed -i.bak 's/ACCRUE_/DIVERSIFY_/g' .env`, and by hand in your own compose files, service files and MCP clients. An
 engine that finds one doesn't start and buys nothing until it is renamed: a limit or a network set under a former name must not be skipped unseen.
 
-## 0.3.0-rc.2 → 0.3.0: deleting keeps history
+## 0.3.0-rc.2 → 0.3.1: deleting keeps history
 
 Nothing to do. Database migrations **v33** and **v34** run at the first start (marks for what was deleted, two indexes). A deleted wallet, strategy or basket now
 stays in the statistics; to erase them together: Settings › Mode & limits. An older version refuses a v34 database: going back means restoring the copy made
 before the update.
 
-## 0.3.0-rc.2 → 0.3.0: apps on the internet
+## 0.3.0-rc.2 → 0.3.1: apps on the internet
 
 Nothing to do, and nothing is opened. Database migration **v32** adds the column `remote` to `api_keys`; existing keys are not for the internet. An older version
 refuses a v32 database: going back means restoring the copy made before the update. To let ChatGPT or Claude in: [docs/HOSTED_APPS.md](docs/HOSTED_APPS.md).
 Docker Compose 2.24.4 or newer is needed.
 
-## 0.3.0-rc.2 → 0.3.0: `bin/diversify`, `diversify connect` and `diversify mcp`
+## 0.3.0-rc.2 → 0.3.1: `bin/diversify`, `diversify connect` and `diversify mcp`
 
 Nothing to do. MCP clients set up with `DIVERSIFY_API_KEY`, `diversify-mcp` and the shell function from the old README work as before. Docker Compose
 creates one more volume, `diversify-cli`, for the sign-ins of the `diversify` command run in the container. It holds API keys: remove it with
@@ -46,14 +46,14 @@ creates one more volume, `diversify-cli`, for the sign-ins of the `diversify` co
 
 Update the server and the command line together: `diversify connect` against an older server says that the server is too old.
 
-## 0.3.0-rc.2 → 0.3.0: bounds of one API key
+## 0.3.0-rc.2 → 0.3.1: bounds of one API key
 
 Database migration **v31** runs at the first start: four empty columns on `api_keys`. Existing keys have no bounds and work as before. To give
 several agents a part each, make a key for every one and set its limits in Settings › API keys. An older version refuses a
 v31 database, so going back means restoring the copy made before the update. The copy brings back every key as it was then, without limits,
 keys revoked since included: after restoring it and before agents reconnect, revoke each key that was given limits or revoked after the update.
 
-## 0.3.0-rc.2 → 0.3.0: one profit everywhere, strict tool arguments
+## 0.3.0-rc.2 → 0.3.1: one profit everywhere, strict tool arguments
 
 No migration and no configuration change.
 
@@ -71,7 +71,7 @@ No migration and no configuration change.
 - **An MCP tool refuses an argument it does not have** (`validation_error`, with the ones it takes) instead of ignoring it. An agent that sent
   extra fields has to stop sending them.
 
-## 0.3.0-rc.2 → 0.3.0: protection modes, books check, full API scope
+## 0.3.0-rc.2 → 0.3.1: protection modes, books check, full API scope
 
 Database migrations **v23** to **v26** run at the first start (market data, the liquidity queue, sign-in sessions, funding by API keys). They only add;
 sessions, API keys and their scopes stay as they were. No configuration change is needed.
@@ -82,7 +82,7 @@ sessions, API keys and their scopes stay as they were. No configuration change i
   panel beside the send limit.
 - The vault is locked after the restart, as always: buys wait until it is unlocked.
 
-## 0.3.0-rc.2 → 0.3.0: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
+## 0.3.0-rc.2 → 0.3.1: fund integrity, one-time runs, buy checks, tradability, strategy lifecycle
 
 Database migrations **v11** to **v16** run at the first start. All only add (v16: table `bridge_ops`, empty until the owner turns on cross-chain; v15: table `token_logos`, filled from the logos already stored, and an index on `tokens.coingecko_id`; v14: `events.count`, `events.last_ts`,
 `events.group_key`; earlier: columns `credits.simulated`,
@@ -122,7 +122,8 @@ What changes for a running installation:
 - Token icons come from `/api/icons/:chain/:address`; the old `/api/tokens/:chain/:address/icon` route is gone (reload an open tab).
   Issuer logos appear after the next token-list sync.
 - RPC endpoints and service keys can be entered in Settings › Connections; RPC there is the same list as Settings › Data sources.
-- Cross-chain is **off**: `settings.crossChain.enabled` is `false` until the owner turns it on in Settings. Nothing is bridged by the upgrade.
+- Nothing is moved between chains by the upgrade. The general switch (`settings.crossChain.enabled`) is on unless you turned it off, but a strategy that
+  becomes one on several chains starts with its own "Moves between chains" off, and its first live move waits for your approval.
 - A strategy's primary wallet is not set by the upgrade: set it in Wallets (a suggestion is shown) before closing with "return".
 - Deleting a strategy money went through is refused (`409 has_history`): close it instead (panel: the card menu's
   Close; MCP `close_strategy`). Its pot is released to the wallet or moved to another strategy on the same wallet.
@@ -169,7 +170,7 @@ spendable in the strategy it went to; only the old reconciliation would call tho
 To return to the exact earlier state, stop the engine and restore the backup from step 1: the deposit scan picks up
 anything that arrived since (its cursors are in the database).
 
-## 0.2.x → 0.3.0
+## 0.2.x → 0.3.1
 
 Up to 0.2.x the project was called accrue. From 0.3.0 it is called diversify everywhere: packages, environment
 variables, the database file, Docker and MCP. What an existing installation wrote carries over by itself:

@@ -32,6 +32,7 @@ export function useAddToBasket(editor: BasketEditor): AddToBasket {
     dialogs: (
       <>
         <AssetPicker
+          basket
           open={picking}
           onOpenChange={setPicking}
           chain={chain}

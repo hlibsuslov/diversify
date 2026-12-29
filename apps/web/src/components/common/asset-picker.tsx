@@ -88,6 +88,7 @@ export interface AssetPickerProps {
   chain: ChainKey;
   title: string;
   selection: AssetPickerSelection;
+  basket?: boolean;
   /** Keep the list to crypto or to tokenized stocks. */
   assetClass?: Token["assetClass"];
   /**
@@ -129,40 +130,35 @@ export function AssetPicker(props: AssetPickerProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const deposits = props.selection.mode === "deposits";
   const multi = props.selection.mode !== "single";
+  const compact = deposits || Boolean(props.basket);
+  const fixed = deposits || CHAINS[props.chain].testnet || (props.selection.mode === "single" && !props.selection.onPickRef);
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         className={cn(
           "flex h-[min(48rem,90dvh)] flex-col gap-0 p-0 sm:max-w-4xl",
-          deposits && "h-[min(44rem,90dvh)] overflow-hidden rounded-2xl sm:max-w-2xl",
+          compact && "h-[min(44rem,90dvh)] overflow-hidden rounded-2xl sm:max-w-2xl",
+          props.basket && "sm:max-w-3xl",
           // A phone gets a sheet from the bottom, as wide as the screen.
           "max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:h-[92dvh] max-sm:max-w-full max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none",
         )}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
-          if (deposits && !window.matchMedia("(pointer: fine)").matches) (e.currentTarget as HTMLElement)?.focus();
+          if (compact && !window.matchMedia("(pointer: fine)").matches) (e.currentTarget as HTMLElement)?.focus();
           else searchRef.current?.focus();
         }}
       >
-        {deposits ? (
-          <DialogHeader className="gap-1.5 px-4 pt-5 sm:px-6">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pr-9">
-              <DialogTitle className="text-xl font-semibold">{props.title}</DialogTitle>
-              <ChainLabel chain={props.chain} short size={18} className="gap-1.5 rounded-full bg-foreground/7 px-2.5 py-1 text-sm font-medium" />
-            </div>
-            <DialogDescription>{t("strategies.trigger.pickerHelp")}</DialogDescription>
-          </DialogHeader>
-        ) : (
-          <DialogHeader className="flex-row items-center gap-2 px-5 pt-5 pb-1 pr-14 sm:px-6 sm:pr-14">
-            <LivelyMascot leads="window" mood="look" className="-my-2.5 -ml-2 size-12" />
+        <DialogHeader className="gap-1.5 px-4 pt-5 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pr-9">
+            {!compact && <LivelyMascot leads="window" mood="look" className="-my-2.5 -ml-2 size-12" />}
             <DialogTitle className="text-xl font-semibold">{props.title}</DialogTitle>
-            {(CHAINS[props.chain].testnet || (props.selection.mode === "single" && !props.selection.onPickRef)) && (
-              <ChainLabel chain={props.chain} size={14} className="text-xs text-muted-foreground" />
-            )}
-            <DialogDescription className="sr-only">{multi ? t("pickers.dialog.description") : t("pickers.dialog.descriptionOne")}</DialogDescription>
-          </DialogHeader>
-        )}
-        {props.open && <Picker {...props} searchRef={searchRef} />}
+            {fixed && <ChainLabel chain={props.chain} short size={18} className="gap-1.5 text-sm font-medium text-muted-foreground" />}
+          </div>
+          <DialogDescription className={deposits ? undefined : "sr-only"}>
+            {t(deposits ? "strategies.trigger.pickerHelp" : multi ? "pickers.dialog.description" : "pickers.dialog.descriptionOne")}
+          </DialogDescription>
+        </DialogHeader>
+        {props.open && <Picker {...props} basket={Boolean(props.basket)} compact={compact} searchRef={searchRef} />}
       </DialogContent>
     </Dialog>
   );
@@ -344,8 +340,21 @@ function usePickerCatalog(filters: ReturnType<typeof usePickerFilters>, selectio
   return { q, main, hidden, hiddenCount, takenKeys, groups, hiddenEntries, options, liquidity, loading, failed, loadingHidden, empty };
 }
 
-function depositSearchPending(filters: ReturnType<typeof usePickerFilters>, q: string, placeholder: boolean) {
-  return filters.deposits && (filters.search.trim() !== q || (filters.section !== "recent" && placeholder));
+function searchPending(compact: boolean, filters: ReturnType<typeof usePickerFilters>, q: string, placeholder: boolean) {
+  return compact && (filters.search.trim() !== q || (filters.section !== "recent" && placeholder));
+}
+
+function canImportAddress(filters: ReturnType<typeof usePickerFilters>, q: string, options: readonly PickerOption[], searching: boolean, fetching: boolean) {
+  const { all, chain, section } = filters;
+  return (
+    !searching && !all && looksLikeAddress(q) && !options.some((o) => assetKey(chain, o.address) === assetKey(chain, q)) && !fetching && section !== "recent"
+  );
+}
+
+/** A row whose networks can be compared: a token of the ranked list, never one that only pays, once the person has shown interest. */
+function placeable(filters: ReturnType<typeof usePickerFilters>, option: PickerOption | undefined, touched: boolean, q: string) {
+  const attended = touched || q !== "";
+  return attended && !filters.deposits && filters.ranked && option?.address !== NATIVE ? option : undefined;
 }
 
 function emptyMessage(section: PickerSection) {
@@ -356,12 +365,14 @@ function emptyMessage(section: PickerSection) {
 
 function Picker({
   chain: initialChain,
+  basket,
+  compact,
   selection,
   assetClass,
   coin,
   onOpenChange,
   searchRef,
-}: AssetPickerProps & { searchRef: RefObject<HTMLInputElement | null> }) {
+}: AssetPickerProps & { basket: boolean; compact: boolean; searchRef: RefObject<HTMLInputElement | null> }) {
   const t = useT();
   const id = useId();
   const filters = usePickerFilters(initialChain, selection, assetClass);
@@ -380,10 +391,11 @@ function Picker({
   const refOf = (o: PickerOption): PickerTokenRef => ({ chain: o.chain ?? chain, address: o.address });
   const indexOf = new Map(options.map((o, i) => [tokenRefKey(refOf(o)), i]));
   const activeIndex = Math.min(active, options.length - 1);
-  // Do not accept Enter on a previous result while the deposit search catches up with the text.
-  const searching = depositSearchPending(filters, q, main.isPlaceholderData);
+  // Do not accept Enter on a previous result while the search catches up with the text.
+  const searching = searchPending(compact, filters, q, main.isPlaceholderData);
   const current = searching ? undefined : options[activeIndex];
   const activeId = current ? optionId(activeIndex) : undefined;
+  const asked = placeable(filters, current, touched, q);
 
   // A new search, section or sort starts from the top of its results.
   useEffect(() => {
@@ -397,13 +409,7 @@ function Picker({
 
   const { selected, setSelected, selectedKeys, full, choose, add } = usePickerSelection(selection, chain, takenKeys, onOpenChange);
   const importToken = useImportToken();
-  const canImport =
-    !searching &&
-    !all &&
-    looksLikeAddress(q) &&
-    !options.some((o) => assetKey(chain, o.address) === assetKey(chain, q)) &&
-    !main.isFetching &&
-    section !== "recent";
+  const canImport = canImportAddress(filters, q, options, searching, main.isFetching);
 
   async function importAndPick() {
     try {
@@ -456,13 +462,14 @@ function Picker({
     };
   };
 
-  const rows = { chain, ranked, deposits, network: all, rowProps, liquidity, details: details.opener };
+  const rows = { chain, ranked, deposits, basket, network: all, rowProps, liquidity, details: details.opener };
+  const visibleGroups = searching ? [] : groups;
 
   return (
     <>
-      <PickerToolbar id={id} searchRef={searchRef} activeId={activeId} onKeyDown={onKeyDown} filters={filters} />
-      <div ref={setListEl} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {!deposits && <PickerHead multi={multi} />}
+      <PickerToolbar compact={compact} id={id} searchRef={searchRef} activeId={activeId} onKeyDown={onKeyDown} filters={filters} />
+      <div ref={setListEl} className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", basket && "[overflow-anchor:none]")}>
+        {!compact && <PickerHead multi={multi} />}
         {(loading || searching) && (
           <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground" role="status">
             <Spinner /> {t("common.searching")}
@@ -479,7 +486,7 @@ function Picker({
           aria-busy={searching}
           className="flex flex-col pb-1 aria-busy:hidden"
         >
-          {groups.map((g) =>
+          {visibleGroups.map((g) =>
             g.kind ? (
               <div key={g.kind} role="group" aria-labelledby={`${id}-kind-${g.kind}`} className="flex flex-col border-t first:border-t-0">
                 <div id={`${id}-kind-${g.kind}`} className="px-4 pt-3 pb-1.5 text-sm font-medium text-muted-foreground sm:px-6">
@@ -492,7 +499,7 @@ function Picker({
             ),
           )}
           <LoadMore root={listEl} list={main} />
-          {hiddenCount > 0 && !main.hasNextPage && (
+          {!searching && hiddenCount > 0 && !main.hasNextPage && (
             <div role="group" aria-labelledby={`${id}-hidden`} className="mt-1 flex flex-col border-t pt-1">
               <div id={`${id}-hidden`} className="flex items-center gap-1.5 px-4 pt-2 pb-1 text-xs text-warning" title={t("pickers.dialog.hiddenNote")}>
                 <ShieldAlertIcon className="size-3.5" aria-hidden="true" />
@@ -523,10 +530,10 @@ function Picker({
       </div>
 
       {details.element}
-      {!deposits && (touched || q !== "") && current && current.address !== NATIVE && ranked && (
+      {asked && (
         <PickerPlaces
-          token={refOf(current)}
-          symbol={current.symbol}
+          token={refOf(asked)}
+          symbol={asked.symbol}
           {...(acrossNetworks && {
             onPick: (o: PlacementOption) => choose({ chain: o.chain, address: o.address }, o.symbol),
             picked: (o: PlacementOption) => takenKeys.has(tokenRefKey(o)) || selectedKeys.has(tokenRefKey(o)),
@@ -594,12 +601,14 @@ function Picker({
 }
 
 function PickerToolbar({
+  compact,
   id,
   activeId,
   searchRef,
   onKeyDown,
   filters,
 }: {
+  compact: boolean;
   id: string;
   activeId: string | undefined;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -627,6 +636,7 @@ function PickerToolbar({
     deposits,
   } = filters;
   const SectionIcon = SECTION_ICON[section];
+  const category = (key: PickerSection) => t(key === "all" ? "pickers.dialog.allTypes" : `pickers.dialog.${key}`);
   return (
     <div className="flex shrink-0 flex-col gap-3 border-b px-4 pt-3 sm:px-6">
       <div className="flex items-center gap-2">
@@ -642,7 +652,7 @@ function PickerToolbar({
             aria-activedescendant={activeId}
             aria-label={t(deposits ? "strategies.trigger.pickerSearch" : "pickers.dialog.search")}
             aria-describedby={`${id}-keys`}
-            placeholder={t(deposits ? "strategies.trigger.pickerSearch" : "pickers.dialog.search")}
+            placeholder={t(compact ? "strategies.trigger.pickerSearch" : "pickers.dialog.search")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={onKeyDown}
@@ -694,87 +704,89 @@ function PickerToolbar({
       <p id={`${id}-keys`} className="sr-only">
         {multi ? t("pickers.dialog.keys") : t("pickers.dialog.keysOne")}
       </p>
-      {acrossNetworks && (
-        <div className="flex min-w-0 items-center gap-3 text-sm">
-          <span className="shrink-0 text-muted-foreground max-sm:sr-only">{t("pickers.dialog.colNetwork")}</span>
-          <SegmentedControl
-            size="sm"
-            width="full"
-            className="sm:w-fit"
-            value={network}
-            onValueChange={(value) => setNetwork(value as ChainKey | "all")}
-            aria-label={t("pickers.dialog.colNetwork")}
-          >
-            <SegmentedControlItem value="all">{t("baskets.page.allChains")}</SegmentedControlItem>
-            {MAINNET_KEYS.map((key) => (
-              <SegmentedControlItem key={key} value={key}>
-                <ChainLabel chain={key} short size={14} className="max-sm:gap-1" />
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-        </div>
-      )}
-      <div className={cn("flex items-center gap-3", deposits && "justify-between pb-3")}>
-        {deposits ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" aria-label={`${t("pickers.dialog.sections")}: ${t(`pickers.dialog.${section}`)}`}>
-                <SectionIcon />
-                {t(`pickers.dialog.${section}`)}
-                <ChevronDownIcon />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuRadioGroup value={section} onValueChange={(v) => setSection(v as PickerSection)}>
-                {sections.map((s) => (
-                  <DropdownMenuRadioItem key={s} value={s}>
-                    {t(`pickers.dialog.${s}`)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none]">
-            <ToggleGroup
-              type="single"
+      <div className={compact ? "flex flex-wrap items-center gap-x-3 gap-y-2 pb-3" : "contents"}>
+        {acrossNetworks && (
+          <div className={cn("flex min-w-0 items-center gap-3 text-sm", compact && "max-sm:w-full")}>
+            <span className={compact ? "sr-only" : "shrink-0 text-muted-foreground max-sm:sr-only"}>{t("pickers.dialog.colNetwork")}</span>
+            <SegmentedControl
               size="sm"
-              spacing={0}
-              value={section}
-              onValueChange={(v) => v && setSection(v as PickerSection)}
-              aria-label={t("pickers.dialog.sections")}
+              width="full"
+              className={cn("sm:w-fit", compact && "max-sm:[&_[data-slot=segmented-control-item]]:text-xs sm:[&_[data-slot=segmented-control-item]]:px-2")}
+              value={network}
+              onValueChange={(value) => setNetwork(value as ChainKey | "all")}
+              aria-label={t("pickers.dialog.colNetwork")}
             >
-              {sections.map((s) => {
-                const Icon = SECTION_ICON[s];
-                return (
-                  <ToggleGroupItem
-                    key={s}
-                    value={s}
-                    className="h-9 !rounded-none border-b-2 border-transparent bg-transparent px-2 text-sm font-normal text-muted-foreground hover:bg-transparent data-[state=on]:border-primary data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground"
-                  >
-                    <Icon data-icon="inline-start" aria-hidden="true" />
-                    {t(`pickers.dialog.${s}`)}
-                  </ToggleGroupItem>
-                );
-              })}
-            </ToggleGroup>
+              <SegmentedControlItem value="all">{t("baskets.page.allChains")}</SegmentedControlItem>
+              {MAINNET_KEYS.map((key) => (
+                <SegmentedControlItem key={key} value={key}>
+                  <ChainLabel chain={key} short size={14} className="max-sm:gap-1" />
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
           </div>
         )}
-        {showTrust && (
-          <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}>
-            <ShieldCheckIcon className={cn("size-3.5", trusted && "text-success")} aria-hidden="true" />
-            <label htmlFor={`${id}-top`} className={cn("cursor-pointer", !deposits && "max-sm:sr-only")}>
-              {t("pickers.topOnly", { n: TRUSTED_RANK_MAX })}
-            </label>
-            <Switch
-              id={`${id}-top`}
-              size="sm"
-              checked={trusted}
-              onCheckedChange={changeTrusted}
-              aria-label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
-            />
-          </div>
-        )}
+        <div className={cn("flex items-center gap-3", compact && "flex-auto justify-between")}>
+          {compact ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" aria-label={`${t("pickers.dialog.sections")}: ${category(section)}`}>
+                  <SectionIcon />
+                  {category(section)}
+                  <ChevronDownIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuRadioGroup value={section} onValueChange={(v) => setSection(v as PickerSection)}>
+                  {sections.map((s) => (
+                    <DropdownMenuRadioItem key={s} value={s}>
+                      {category(s)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none]">
+              <ToggleGroup
+                type="single"
+                size="sm"
+                spacing={0}
+                value={section}
+                onValueChange={(v) => v && setSection(v as PickerSection)}
+                aria-label={t("pickers.dialog.sections")}
+              >
+                {sections.map((s) => {
+                  const Icon = SECTION_ICON[s];
+                  return (
+                    <ToggleGroupItem
+                      key={s}
+                      value={s}
+                      className="h-9 !rounded-none border-b-2 border-transparent bg-transparent px-2 text-sm font-normal text-muted-foreground hover:bg-transparent data-[state=on]:border-primary data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground"
+                    >
+                      <Icon data-icon="inline-start" aria-hidden="true" />
+                      {t(`pickers.dialog.${s}`)}
+                    </ToggleGroupItem>
+                  );
+                })}
+              </ToggleGroup>
+            </div>
+          )}
+          {showTrust && (
+            <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}>
+              <ShieldCheckIcon className={cn("size-3.5", trusted && "text-success")} aria-hidden="true" />
+              <label htmlFor={`${id}-top`} className={cn("cursor-pointer", !compact && "max-sm:sr-only")}>
+                {t("pickers.topOnly", { n: TRUSTED_RANK_MAX })}
+              </label>
+              <Switch
+                id={`${id}-top`}
+                size="sm"
+                checked={trusted}
+                onCheckedChange={changeTrusted}
+                aria-label={t("pickers.topOnlyLabel", { n: TRUSTED_RANK_MAX })}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
