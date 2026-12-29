@@ -9,8 +9,14 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Changed
+
+- The result of a transfer is compact: a line per asset with its explorer link, and the buttons stay in view under a long list.
+- Theme, language, mascot and color palettes are one group in Settings on phones.
+
 ### Fixed
 
+- A page opened from the navigation starts at its top. Going back keeps your place.
 - Sending all of a wallet's SOL goes out: it was refused by the engine's own check before it was signed.
 - Sending several assets no longer waits for the wallet to be read again after each one: on a busy Solana node that took most of the time.
 
