@@ -8,6 +8,10 @@
 - Open: the same send on real nodes after a release; rollback script never run.
 
 ## 2026-12-29 02:50 — v0.4.0 prepared, the server installs releases (Claude, chore/release-0.4.0)
+## 2026-12-29 11:38 — Mobile appearance (Codex, feat/deposit-networks-ui)
+
+- Aligned the three controls in one phone surface with a full-row palette link. Checked English and Ukrainian at 360 px and the unchanged desktop layout at 1440 px. Next: send results.
+
 ## 2026-12-29 11:37 — Tab navigation (Codex, feat/deposit-networks-ui)
 
 - Reset scroll on path changes except history and hash navigation. Verified all six tabs from 520 px at 360 px. Added a mobile regression test. Next: appearance and send results.
