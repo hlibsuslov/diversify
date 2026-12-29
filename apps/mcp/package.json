@@ -5,8 +5,7 @@
   "type": "module",
   "bin": {
     "diversify": "./src/cli.ts",
-    "diversify-mcp": "./src/main.ts",
-    "accrue-mcp": "./src/legacy-bin.ts"
+    "diversify-mcp": "./src/main.ts"
   },
   "scripts": {
     "start": "node src/main.ts",

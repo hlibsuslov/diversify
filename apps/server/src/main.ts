@@ -1,4 +1,4 @@
-import { EnvConflictError } from "@diversify/shared";
+import { FormerEnvError } from "@diversify/shared";
 import { setupNotice } from "./api/auth.ts";
 import { createApp } from "./app.ts";
 import { buildServer } from "./api/http.ts";
@@ -12,11 +12,10 @@ let config: Config;
 try {
   config = loadConfig();
 } catch (err) {
-  if (!(err instanceof EnvConflictError)) throw err;
+  if (!(err instanceof FormerEnvError)) throw err;
   console.error(err.message);
   process.exit(1);
 }
-if (config.deprecatedEnv.length > 0) console.warn(config.deprecatedEnv.join("\n"));
 
 let releaseLock: () => void;
 try {
@@ -27,7 +26,7 @@ try {
   process.exit(1);
 }
 process.on("exit", releaseLock);
-// With both locks held no engine has the database open: a data directory from before the rename can be migrated now.
+// With the lock held no engine has the database open: a data directory from before the rename can be migrated now.
 try {
   if (dataDirState(config.dataDir) === "empty") console.warn(emptyDataDirWarning(config.dataDir));
   const migrated = migrateDataFiles(config.dataDir);

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { copyBeforeUpdate, DataDirError, dataDirState, dbPath, emptyDataDirWarning, migrateDataFiles } from "../src/db/data-files.ts";
 import { openDb } from "../src/db/db.ts";
-import { acquireInstanceLock, InstanceLockedError } from "../src/db/lock.ts";
+import { acquireInstanceLock, LOCK_STALE_MS } from "../src/db/lock.ts";
 import { Store } from "../src/db/store.ts";
 
 const SERVER = fileURLToPath(new URL("..", import.meta.url));
@@ -130,12 +130,19 @@ describe("data file from before the rename", () => {
     expect(files().map((f) => [f, readFileSync(join(dir, f)).toString("base64")])).toEqual(before);
   });
 
-  it("is not migrated while an older engine holds accrue.lock: the start fails before the database is touched", () => {
+  it("is not moved from under an engine before 0.3 that still runs on it, and is once that one is gone", () => {
     legacyDataDir();
+    // What a 0.2 engine writes and refreshes every few seconds.
     writeFileSync(join(dir, "accrue.lock"), JSON.stringify({ token: "old-engine", pid: 1, since: new Date().toISOString() }));
-    // The order of main.ts: both locks first, the migration only with both held.
-    expect(() => acquireInstanceLock(dir)).toThrow(InstanceLockedError);
+    expect(() => migrateDataFiles(dir)).toThrow(DataDirError);
+    expect(() => migrateDataFiles(dir)).toThrow(/older version is running.*docker compose down --remove-orphans.*Nothing was changed/s);
     expect(files()).toEqual(["accrue.lock", "accrue.sqlite", "accrue.sqlite-wal"]);
+
+    // It crashed: nobody refreshes the lock any more.
+    const old = new Date(Date.now() - LOCK_STALE_MS - 1000);
+    utimesSync(join(dir, "accrue.lock"), old, old);
+    expect(migrateDataFiles(dir)).toBe("Migrated data file accrue.sqlite -> diversify.sqlite");
+    expect(read().wallets).toEqual(["Kept"]);
   });
 
   it("is migrated by the engine at start-up, which warns only when there is no data at all", async () => {

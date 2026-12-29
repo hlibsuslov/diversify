@@ -35,11 +35,6 @@ const SEEN_EVERY_MS = 5 * 60_000;
 const KEY_USED_EVERY_MS = 60_000;
 const MAX_USER_AGENT = 300;
 export const SESSION_COOKIE = "diversify_session";
-/**
- * Session cookie of versions before 0.3 (the project's former name). Accepted until 0.4.0 so an upgrade does not sign
- * anyone out: a valid one is replaced by SESSION_COOKIE on the next request (see http.ts).
- */
-export const LEGACY_SESSION_COOKIE = "accrue_session";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 

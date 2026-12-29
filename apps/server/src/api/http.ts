@@ -13,7 +13,7 @@ import { ZodError } from "zod";
 import type { App } from "../app.ts";
 import { errorMessage } from "../chains/registry.ts";
 import { VaultLockedError } from "../vault/vault.ts";
-import { AuthError, LEGACY_SESSION_COOKIE, SESSION_COOKIE, type Principal } from "./auth.ts";
+import { AuthError, SESSION_COOKIE, type Principal } from "./auth.ts";
 import { limitKey, TooManyPasswordsError } from "./password-gate.ts";
 import { clearSessionCookie, configures, HttpError, setSessionCookie } from "./request.ts";
 import { assertKeyReach } from "./key-reach.ts";
@@ -352,16 +352,7 @@ function authenticate(app: App, req: FastifyRequest, reply: FastifyReply): Princ
   if (door) return null;
   if (app.auth.mode === "none") return { kind: "local", address: null, scope: "admin" };
   const token = req.cookies[SESSION_COOKIE];
-  if (token !== undefined) return app.auth.session(token);
-  // A session from before the rename: still valid until 0.4.0, and moved to the current cookie on first use.
-  const legacy = req.cookies[LEGACY_SESSION_COOKIE];
-  if (legacy === undefined) return null;
-  const principal = app.auth.session(legacy);
-  if (principal) {
-    setSessionCookie(app, reply, legacy);
-    clearSessionCookie(app, reply, LEGACY_SESSION_COOKIE);
-  }
-  return principal;
+  return token === undefined ? null : app.auth.session(token);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { ChainKey, CHAINS, envSuffix, MAINNET_CHAINS, publicHost, resolveEnv } from "@diversify/shared";
+import { ChainKey, CHAINS, envSuffix, MAINNET_CHAINS, publicHost, readEnv } from "@diversify/shared";
 import { KEY_PROVIDERS, type KeyField } from "./engine/key-providers.ts";
 import { PUBLIC_SOLANA_RPC } from "./lib/public-rpc.ts";
 
@@ -134,8 +134,6 @@ export interface Config extends Record<KeyField, string | undefined> {
   fromEnv: { rpc: Partial<Record<ChainKey, boolean>> } & Record<KeyField, boolean>;
   /** Deployed DiversifyVaultFactory per EVM chain (non-custodial mode). Unset = mode unavailable there. */
   vaultFactory: Partial<Record<ChainKey, string>>;
-  /** Former ACCRUE_* names in use, one line each: printed once at start-up. */
-  deprecatedEnv: string[];
 }
 
 const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
@@ -148,7 +146,7 @@ function isLoopbackName(host: string): boolean {
   return LOOPBACK.includes(name);
 }
 
-/** Every variable the server reads, taken from the schema: each is looked up as DIVERSIFY_X, then as ACCRUE_X. */
+/** Every variable the server reads, taken from the schema. */
 const ENV_NAMES = Env.keyof().options;
 
 /** Wrong or without sign-in is refused at the start: the owner would otherwise look for the fault at the app that can't connect. */
@@ -160,10 +158,9 @@ function publicMcpHostOf(raw: string | undefined, auth: Config["authMode"]): str
   return host;
 }
 
-/** Throws EnvConflictError when a variable is set under both names with different values. */
+/** Throws FormerEnvError when a variable is still set under the name it had up to 0.2.x. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const { values, deprecated } = resolveEnv(ENV_NAMES, env);
-  const e = Env.parse(values);
+  const e = Env.parse(readEnv(ENV_NAMES, env));
   const keys = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.field, e[k.env]])) as Record<KeyField, string | undefined>;
   const keysFromEnv = Object.fromEntries(KEY_PROVIDERS.map((k) => [k.field, e[k.env] !== undefined])) as Record<KeyField, boolean>;
   const isLoopback = LOOPBACK.includes(e.DIVERSIFY_HOST);
@@ -222,6 +219,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       rpc: Object.fromEntries(RPC_CHAINS.map((c) => [c, e[rpcVar(c)] !== undefined])),
       ...keysFromEnv,
     },
-    deprecatedEnv: deprecated,
   };
 }

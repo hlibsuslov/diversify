@@ -1,10 +1,13 @@
 import { chmodSync, existsSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { LOCK_STALE_MS, lockAge } from "./lock.ts";
 
 export const DB_FILE = "diversify.sqlite";
 /** The database file of versions before 0.3 (the project's former name). Renamed to DB_FILE on the first start. */
 export const LEGACY_DB_FILE = "accrue.sqlite";
+/** What an engine before 0.3 keeps fresh while it runs. Only read, and only before its database is moved. */
+const LEGACY_LOCK_FILE = "accrue.lock";
 /** SQLite's write-ahead log and shared-memory index live next to the database and follow its name. */
 const SIDE_FILES = ["-wal", "-shm"];
 
@@ -31,9 +34,9 @@ export function emptyDataDirWarning(dataDir: string): string {
 
 /**
  * Renames the database of a version before the rename (accrue.sqlite, with its -wal and -shm) to diversify.sqlite.
- * The caller holds both instance locks (acquireInstanceLock): no engine, old or new, has the database open. Returns the
- * line to log when a file was migrated, null when there was nothing to do; calling it again is harmless.
- * Both names present: refused with DataDirError, nothing is touched.
+ * The caller holds the instance lock (acquireInstanceLock), which an engine before 0.3 doesn't know: one that still runs
+ * is found by its own lock file and refused. Returns the line to log when a file was migrated, null when there was
+ * nothing to do; calling it again is harmless. Both names present: refused with DataDirError, nothing is touched.
  */
 export function migrateDataFiles(dataDir: string): string | null {
   const state = dataDirState(dataDir);
@@ -45,6 +48,14 @@ export function migrateDataFiles(dataDir: string): string | null {
     );
   }
   if (state !== "legacy") return null;
+  const age = lockAge(join(dataDir, LEGACY_LOCK_FILE));
+  if (age !== null && age < LOCK_STALE_MS) {
+    throw new DataDirError(
+      `An older version is running on ${dataDir}: its ${LEGACY_LOCK_FILE} was refreshed ${Math.round(age / 1000)} s ago. Stop it first (Docker: ` +
+        `\`docker compose down --remove-orphans\` with the old compose file, see UPGRADING.md); if none is running, start again in ` +
+        `${Math.ceil((LOCK_STALE_MS - age) / 1000)} s. Nothing was changed.`,
+    );
+  }
 
   const legacy = join(dataDir, LEGACY_DB_FILE);
   const current = dbPath(dataDir);

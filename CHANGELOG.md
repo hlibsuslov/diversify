@@ -65,6 +65,12 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 - **The log names slow reads**: a page's request that took over half a second, once an hour each.
 - **The overview's volume and fees of the last 24 hours** count the mode it shows, not test and real buys together.
 
+### Removed
+
+- **The former accrue names**, as announced in 0.3.0-rc.1: `ACCRUE_*` variables, the cookie `accrue_session`, the command `accrue-mcp`, the resource
+  `accrue://guide` and the lock file `accrue.lock`. **An `ACCRUE_*` variable that is still set stops the start** and is named with its new name. Vaults, passkeys and
+  backups of every earlier version open as before, and `accrue.sqlite` still moves to `diversify.sqlite` by itself ([UPGRADING.md](UPGRADING.md)).
+
 ### Fixed
 
 - The next buy's split in a strategy shows the tokens the next batch really buys: network fees, what each token is owed and a shared fee budget count now.

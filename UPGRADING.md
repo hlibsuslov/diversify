@@ -2,6 +2,30 @@
 
 0.3.0 was never published: where this page says 0.3.0, install 0.3.1.
 
+## 0.3.x → 0.4.0: the former accrue names are gone
+
+Up to 0.2.x the project was called accrue, and 0.3 still took the former names. 0.4.0 doesn't. If you never used 0.2.x, there is nothing to do.
+**Your wallets are not affected**: vaults, passkeys and backups made by any earlier version open as before, and `accrue.sqlite` of 0.2.x is still
+renamed to `diversify.sqlite` at the first start.
+
+| Former name | What happens now | What to do |
+|---|---|---|
+| `ACCRUE_*` environment variables | The engine, its command line, the MCP server and `diversify` stop at the start and name each one with its new name | Rename them to `DIVERSIFY_*`; where both are set, remove the former one |
+| the command `accrue-mcp` | It is not installed any more | `diversify-mcp` in the settings of your MCP client |
+| the resource `accrue://guide` | Not found | `diversify://guide` |
+| the cookie `accrue_session` | Ignored. Browsers that opened 0.3 have the new cookie already | Sign in again when you come straight from 0.2.x |
+| the lock file `accrue.lock` | The engine doesn't hold it any more, so it can't stop a 0.2.x engine started later on the same data | Remove the old container or checkout. The update itself still refuses while a 0.2.x engine runs on the data |
+
+Before you update, look for the former names; this prints names, no values:
+
+```sh
+grep -oE '^[[:space:]]*(export )?ACCRUE_[A-Z_]+' .env
+docker inspect diversify --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -oE '^ACCRUE_[A-Z_]+'
+```
+
+Rename them in `.env` with `sed -i.bak 's/ACCRUE_/DIVERSIFY_/g' .env`, and by hand in your own compose files, service files and MCP clients. An
+engine that finds one doesn't start and buys nothing until it is renamed: a limit or a network set under a former name must not be skipped unseen.
+
 ## 0.3.0-rc.2 → 0.3.0: deleting keeps history
 
 Nothing to do. Database migrations **v33** and **v34** run at the first start (marks for what was deleted, two indexes). A deleted wallet, strategy or basket now
@@ -154,10 +178,10 @@ variables, the database file, Docker and MCP. What an existing installation wrot
   and backups made by 0.3 restore in 0.2.
 - **The database file** `accrue.sqlite` is renamed to `diversify.sqlite` on the first start. The log says
   `Migrated data file accrue.sqlite -> diversify.sqlite`.
-- **`ACCRUE_*` variables** keep working until 0.4.0. At start-up one warning lists each old name and its
-  `DIVERSIFY_*` replacement.
-- **Signed-in sessions, theme, language and Home layout** carry over.
-- **MCP:** `accrue-mcp` and the `accrue://guide` resource keep working until 0.4.0, each with a deprecation warning.
+- **`ACCRUE_*` variables** work in 0.3.x, with one warning at start-up that lists each old name and its `DIVERSIFY_*` replacement. From 0.4.0
+  the engine doesn't start with them.
+- **Theme, language and Home layout** carry over. Signed-in sessions do in 0.3.x; when you go straight to 0.4.0, sign in again.
+- **MCP:** `accrue-mcp` and the `accrue://guide` resource work in 0.3.x, each with a deprecation warning, and are gone in 0.4.0.
 
 **Docker needs your help with one thing: the data volume.** The new `docker-compose.yml` names the service
 `diversify` (it was `accrue`) and the data volume `diversify-data`. The old volume's name was the project folder's
@@ -210,14 +234,13 @@ Nothing is lost if this happens: stop, don't set a new password, and follow the 
    Compose may warn that the volume "already exists but was not created by Docker Compose". That is expected. The
    database file inside the volume is renamed on the first start (see [Rolling back](#rolling-back-to-02x)).
 
-4. **Rename the variables in `.env` to `DIVERSIFY_*`.** The `ACCRUE_*` names work until 0.4.0, but renaming them now
-   is simpler:
+4. **Rename the variables in `.env` to `DIVERSIFY_*`.** From 0.4.0 the engine doesn't start while an `ACCRUE_*` name is set:
 
    ```sh
    sed -i.bak 's/ACCRUE_/DIVERSIFY_/g' .env    # keeps the previous file as .env.bak
    ```
 
-   This step is **required** if `.env` sets `ACCRUE_HOST`, `ACCRUE_PORT`, `ACCRUE_DATA_DIR` or `ACCRUE_MODE`. The
+   In 0.3.x this step is **required** only if `.env` sets `ACCRUE_HOST`, `ACCRUE_PORT`, `ACCRUE_DATA_DIR` or `ACCRUE_MODE`. The
    compose file sets `DIVERSIFY_HOST`, `DIVERSIFY_PORT`, `DIVERSIFY_DATA_DIR` and, for the on-demand service,
    `DIVERSIFY_MODE` inside the container. If both names are set to different values, the server refuses to start and
    names both (`Conflicting settings: …`). It does not guess which one you meant. `ACCRUE_PORT` also chose the port
@@ -269,7 +292,7 @@ Nothing is lost if this happens: stop, don't set a new password, and follow the 
    Update scripts, cron jobs and backup commands that use these names.
 
 **Values you set inside the container yourself** (in your own compose file, an override file or `docker run -e`)
-keep working under their `ACCRUE_*` names until 0.4.0. One exception: the image now sets `DIVERSIFY_HOST=0.0.0.0` and
+keep working under their `ACCRUE_*` names in 0.3.x and have to be renamed for 0.4.0. One exception in 0.3.x: the image now sets `DIVERSIFY_HOST=0.0.0.0` and
 `DIVERSIFY_DATA_DIR=/data` itself. The old compose file set the same values under the `ACCRUE_*` names, and equal
 values are fine. If you set `ACCRUE_HOST` or `ACCRUE_DATA_DIR` to something else, the server refuses to start. Set
 `DIVERSIFY_HOST` or `DIVERSIFY_DATA_DIR` instead.
@@ -285,14 +308,14 @@ values are fine. If you set `ACCRUE_HOST` or `ACCRUE_DATA_DIR` to something else
    pnpm --filter @diversify/web build
    ```
 
-3. Rename the variables in `.env` (optional until 0.4.0; the same `sed` as in step 4 above). Also rename them in
+3. Rename the variables in `.env` (required from 0.4.0; the same `sed` as in step 4 above). Also rename them in
    service files (systemd `Environment=`, launchd, a process manager), if you set any there.
 4. Start with `pnpm start`. The first start renames `accrue.sqlite` in the data directory (`./data` unless
    `DIVERSIFY_DATA_DIR` says otherwise) and logs `Migrated data file accrue.sqlite -> diversify.sqlite`.
 5. Unlock with your existing password and check your wallets.
 
 MCP clients: the command is now `diversify-mcp` and its variables are `DIVERSIFY_URL` and `DIVERSIFY_API_KEY`. The
-old names work until 0.4.0.
+old names work in 0.3.x only.
 
 ### If something goes wrong
 
@@ -304,7 +327,8 @@ old names work until 0.4.0.
 - **`Another instance (older version) is running …` or `port is already allocated`:** the old container is still
   running. Stop it with the old compose file (`docker compose down --remove-orphans`), or with
   `docker stop accrue && docker rm accrue`.
-- **`Conflicting settings: …`:** an `ACCRUE_*` and a `DIVERSIFY_*` variable say different things. See step 4.
+- **`Former setting names: …`** (0.4.0 and later): an `ACCRUE_*` variable is still set. The message gives its new name. See step 4.
+- **`Conflicting settings: …`** (0.3.x): an `ACCRUE_*` and a `DIVERSIFY_*` variable say different things. See step 4.
 
 ### Rolling back to 0.2.x
 

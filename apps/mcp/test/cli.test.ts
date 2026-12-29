@@ -510,10 +510,10 @@ describe("the command itself", () => {
       res.end(JSON.stringify(req.url === "/api/whoami" ? whoami("control").body : {}));
     });
     await new Promise<void>((done) => engine.listen(0, "127.0.0.1", done));
-    const url = `http://127.0.0.1:${(engine.address() as AddressInfo).port}`;
-    // The former names print a warning first.
+    // This spelling of loopback isn't known as local, so a warning about plain http comes first.
+    const url = `http://[::ffff:127.0.0.1]:${(engine.address() as AddressInfo).port}`;
     const child = spawn(process.execPath, [entry, "emergency-stop", "--reason", "x"], {
-      env: { PATH: process.env.PATH, ACCRUE_URL: url, ACCRUE_API_KEY: "k" },
+      env: { PATH: process.env.PATH, DIVERSIFY_URL: url, DIVERSIFY_API_KEY: "k" },
       stdio: ["ignore", "ignore", "pipe"],
     });
     child.stderr.destroy();

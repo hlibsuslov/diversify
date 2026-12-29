@@ -54,7 +54,7 @@ export const patienceHere = (io: CliIo): number | null => (io.canAsk ? null : WI
 
 /** The saved sign-in for the profile. A key in this shell has no say: what is started later works with the saved one. */
 const savedFor = (io: CliIo, profile: string): Credentials =>
-  resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, ACCRUE_API_KEY: undefined, DIVERSIFY_PROFILE: profile }, io.files);
+  resolveCredentials({ ...io.env, DIVERSIFY_API_KEY: undefined, DIVERSIFY_PROFILE: profile }, io.files);
 
 /** A profile that is something else is neither used nor overwritten. */
 function refuseOther(io: CliIo, c: Credentials, profile: string): void {

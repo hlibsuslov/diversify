@@ -44,9 +44,8 @@ Environment:
 | `DIVERSIFY_REDUCED_MOTION` | not set | `1`: nothing moves in the `diversify` command. |
 | `DIVERSIFY_URL` | `http://127.0.0.1:8787` | Base URL of the diversify server. Use `https` for anything that is not localhost: a warning is printed to stderr for plain http to a remote host. |
 
-Upgrading from 0.2 (when the project was called accrue): the former names `ACCRUE_API_KEY`, `ACCRUE_URL`, the `accrue-mcp`
-command and the `accrue://guide` resource keep working until 0.4.0, with a warning on stderr. See
-[UPGRADING.md](../../UPGRADING.md).
+Upgrading from 0.2 (when the project was called accrue): the command `accrue-mcp` and the resource `accrue://guide` are gone since 0.4.0, and the
+server stops while `ACCRUE_API_KEY` or `ACCRUE_URL` is set. See [UPGRADING.md](../../UPGRADING.md).
 
 ### In a terminal: `diversify`
 
