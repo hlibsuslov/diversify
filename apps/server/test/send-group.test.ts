@@ -91,7 +91,7 @@ describe("on an EVM chain", () => {
     for (const t of w.node.tokens) expect(moved(t)).toHaveLength(1);
   });
 
-  it("live trading goes off after a signature: that one is not sent, nothing more is signed, and all of it goes on when it is on again", async () => {
+  it("live trading goes off after a signature: nothing is sent or signed until it is on again, and what was about to be signed can be retried", async () => {
     await world({ chain: "bsc", tokens: 4 });
     const driver = w.app.chains.get("bsc");
     const sign = driver.sign.bind(driver);
@@ -107,8 +107,15 @@ describe("on an EVM chain", () => {
     expect(w.node.sent).toHaveLength(1);
     w.app.store.updateSettings({ tradingMode: "live" });
     const g = await w.finish();
-    // Not signed while the switch was off: the owner turned it off, so what was not signed yet is refused for good.
-    expect(g.counts.confirmed + g.counts.failed).toBe(5);
+    // The one that was signed lands with the same bytes, and the coin, still queued, goes on. Two that met the switch at their signature failed.
+    expect([0, 1, 2, 3].map((i) => row(g, i)).map((i) => [i.state, i.error, i.canRetry])).toEqual([
+      ["confirmed", null, false],
+      ["confirmed", null, false],
+      ["failed", "Live trading is not enabled", true],
+      ["failed", "Live trading is not enabled", true],
+    ]);
+    expect(coin(g).state).toBe("confirmed");
+    expect(w.node.sent.map((t) => t.nonce)).toEqual([0, 1, 2]);
     for (const i of g.items) expect(moved(i.asset).length, i.asset).toBe(i.state === "confirmed" ? 1 : 0);
   });
 
