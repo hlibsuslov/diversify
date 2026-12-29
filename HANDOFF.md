@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 15:06 — A send of many assets in the mock panel (Claude, feat/send-many-ui)
+
+- #170 to #173 are in `main`. `pi` still runs v0.4.0: they arrive with the next release, which restarts the server and locks the vault.
+- The mock answers the three group routes and the `send_group` event: `?mock=live,send-many`, with `,send-fails` for an asset that isn't sent and `,send-serial` for one after another.
+- Next for the panel: `withdraw-dialog.tsx` still posts one withdrawal per asset; move it to the group request (`docs/design/send-many.md`, "What the panel shows"). The window also keeps its scroll between steps, so a long review opens the result below its headline.
+- Next for the engine: what was confirmed live is never filled on paper after a bridge or in a one-time run; EVM gas looked at before signing; removing an address stops its waiting withdrawals. Then the smallest live test: two cheap tokens and about 0.01 SOL to an own address, the same with BNB.
+
 ## 2026-12-29 14:45 — Send many: live switched off in the middle (Claude, feat/send-many-backend)
 
 - Fixed, failing tests first: with live trading switched off, what was confirmed live and not signed yet was filled on paper and shown as confirmed. Every withdrawal,
