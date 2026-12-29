@@ -1,5 +1,12 @@
 # HANDOFF
 
+## 2026-12-29 02:50 — v0.4.0 prepared, the server installs releases (Claude, chore/release-0.4.0)
+
+- `pi` runs main 155b0b9e. Its watcher no longer deploys a merge to `main`: it installs GitHub's Latest release, by digest, after checking the signature. The scripts are `/data/build/diversify-{watch,deploy,rollback}.sh`; the former two are beside them as `*.main-deploy`.
+- Merged as squashes: #162 named releases, #163 readable changelog, #164 token window, #165 the accrue names are gone. From here one task is one pull request ([docs/RELEASING.md](docs/RELEASING.md)).
+- Next: the signed tag `v0.4.0: A new panel` after the owner's yes. v0.4.0 has steps of its own in `UPGRADING.md`, so the server holds it once: `APPROVE=v0.4.0 /data/build/diversify-deploy.sh v0.4.0`. Then the names of the earlier releases.
+- Open: a first live move between networks; a whole run of the new deploy script; a run of the rollback script.
+
 ## 2026-12-29 01:40 — Token window for baskets (Codex and Claude, feat/basket-token-window)
 
 - Codex: the basket's token window is narrower and calmer, the kinds are a menu, each row shows the contract with a copy button, and a slow search never picks a row of the previous text. Taken from its uncommitted work in `deposit-networks-ui`.

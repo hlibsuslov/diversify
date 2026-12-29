@@ -398,8 +398,7 @@ Set in `.env` (see [.env.example](.env.example)); everything else is in the pane
 | `DIVERSIFY_VAULT_FACTORY_<CHAIN>` | unset | [Vault](#non-custodial-vaults-experimental) factory per EVM chain (`_ETHEREUM`, `_BSC`, `_SEPOLIA`, `_BSC_TESTNET`). Unaudited; testnets only. |
 | `DIVERSIFY_LOG_LEVEL` | `info` | `trace` … `error`. |
 
-Upgrading from 0.2: the former `ACCRUE_*` names still work as fallbacks until 0.4.0, with a warning at start-up; see
-[UPGRADING.md](UPGRADING.md).
+Upgrading from 0.2: rename the former `ACCRUE_*` variables to `DIVERSIFY_*`, or the engine doesn't start; see [UPGRADING.md](UPGRADING.md).
 
 ## Safety model
 

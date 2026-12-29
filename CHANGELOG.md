@@ -9,88 +9,69 @@ How releases are cut: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
+**In short**: the panel is new from Home to Settings, small buys are refused less often, and a strategy can take deposits on networks it doesn't buy on.
+
+**Highlights**
+
+[![Home in 0.4.0: what was bought by day, the deposit addresses and what you hold](https://raw.githubusercontent.com/hlibsuslov/diversify/v0.4.0/docs/media/framed/home.png)](https://raw.githubusercontent.com/hlibsuslov/diversify/v0.4.0/docs/media/framed/home.png)
+
+- **A new panel.** Home starts with what was bought and when, a strategy's window with its balance and next buy, and assets are found in one searchable
+  window. Four color palettes for light and four for dark.
+- **Small buys go through more often.** An automatic buy that is over a percent limit by a cent or less is no longer refused.
+- **Deposits on other networks.** A strategy takes USDT and USDC on networks it buys nothing on and moves them to where it buys. The first transfer waits
+  for your approval.
+- **Try now.** When a buy didn't go through, you see when it is tried next and can run it at once. The strategy's limits still apply.
+- **A mascot that shows the state.** The small blue octopus in the top bar works, waits, stops or calls you, and never stands at a question about money.
+- **`diversify` in a terminal takes the whole window**, with the prompt at the bottom.
+
+**Before you update**
+
+- **Rename every `ACCRUE_*` variable to `DIVERSIFY_*`.** One that is still set stops the start. The command `accrue-mcp`, the resource `accrue://guide` and the
+  cookie `accrue_session` are gone, too. How to find them: [UPGRADING.md](UPGRADING.md). Vaults, passkeys and backups of earlier versions open as before.
+- **Make a backup.** The database moves to schema v35 at the first start; the engine keeps a copy beside it, and an older version refuses the new one.
+- **Limits are softer for automatic buys, and no setting changes for it**: at most $0.01 over the limit, and at most half of the limit, for price impact, our own
+  price and the network fee. The stock premium, slippage, halts and price checks are as strict as before.
+- **More tokens per batch.** With "Most tokens per batch" left blank, a batch buys more tokens where a buy's network fee is a cent or less.
+- **"Total purchases" may be smaller**: test buys and sales by hand no longer count.
+- Update the server, the MCP server and the command line together. From 0.2.x follow [UPGRADING.md](UPGRADING.md) first.
+
+Every change in detail: [docs/changelog/0.4.0.md](docs/changelog/0.4.0.md).
+
 ### Added
 
-- **Deposits on other networks** ([ADR 0031](docs/adr/0031-deposits-on-chains-the-basket-does-not-buy-on.md)): a strategy can take USDT and USDC on networks it buys nothing on, and the money moves
-  to where it buys. The first transfer waits for your approval, as before.
-- **Logos of stocks** whose issuer gives none: another issuer's logo of the same share is shown.
-- **Strategies as cards, a grid or a list**, like wallets.
-- **Try now**: when a buy didn't go through, Home and the strategy say when it is tried next, and the owner can run it at once. The strategy's limits still apply.
-- **Networks & keys**: the key and endpoint fields have Paste, an eye for what is typed or added, a Test button and a link to the provider's page for a key.
-- **The bot's picture**: six mascot avatars on a black or a white ground, chosen in Settings › Notifications, where the bot's name and texts are edited and its picture can be removed. An account without a Telegram username can be bound by its ID; the token is pasted with one press. A newly connected bot gets one by itself; the portfolio picture no longer says PAPER or LIVE. A bot's token is no longer replaced in place: disconnect the bot and connect the other one. The mascot shuts its eyes while the token is typed.
-- **The mascot** in the panel, in place of the hlixli mark: the small blue octopus of the terminal, here in 3D. In the top bar it shows how
-  the engine is: working on a step, waiting, stopped, locked, out of reach, or a transfer between chains that needs you. While all is calm it passes the
-  time, and it reacts when you point at it or press it. It never stands at a question about money ([docs/design/mascot.md](docs/design/mascot.md)).
-- **It has a place on the pages**: it counts your portfolio, juggles your strategies, reads the activity, and in Settings it follows the mouse
-  and nods when something is saved. Windows where you name or type something have it, too.
-- **Its thoughts**, a tiny line under the name now and then: its own, or how a token of your baskets moved in 24 hours. Settings › Account calms it.
-- **It covers its eyes while you type the master password**, and peeks when you show it. It is told only that something is typed, never what.
-- **Films and stills of all 22 moods** for documents: `docs/media/mascot`.
-- **The mascot in Telegram**: on the bot's portfolio picture, and 32 moods as stickers and custom emoji, still and moving
-  ([docs/design/mascot.md](docs/design/mascot.md)).
-- **A three-page PDF** for people who have never heard of diversify: [docs/diversify-how-it-works.pdf](docs/diversify-how-it-works.pdf), printed by
-  `node apps/web/scripts/one-pager/build.mjs`.
+- Networks to deposit on for a strategy. Choosing one in the panel turns on the moves of its money between networks.
+- *Try now* for a buy that didn't go through, on Home and in the strategy.
+- Strategies as cards, a grid or a list.
+- In *Networks & keys*: Paste, an eye to show the key, a Test button and a link to the provider's page.
+- The bot's picture, name and texts in *Settings › Notifications*; an account without a Telegram username can be bound by its ID.
+- The mascot in the panel and, as stickers and emoji, in Telegram.
+- A stock whose issuer gives no logo shows another issuer's logo of the same share.
+- A three-page PDF for newcomers: [docs/diversify-how-it-works.pdf](docs/diversify-how-it-works.pdf).
 
 ### Changed
 
-- **Adding tokens to a basket**: a narrower window with the contract of each token and a copy button, and the kinds in one menu. An opened basket row says each thing once.
-- **`diversify` in a terminal takes the whole window**: answers above, the prompt at the bottom, the wheel and PgUp to go back. Leaving gives the shell back as it was.
-  Text is selected with Shift held. `diversify watch` stays as it was.
-- **Softer limits for small buys** ([ADR 0034](docs/adr/0034-small-change-over-a-limit.md)): an automatic buy is no longer refused for being over a percent limit by a
-  cent or less (and at most half of the limit): price impact, our own price, the network fee. A stock with small pools may be recommended when its quote is within
-  3% of the share's price. "Most tokens per batch" left blank buys more tokens where a buy's network fee is a cent or less: 8 of 15 with $5 on BNB Smart Chain, where
-  it was 3. The stock premium, slippage, halts and price checks are as strict as before, and no strategy's settings change.
-- **The bot's portfolio picture** matches the panel's black theme: two cards, cobalt bars, the same accent colors for the assets.
-- **Settings › Terminal** is one compact block: where the terminal is and how it connects in one row, the commands together, the code with Paste beside it.
-- **Color palettes**: four for light and four for dark, chosen separately in Settings › Account. The dark theme is black now.
-- **Strategies are two in a row**, each card with its pot, rules and basket. Settings pages, notices on Home and sign-in wallets are tidier.
-- **Deposit addresses on Home** are two calm lines each: gas as the swaps it pays for, with the balance and address in tooltips; a strategy on several
-  chains opens to its addresses.
-- **The first block of Home**: the total bought, a period you choose, its purchases as bars, and four figures without lines or small charts. Success rate, fee
-  per buy and deposits follow the period; strategies are always as they are now.
-- **Home**: all its blocks share one surface and spacing, so more of it fits a screen. A strategy's basket opens to its weights, the rest of what you hold unfolds in
-  place, and Customize Home adds a block with a press on its card.
-- **Attaching a free wallet** says what happens to new deposits and to the money already there, and offers a new strategy beside the existing ones.
-- **A strategy's window**: the balance and the next buy first, then what the next buy splits into, with a word at every asset that may be put off. The tokens' readiness,
-  transfers and last buys stand beside it. The stablecoins that count as a deposit are switches with their names.
-- **Find an asset** is one window of one size: categories on the left, a search over all of them by name, ticker or alias, one amount, and a table with the
-  network, the issuer, what a buy costs and whether the amount is enough. It filters by network, issuer, availability and cost, and sorts by name and cost over
-  the whole list. An opened asset lies over the list, which is as it was when you come back. `GET /api/assets/catalog` takes the same questions.
-- **The account menu** is one line of words that opens under the bar. The address, the theme and the language are in Settings › Account.
-- **Settings › Overview** is one sheet of lines by question, what needs you first, instead of cards.
-- Windows where something is named are one family: one field first, Enter saves, the error under its field.
-- The views of Activity are a switch, as in Strategies. The panel writes its name Diversify.
-- **Notifications**: one place for the icon in all of them, so the text lines up; a batch has the same verdict in its pop-up and in Activity; a transaction whose
-  fate is not known says so instead of "failed"; stopping the buys yourself no longer opens a pop-up over the banner that says the same.
-- **Empty pages** and pages that could not load say so in their middle, with the one thing to do.
-- The result of a send shows the step it is really at, and a conversion counts what failed.
-- "Cannot reach diversify" also appears when the connection never opened, not only when it was lost.
-- **A buy counts on the day it went through**, not the day it was planned, on Home, in the portfolio and in analytics. Buys made before this version, and
-  failed ones, keep the planned day. The database is updated at the first start.
-- **The opening picture** stays until the page has its data: two seconds at least, six at most, and it never hides a server that does not answer.
-- **Home loads faster**: its figures are one small answer of their own (`GET /api/analytics/daily`) instead of the whole analytics and 500 deposits.
-- **The log names slow reads**: a page's request that took over half a second, once an hour each.
-- **The overview's volume and fees of the last 24 hours** count the mode it shows, not test and real buys together.
+- A stock with small pools may be recommended when its quote is within 3% of the share's price.
+- A buy counts on the day it went through, not the day it was planned. Earlier buys keep the planned day.
+- A bot's token is not replaced in place any more: disconnect the bot, then connect the other one.
+- Attaching a free wallet says what happens to new deposits and to the money already there.
+- The volume and fees of the last 24 hours count the mode shown, not test and real buys together.
+- Adding tokens to a basket shows the contract of each token with a copy button, and the kinds of token are in one menu.
+- Home loads faster, and the first picture never hides a server that doesn't answer.
 
 ### Removed
 
-- **The former accrue names**, as announced in 0.3.0-rc.1: `ACCRUE_*` variables, the cookie `accrue_session`, the command `accrue-mcp`, the resource
-  `accrue://guide` and the lock file `accrue.lock`. **An `ACCRUE_*` variable that is still set stops the start** and is named with its new name. Vaults, passkeys and
-  backups of every earlier version open as before, and `accrue.sqlite` still moves to `diversify.sqlite` by itself ([UPGRADING.md](UPGRADING.md)).
+- The former accrue names: `ACCRUE_*` variables, `accrue_session`, `accrue-mcp`, `accrue://guide` and the lock file `accrue.lock`.
 
 ### Fixed
 
-- **`get-deposit-addresses` called a strategy's addresses on its other networks "not invested"**, in the terminal and for agents. It names all of them now.
 - A strategy on several networks could be saved with a token it never credits. Only USDT, USDC or "any token" are taken there.
-- The next buy's split in a strategy shows the tokens the next batch really buys: network fees, what each token is owed and a shared fee budget count now.
-- A window opened from a menu lost the first letters you typed when the menu was slow to go.
-- Going to another page restarted the live connection: the pop-up of a buy that ended in the next seconds was lost.
-- A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived was shown as failed. Now it is the
-  other way round, so nobody waits for the first or sends the second again.
-- **"Total purchases" on Home added test buys and sales by hand to real purchases.** It now equals the portfolio's, so it is smaller where there were any.
-  Bars, success rate, average fee, deposits and the fee block follow the same rule.
-- Home's figures could wait several seconds for prices they do not show.
-- The line about failed buys pushed Home down when it came.
+- A transfer the network refused was shown as "status unknown", and a conversion whose transfer may still have arrived as failed. Now neither is waited for or sent
+  twice by mistake.
+- The next buy's split shows the tokens the next batch really buys.
+- `get-deposit-addresses` called a strategy's addresses on its other networks "not invested".
+- Going to another page lost the pop-up of a buy that ended in the next seconds.
 
 ## [0.3.1] - 2026-12-27
 
@@ -389,7 +370,8 @@ First public release.
   a backup is restored only if every key matches its address and its KDF is not weaker than the current one.
 - Vulnerabilities are reported privately: see [SECURITY.md](SECURITY.md).
 
-[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/hlibsuslov/diversify/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hlibsuslov/diversify/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...v0.3.1
 [0.3.0]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.2...v0.3.0
 [0.3.0-rc.2]: https://github.com/hlibsuslov/diversify/compare/v0.3.0-rc.1...v0.3.0-rc.2

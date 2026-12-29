@@ -1,7 +1,7 @@
 {
   "name": "diversify",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Self-hosted multichain auto-buy engine: buys tokens on DEXes with a share of every incoming deposit.",
   "license": "MIT",
   "type": "module",
