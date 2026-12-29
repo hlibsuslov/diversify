@@ -118,11 +118,11 @@ function refusalText(app: App, w: WalletRow, p: PlannedSend): string {
     case "nothing_to_send":
       return p.credited > 0n ? `Nothing of it is free: ${text(p.asset, p.credited)} is credited to strategies` : "Nothing of it is free to send";
     case "not_available":
-      return `Only ${text(p.asset, p.free + p.credited)} is on the wallet outside open buys and transfers`;
+      return `Only ${text(p.asset, p.free + p.credited)} is on the wallet outside open buys and transfers; ${text(p.asset, p.free)} of it is free`;
     case "committed_funds":
-      return `Only ${text(p.asset, p.free)} is free; the rest is credited to strategies`;
+      return `Only ${text(p.asset, p.free)} is free on this wallet; the rest is credited to strategies or owed to their lanes`;
     case "fee_not_free":
-      return `Its network fee needs ${text(NATIVE, p.feeShort)} more than is free on this wallet`;
+      return `The network fee needs ${text(NATIVE, p.feeShort)} more than is free`;
     default:
       return `It can't be sent: ${p.refusal?.detail ?? "the network refuses its transfer"}`;
   }

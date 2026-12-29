@@ -75,6 +75,13 @@ import type { PriceService } from "./prices.ts";
 import { cutUnderMinimum, venueMinimum } from "./venue-minimum.ts";
 import { isOwnersSend, nextSteps, type SharedWork, type WalletStep } from "./wallet-work.ts";
 
+/** The chain's coin on the wallet doesn't pay for sending it. */
+function underFee(chain: ChainKey, balance: bigint, reserve: bigint): PermanentError {
+  const { nativeDecimals, nativeSymbol } = CHAINS[chain];
+  const coin = (v: bigint) => `${formatUnits(v, nativeDecimals, nativeDecimals)} ${nativeSymbol}`;
+  return new PermanentError(`The wallet holds ${coin(balance)}, not enough for this transfer's network fee (${coin(reserve)}); nothing was sent`);
+}
+
 /** Policy outcome: the trade is deliberately not made (limits, price impact, liquidity). */
 export class SkipError extends Error {}
 /** Will not succeed by retrying (bad config, revert in simulation, watch-only wallet). `code` names an asset-level cause, if any. */
@@ -1853,10 +1860,7 @@ export class Executor {
       // Asked for (nearly) all of it, such a withdrawal sends the balance minus the fee instead of a transfer that can't pay for itself.
       if (paysOwnFee) {
         const { reserve } = await nativeFeeReserve(driver, wallet.address, e.toAddress, this.feeLevel(e));
-        if (balance <= reserve) {
-          const coin = (v: bigint) => `${formatUnits(v, CHAINS[e.chain].nativeDecimals, CHAINS[e.chain].nativeDecimals)} ${CHAINS[e.chain].nativeSymbol}`;
-          throw new PermanentError(`The wallet holds ${coin(balance)}, not enough for this transfer's network fee (${coin(reserve)}); nothing was sent`);
-        }
+        if (balance <= reserve) throw underFee(e.chain, balance, reserve);
         if (amount > balance - reserve) {
           // Money taken from strategies' credits is all of it or none: sending less would leave the rest out of every pot.
           if (committedOf(e)) throw new PermanentError("The wallet can't pay this withdrawal's network fee beside its full amount; nothing was sent");
@@ -1894,7 +1898,7 @@ export class Executor {
       const own = BigInt(e.amountIn) + feeReserveOfRow(e);
       const free = balance - ((before > after ? before : after) - own) - reserve;
       const all = free < planned ? free : planned;
-      if (all <= 0n) throw new PermanentError("The fees of the other assets left nothing of it to send; nothing was sent");
+      if (all <= 0n) throw underFee(e.chain, balance, reserve);
       this.store.updateExecution(e.id, { amountIn: all.toString() });
       return all;
     });

@@ -57,13 +57,16 @@ function room(balance: bigint, { credited, flying }: SpokenFor): { free: bigint;
 }
 
 export function planSend(o: SendInputs): PlannedSend[] {
-  const coin = o.facts.get(NATIVE);
-  if (!coin) throw new Error("A send can't be planned without the balance of the chain's coin");
+  const factsOf = (asset: string) => {
+    const f = o.facts.get(asset);
+    if (!f) throw new Error(`send_facts_missing:${asset}`); // the caller reads the coin and every asset it asks about
+    return f;
+  };
+  const coin = factsOf(NATIVE);
   // What is left of the coin as the transfers take their fees out of it.
   const left = room(coin.balance, o.spoken(NATIVE));
   const token = (ask: SendAsk): PlannedSend => {
-    const f = o.facts.get(ask.asset);
-    if (!f) throw new Error(`Nothing was read about ${ask.asset}`);
+    const f = factsOf(ask.asset);
     const { free, credited } = room(f.balance, o.spoken(ask.asset));
     const amount = ask.amount === "max" ? free : ask.amount;
     const reserve = o.reserveOf(f) + f.rent;

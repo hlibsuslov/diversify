@@ -1540,6 +1540,7 @@ export const ENGINE: ServerTextTable = [
   ["{what:say} (expected for this regulated issuer)", "{what} (для цього регульованого емітента це звичайно)", "{what} (normal for this regulated issuer)"],
   ["Waiting: {why:say}", "Чекаємо: {why}"],
   ["Cancelled: {why:say}", "Скасовано: {why}"],
+  ["the shared transfer sent nothing", "спільний переказ нічого не надіслав"],
   ["left over after a smaller buy", "решта після меншої купівлі", "what was left after a smaller buy"],
   ["From wallet balance", "З балансу гаманця", "From the wallet's balance"],
   ["Left in the pot: within the wallet's gas reserve", "Лишилося у стратегії: це запас на комісії", "Left in the strategy: it is within the fee reserve"],

@@ -78,7 +78,7 @@ Estimate (`refusal` or null per item; the same codes come back in the group):
     { "asset": "XsDo…", "symbol": "NVDAx", "decimals": 8, "amount": "1200000", "amountUsd": 2.1, "receives": "1194000", "free": "1200000", "committed": "0",
       "refusal": null, "warnings": [{ "code": "transfer_fee", "message": "The token keeps 0.5% of every transfer" }] },
     { "asset": "EPjF…", "symbol": "USDC", "decimals": 6, "amount": "50000000", "amountUsd": 50, "receives": "50000000", "free": "20000000", "committed": "30000000",
-      "refusal": { "code": "committed_funds", "message": "Only 20 USDC is free; the rest is credited to strategies", "passwordHelps": true }, "warnings": [] }],
+      "refusal": { "code": "committed_funds", "message": "Only 20 USDC is free on this wallet; the rest is credited to …", "passwordHelps": true }, "warnings": [] }],
   "fee": { "symbol": "SOL", "decimals": 9, "expected": "2044480", "expectedUsd": 0.31, "reserved": "2045280", "rent": "2039280", "accountsToOpen": 1 },
   "transactions": 1, "seconds": 4, "coinLeft": "97955520" }
 ```

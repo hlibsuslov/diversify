@@ -64,20 +64,21 @@ function assertWithdrawalRetry(req: FastifyRequest, target: ExecutionRow): void 
   // successful one can never be retried (only failed or skipped ones), so nothing already sent goes twice.
   requireOwner(req, "retrying a withdrawal");
   const refusal = withdrawalRetryRefusal(target);
-  if (refusal) throw new HttpError(409, refusal, ...RETRY_REFUSED[refusal]);
+  if (!refusal) return;
+  const { message, nextAction } = RETRY_REFUSED[refusal];
+  throw new HttpError(409, refusal, message, nextAction);
 }
 
-/** What is wrong, and what to do instead. */
-const RETRY_REFUSED: Record<NonNullable<ReturnType<typeof withdrawalRetryRefusal>>, [message: string, nextAction: string]> = {
-  signed_before: [
-    "A transaction of this withdrawal was signed: its outcome must be settled first",
-    "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
-  ],
-  committed_returned: [
-    "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
-    "Start a new withdrawal: it asks for the master password again.",
-  ],
-  retry_expired: ["This withdrawal was requested more than a day ago", "Start a new withdrawal for what is still on the wallet."],
+const RETRY_REFUSED: Record<NonNullable<ReturnType<typeof withdrawalRetryRefusal>>, { message: string; nextAction: string }> = {
+  signed_before: {
+    message: "A transaction of this withdrawal was signed: its outcome must be settled first",
+    nextAction: "Run a reconciliation (get_reconciliation) and check the transaction on an explorer.",
+  },
+  committed_returned: {
+    message: "This withdrawal took money credited to strategies; it went back to them when the withdrawal failed",
+    nextAction: "Start a new withdrawal: it asks for the master password again.",
+  },
+  retry_expired: { message: "This withdrawal was requested more than a day ago", nextAction: "Start a new withdrawal for what is still on the wallet." },
 };
 
 function logRemoval(app: App, w: WalletRow, { erased, unproven }: ReturnType<typeof removeWallet>): void {
