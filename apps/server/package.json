@@ -17,7 +17,7 @@
     "@fastify/rate-limit": "^11.3.1",
     "@fastify/static": "^11.0.0",
     "@fastify/type-provider-zod": "^1.0.4",
-    "@noble/curves": "^2.5.1",
+    "@noble/curves": "^2.5.2",
     "@noble/hashes": "^2.5.1",
     "@scure/bip32": "^2.5.0",
     "@scure/bip39": "^2.5.0",
@@ -25,7 +25,7 @@
     "@solana-program/token": "^0.19.0",
     "@solana/kit": "^8.7.0",
     "fastify": "^5.12.10",
-    "viem": "^2.58.14",
+    "viem": "^2.58.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
